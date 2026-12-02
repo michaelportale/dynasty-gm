@@ -1,0 +1,35 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.DS_Store
+coverage/
+.local/
+__pycache__/
+*.py[cod]
+
+# credentials / keys / local data
+*.pem
+*.key
+id_rsa*
+credentials*.json
+service-account*.json
+secrets.*
+*.sqlite
+*.sqlite3
+*.db
+
+# python / build caches
+.venv/
+.pytest_cache/
+*.tsbuildinfo
+league_private.json
+
+# docs allowlist
+docs/*
+!docs/ARCHITECTURE.md
+!docs/CHANGELOG.md
+!docs/sleeper-reader.md
+!docs/adr/
+!docs/product/

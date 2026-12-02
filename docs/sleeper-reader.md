@@ -1,0 +1,131 @@
+# Repeatable Sleeper offer checks
+
+This local reader targets the one league configured in the git-ignored
+`.local/league.json` (copy `league.example.json` to start). It resolves your
+roster from your Sleeper user ID on each live read instead of assuming a roster number.
+Requires macOS and Python 3.10 or later; there are no packages to install.
+
+## Optional authenticated reader
+
+The offer reader is **optional and off by default**. Nothing in this repository
+reads or sends a Sleeper session unless you explicitly run `connect` yourself.
+The evaluator, backtest, and all tests work without it.
+
+What it is, factually:
+
+- It uses **your own** Sleeper session, not an application credential or a
+  supported OAuth grant. This repository does not explain how to obtain one.
+- It sends **read-only** queries to Sleeper's **undocumented** GraphQL
+  endpoint. That endpoint can change or break without notice, and automated
+  use of it may not be permitted by Sleeper's terms. **Review Sleeper's terms
+  of service yourself** and decide whether to use it; this project makes no
+  claim that such use is allowed.
+- The session is stored only in the macOS Keychain, never in files, arguments,
+  logs, or snapshots.
+
+If you choose to use it, run this in your own Terminal, never by pasting the
+credential into chat or a shared session:
+
+```bash
+python3 <repo>/scripts/sleeper_reader.py connect
+```
+
+The reader asks for the session value at a hidden prompt. Setup refuses to
+continue if hidden input is unavailable. The value does not appear on screen,
+enter shell history, or become a command argument. Treat it like a password.
+
+Only the dedicated generic-password Keychain item is stored/updated:
+
+- Service: `dynasty-gm.sleeper`
+- Account: the `account` value in `.local/league.json`
+
+macOS may ask for permission to read this item, using a system dialog and your
+Mac login password. Never enter that password in chat. The reader does not grant
+all applications automatic access: native Keychain storage resets all decrypt
+access lists to empty trusted-app lists, including when replacing a session.
+No connection-success message is printed
+until an authenticated, read-only pending-offer query succeeds. If validation
+fails after storage, the saved item remains, and the message says it was stored
+but not verified.
+
+## Repeatable checks
+
+```bash
+python3 <repo>/scripts/sleeper_reader.py offers
+```
+
+This retrieves live proposed trades, classifies incoming/outgoing, decodes
+player names and original pick owners, shows warnings, and saves a private
+timestamped snapshot. An assistant working in this local workspace can invoke
+the same command, subject to network/Keychain permissions, without seeing the
+credential in tool output.
+
+For machine-readable output of the same sanitized report:
+
+```bash
+python3 <repo>/scripts/sleeper_reader.py offers --json
+```
+
+To check local credential availability and optional expiry hints, without a
+network read or printing the credential:
+
+```bash
+python3 <repo>/scripts/sleeper_reader.py status
+```
+
+`status` does not prove that the server still accepts the session. JWT hints are
+decoded without signature verification and are explicitly labeled unverified.
+
+## Safety and limitations
+
+- This is an unofficial, undocumented authenticated API, not a supported
+  Sleeper OAuth connection. Endpoint or response changes can break reads, and
+  the platform's terms may not allow this use.
+- Persistent does not mean permanent. An expired/revoked/replaced session needs
+  a fresh session value and another local `connect` run; no automatic refresh has
+  been verified or implemented.
+- The session itself may authorize account changes. **Read-only is enforced by
+  this reader**, not by a limited-permission token. Other software with the
+  credential could have broader access.
+- There are no accept, reject, counter, cancel, lineup, waiver, drop, or trade
+  submission commands, and no generic GraphQL/query flag.
+- The authenticated request is sent only to `https://sleeper.com/graphql`;
+  redirects are refused, and public decoding requests carry no session header.
+- No passwords or tokens are stored in source, `.env`, offer files, or logs.
+  Upstream error bodies and tracebacks are suppressed rather than printed.
+- Public name/ownership data can be cached by Sleeper. Ownership conflicts are
+  flagged; the reader never silently reverses a pick's direction to fit a guess.
+- Proposals are timestamped observations, not guarantees that offers remain
+  available. A query-limit warning means the list may be incomplete; omitted
+  earlier offers then have undetermined status, not a disappearance claim.
+- FAAB components, if present, are explicitly shown as unresolved and must be
+  verified in Sleeper before evaluating the complete deal.
+- No background polling, recurring automation, or hosted service is created.
+
+## Saved snapshots
+
+Private local data are stored in ignored `.local/sleeper/`:
+
+- `latest.json`: last successfully saved decoded report and change summary.
+- `snapshot-*.json`: individual successful observations with unique names.
+- `.lock`: serializes concurrent snapshot writes.
+
+A busy writer causes a prompt retryable failure instead of an indefinite wait.
+
+Directories are mode 0700 and files 0600. Headers/credentials/unrelated manager
+metadata are excluded. A failed query or validation does not replace `latest`.
+History is not automatically deleted. A proposal disappearing from a later
+snapshot means only **no longer proposed**; its final disposition is unknown.
+
+To disconnect, remove only the item named `dynasty-gm.sleeper` for your configured account in
+Keychain Access. Removing the local item does not revoke a session at Sleeper;
+account-side session revocation is a separate action not performed by this tool.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests/sleeper -t tests/sleeper -v
+```
+
+Tests use non-secret fixtures, temporary storage, and fake HTTP/process
+boundaries. They never inspect or modify the real Keychain or send live requests.

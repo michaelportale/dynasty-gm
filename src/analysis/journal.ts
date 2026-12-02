@@ -1,0 +1,467 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { z } from "zod";
+import type { Trade } from "../domain/types.ts";
+import type { Snapshot, ValueSource } from "../values/source.ts";
+import type { ValueFormat, ValueTable } from "../values/dynastyprocess.ts";
+import { STALE_AFTER_DAYS, type TradeScore } from "./evaluator.ts";
+import {
+  entries,
+  journalDirectory,
+  publish,
+  readEntry,
+} from "./journal-storage.ts";
+
+const id = z.string().min(1),
+  roster = z.number().int().positive();
+const scopeSchema = z.object({ leagueId: id, userId: id, rosterId: roster });
+const instant = z.iso.datetime({ offset: true });
+const snap = z.object({
+  sha: z.string().regex(/^[a-f0-9]{40}$/),
+  committedAt: instant,
+});
+const asset = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("player"), playerId: id }),
+  z.object({
+    kind: z.literal("draft_pick"),
+    season: roster,
+    round: roster,
+    originalRosterId: roster,
+  }),
+]);
+const side = z.object({
+  rosterId: roster,
+  sends: z.array(z.object({ asset, toRosterId: roster })),
+});
+const decision = z.enum(["accept", "pass", "hold"]);
+const assessment = z.object({
+  status: z.enum(["supported", "withheld"]),
+  cuts: z.array(id),
+  picksAsOf: z.iso.date().optional(),
+});
+const recordSchema = z.object({
+  version: z.literal(1),
+  scope: scopeSchema,
+  offerId: id,
+  sides: z.array(side).min(2),
+  unresolvedFaab: z.array(z.json()),
+  observedAt: instant.nullable(),
+  retrievedAt: instant.optional(),
+  decidedAt: instant,
+  decision,
+  reason: id,
+  outcome: z.literal("unknown"),
+  market: z.object({
+    snapshot: snap,
+    format: z.enum(["1qb", "2qb"]),
+    asOf: z.iso.date(),
+  }),
+  assessment: assessment.optional(),
+  baseline: z
+    .object({
+      direction: id,
+      marketGet: z.number(),
+      marketGive: z.number(),
+      summary: z.string(),
+    })
+    .catchall(z.json()),
+  rosterEvidence: z.json(),
+  offerEvidence: z.json(),
+});
+type Scope = z.infer<typeof scopeSchema>;
+type Entry = z.infer<typeof recordSchema>;
+export type ManagerDecision = z.infer<typeof decision>;
+interface Options {
+  directory?: string;
+  now?: Date;
+}
+interface Input {
+  trade: Trade;
+  observedAt: string | null;
+  retrievedAt?: string;
+  decidedAt: string;
+  decision: ManagerDecision;
+  reason: string;
+  unresolvedFaab: readonly unknown[];
+  market: { snapshot: Snapshot; format: ValueFormat; asOf: string };
+  assessment?: {
+    status: "supported" | "withheld";
+    cuts: readonly string[];
+    picksAsOf?: string;
+  };
+  baseline: TradeScore;
+  rosterEvidence: unknown;
+  offerEvidence: unknown;
+}
+const DAY = 86400000;
+function json(value: unknown): string {
+  return JSON.stringify(value, (_key: string, item: unknown): unknown => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    if (
+      Object.getPrototypeOf(item) !== Object.prototype &&
+      Object.getPrototypeOf(item) !== null
+    )
+      throw new Error("Journal evidence must be plain JSON.");
+    return Object.fromEntries(
+      Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+  });
+}
+function hash(value: unknown) {
+  return createHash("sha256").update(json(value)).digest("hex");
+}
+function order(a: unknown, b: unknown) {
+  const x = json(a),
+    y = json(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+function identity(r: Entry) {
+  const cuts = r.assessment?.cuts ?? [];
+  return hash([
+    r.scope,
+    r.offerId,
+    r.sides,
+    r.unresolvedFaab,
+    r.decision,
+    ...(cuts.length ? [cuts] : []),
+  ]);
+}
+function checked(value: unknown): Entry {
+  const parsed = recordSchema.safeParse(value);
+  if (!parsed.success)
+    throw new Error("Invalid decision journal record or evidence.");
+  return parsed.data;
+}
+function times(r: Entry, now: Date) {
+  const at = Date.parse(r.decidedAt);
+  const retrieved = r.retrievedAt ? Date.parse(r.retrievedAt) : at;
+  if (
+    !Number.isFinite(now.getTime()) ||
+    at > now.getTime() ||
+    retrieved > at ||
+    (r.observedAt !== null && Date.parse(r.observedAt) > retrieved) ||
+    Date.parse(r.market.snapshot.committedAt) > at ||
+    Date.parse(r.market.asOf) > Date.parse(r.market.snapshot.committedAt)
+  )
+    throw new Error(
+      "Journal evidence or decision has an invalid or future time.",
+    );
+}
+function read(folder: string, name: string, scope: Scope, now: Date): Entry {
+  const envelope = z
+    .object({ checksum: id, record: z.unknown() })
+    .safeParse(readEntry(join(folder, name)));
+  if (!envelope.success) throw new Error("Corrupt journal entry.");
+  const r = checked(envelope.data.record);
+  if (
+    hash(r) !== envelope.data.checksum ||
+    identity(r) + ".json" !== name ||
+    hash(scope) !== hash(r.scope)
+  )
+    throw new Error("Journal entry integrity check failed.");
+  times(r, now);
+  return r;
+}
+export function saveDecision(
+  scope: Scope,
+  input: Input,
+  options: Options = {},
+): { id: string; created: boolean } {
+  const scoped = scopeSchema.parse(scope);
+  if (
+    input.trade.leagueId !== scope.leagueId ||
+    !input.trade.sides.some((s) => s.rosterId === scope.rosterId)
+  )
+    throw new Error("Offer is outside the journal league or roster scope.");
+  const r = checked({
+    version: 1,
+    scope: scoped,
+    offerId: input.trade.id,
+    sides: input.trade.sides
+      .map((s) => ({ ...s, sends: [...s.sends].sort(order) }))
+      .sort((a, b) => a.rosterId - b.rosterId),
+    unresolvedFaab: [...input.unresolvedFaab].sort(order),
+    observedAt: input.observedAt,
+    ...(input.retrievedAt && { retrievedAt: input.retrievedAt }),
+    decidedAt: input.decidedAt,
+    decision: input.decision,
+    reason: input.reason.trim(),
+    outcome: "unknown",
+    market: input.market,
+    ...(input.assessment && {
+      assessment: {
+        ...input.assessment,
+        cuts: [...input.assessment.cuts].sort(),
+      },
+    }),
+    baseline: input.baseline,
+    rosterEvidence: input.rosterEvidence,
+    offerEvidence: input.offerEvidence,
+  });
+  const cuts = r.assessment?.cuts ?? [];
+  if (
+    new Set(cuts).size !== cuts.length ||
+    r.sides.some((side) =>
+      side.sends.some(
+        (t) => t.asset.kind === "player" && cuts.includes(t.asset.playerId),
+      ),
+    )
+  )
+    throw new Error(
+      "Hypothetical cuts must be distinct from each other and the offered players.",
+    );
+  const now = options.now ?? new Date();
+  times(r, now);
+  const key = identity(r),
+    name = key + ".json";
+  const folder = journalDirectory(options.directory, hash(scoped), true);
+  if (!folder) throw new Error("Journal directory unavailable.");
+  const created = publish(folder, name, json({ record: r, checksum: hash(r) }));
+  if (!created && read(folder, name, scoped, now).reason !== r.reason)
+    throw new Error("Conflicting reason for an existing immutable decision.");
+  return { id: key, created };
+}
+export function readDecisions(scope: Scope, options: Options = {}): Entry[] {
+  const scoped = scopeSchema.parse(scope);
+  const folder = journalDirectory(options.directory, hash(scoped), false);
+  if (!folder) return [];
+  return entries(folder)
+    .map((name) => read(folder, name, scoped, options.now ?? new Date()))
+    .sort((a, b) => Date.parse(a.decidedAt) - Date.parse(b.decidedAt));
+}
+export interface ReviewRow {
+  record: Entry;
+  cutoff: string;
+  status: "immature" | "unavailable" | "graded";
+  detail: string;
+  grade?: "favorable" | "unfavorable" | "even";
+  get?: number;
+  give?: number;
+  snapshot?: Snapshot;
+}
+function portfolio(r: Entry) {
+  const legs = r.sides.flatMap((s) =>
+    s.sends
+      .filter(
+        ({ toRosterId }) =>
+          s.rosterId === r.scope.rosterId || toRosterId === r.scope.rosterId,
+      )
+      .map(({ asset }) => ({ asset, held: s.rosterId === r.scope.rosterId })),
+  );
+  for (const playerId of r.assessment?.cuts ?? [])
+    legs.push({ asset: { kind: "player", playerId }, held: true });
+  return legs;
+}
+function datedQuote(
+  date: string | undefined,
+  cutoff: string,
+  published: string,
+  earliest?: string,
+): boolean {
+  if (!date || !z.iso.date().safeParse(date).success) return false;
+  const day = (time: string) => new Date(time).toISOString().slice(0, 10);
+  return (
+    date <= day(published) &&
+    date <= day(cutoff) &&
+    (!earliest || date >= day(earliest)) &&
+    Date.parse(day(cutoff)) - Date.parse(date) <= STALE_AFTER_DAYS * DAY
+  );
+}
+function total(
+  r: Entry,
+  cutoff: string,
+  values: ValueTable,
+  published: string,
+): { get: number; give: number } | string {
+  let get = 0,
+    give = 0;
+  for (const { asset: a, held } of portfolio(r)) {
+    const date = a.kind === "player" ? values.asOf : values.picksAsOf;
+    if (!datedQuote(date, cutoff, published, r.decidedAt))
+      return "An asset quote is undated or outside its review window.";
+    let quote;
+    if (a.kind === "player") quote = values.player(a.playerId)?.value;
+    else {
+      if (a.season <= new Date(cutoff).getUTCFullYear())
+        return "Pick exercise or drafted player at the cutoff is unverified.";
+      quote = values.pickClass(a.season, a.round)?.value;
+    }
+    if (quote === undefined || !Number.isFinite(quote) || quote < 0)
+      return "An asset lacks a covered market quote.";
+    if (held) give += quote;
+    else get += quote;
+  }
+  return { get, give };
+}
+export async function reviewDecisions(
+  scope: Scope,
+  days: number,
+  source: Pick<ValueSource, "asOf" | "table">,
+  options: Options = {},
+): Promise<ReviewRow[]> {
+  if (!Number.isSafeInteger(days) || days < 1)
+    throw new Error("Review days must be a positive whole number.");
+  const now = options.now ?? new Date(),
+    rows: ReviewRow[] = [];
+  for (const record of readDecisions(scope, { ...options, now })) {
+    const time = Date.parse(record.decidedAt) + days * DAY;
+    if (!Number.isFinite(new Date(time).getTime()))
+      throw new Error("Review horizon exceeds the supported date range.");
+    const cutoff = new Date(time).toISOString();
+    const base = { record, cutoff };
+    if (time > now.getTime()) {
+      rows.push({
+        ...base,
+        status: "immature",
+        detail: "Horizon has not elapsed.",
+      });
+      continue;
+    }
+    if (record.unresolvedFaab.length) {
+      rows.push({
+        ...base,
+        status: "unavailable",
+        detail: "FAAB has no market valuation.",
+      });
+      continue;
+    }
+    try {
+      const snapshot = await source.asOf(cutoff);
+      if (
+        !snapshot ||
+        !snap.safeParse(snapshot).success ||
+        Date.parse(snapshot.committedAt) > time ||
+        Date.parse(snapshot.committedAt) < Date.parse(record.decidedAt)
+      ) {
+        rows.push({
+          ...base,
+          status: "unavailable",
+          detail: "No dated post-decision market snapshot by the cutoff.",
+        });
+        continue;
+      }
+      const values = await source.table(snapshot, record.market.format);
+      if (values.format !== record.market.format) {
+        rows.push({
+          ...base,
+          snapshot,
+          status: "unavailable",
+          detail: "Dated market table is outside the review window or format.",
+        });
+        continue;
+      }
+      const sums = total(record, cutoff, values, snapshot.committedAt);
+      if (typeof sums === "string") {
+        rows.push({ ...base, snapshot, status: "unavailable", detail: sums });
+        continue;
+      }
+      const difference =
+        record.decision === "accept"
+          ? sums.get - sums.give
+          : sums.give - sums.get;
+      rows.push({
+        ...base,
+        ...sums,
+        snapshot,
+        status: "graded",
+        grade:
+          difference === 0
+            ? "even"
+            : difference > 0
+              ? "favorable"
+              : "unfavorable",
+        detail: "Market comparison of the offered assets against holding.",
+      });
+    } catch {
+      rows.push({
+        ...base,
+        status: "unavailable",
+        detail: "Archived valuation evidence could not be loaded.",
+      });
+    }
+  }
+  return rows;
+}
+function initialBaseline(r: Entry): string {
+  const evidence = z
+    .object({
+      assessment: z.string().optional(),
+      priceStatus: z.string().optional(),
+    })
+    .safeParse(r.offerEvidence);
+  const score = z
+    .object({
+      confidence: z.enum(["high", "medium"]),
+      gets: z.array(
+        z.object({
+          market: z.number().nonnegative(),
+          notes: z.array(z.string()),
+        }),
+      ),
+      gives: z.array(
+        z.object({
+          market: z.number().nonnegative(),
+          notes: z.array(z.string()),
+        }),
+      ),
+    })
+    .safeParse(r.baseline);
+  const timely = portfolio(r).every(({ asset }) =>
+    datedQuote(
+      asset.kind === "player" ? r.market.asOf : r.assessment?.picksAsOf,
+      r.decidedAt,
+      r.market.snapshot.committedAt,
+    ),
+  );
+  if (
+    !timely ||
+    !score.success ||
+    score.data.gets
+      .concat(score.data.gives)
+      .some((x) => x.notes.includes("no value")) ||
+    r.unresolvedFaab.length ||
+    r.assessment?.status === "withheld" ||
+    evidence.data?.assessment === "withheld" ||
+    (evidence.data?.priceStatus && evidence.data.priceStatus !== "stable")
+  )
+    return "Initial baseline withheld because the recorded evidence did not support a complete directional assessment.";
+  return `Initial baseline: ${r.baseline.direction}; market receive ${String(r.baseline.marketGet)}, give ${String(r.baseline.marketGive)}. ${r.baseline.summary}`;
+}
+export function renderDecisionReview(rows: readonly ReviewRow[]): string[] {
+  if (!rows.length)
+    return ["No saved decisions for this league, account and roster."];
+  return rows.flatMap((r) => [
+    `Offer ${r.record.offerId} • ${r.record.decision} on ${r.record.decidedAt} • cutoff ${r.cutoff} • ${r.grade ?? r.status}. ${r.detail} Actual outcome unknown.`,
+    `Reason: ${r.record.reason}`,
+    r.record.retrievedAt
+      ? `Source observation ${r.record.observedAt ?? "unavailable"}, retrieved ${r.record.retrievedAt}.`
+      : `Recorded observation ${r.record.observedAt ?? "unavailable"}. Separate retrieval time unavailable.`,
+    `Initial market: DynastyProcess ${r.record.market.format} • player quotes ${r.record.market.asOf}${r.record.assessment?.picksAsOf ? ", pick quotes " + r.record.assessment.picksAsOf : ""} (${r.record.market.snapshot.sha}).`,
+    initialBaseline(r.record),
+    ...(r.record.assessment?.cuts.length
+      ? [
+          "Hypothetical cuts if accepting (retained when holding): " +
+            r.record.assessment.cuts.join(", "),
+        ]
+      : []),
+    ...r.record.sides.flatMap((s) =>
+      s.sends.map(
+        ({ asset: a, toRosterId }) =>
+          `Roster ${String(s.rosterId)} → ${String(toRosterId)}: ${a.kind === "player" ? "player " + a.playerId : String(a.season) + " round " + String(a.round) + " from roster " + String(a.originalRosterId)}`,
+      ),
+    ),
+    ...(r.record.unresolvedFaab.length
+      ? ["Unresolved FAAB: " + json(r.record.unresolvedFaab)]
+      : []),
+    ...(r.get === undefined
+      ? []
+      : [
+          `Horizon market value: receive ${String(r.get)}, hold ${String(r.give)}.`,
+        ]),
+    ...(r.snapshot
+      ? [
+          `Horizon source: DynastyProcess ${r.snapshot.sha} published ${r.snapshot.committedAt}.`,
+        ]
+      : []),
+  ]);
+}

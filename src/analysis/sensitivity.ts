@@ -1,0 +1,328 @@
+import type { DraftPickAsset, Trade } from "../domain/types.ts";
+import type { PickTier } from "../values/dynastyprocess.ts";
+import {
+  DIRECTION_LABEL,
+  LEAN_MARGIN,
+  STALE_AFTER_DAYS,
+  directionFor,
+  format,
+  scoreTrade,
+  type EvaluationContext,
+} from "./evaluator.ts";
+
+const TIERS = ["early", "mid", "late"] as const;
+const MAX_COMBINATIONS = 4_096;
+type Side = "get" | "give";
+type DirectionalSide = "accept" | "decline" | "fair";
+type Status = "stable" | "mixed" | "incomplete" | "stale";
+
+interface TierOption {
+  readonly tier: PickTier;
+  readonly get: number | undefined;
+  readonly give: number | undefined;
+}
+
+interface ScenarioGroup {
+  readonly season: number;
+  readonly round: number;
+  readonly originalRosterId: number;
+  readonly options: readonly TierOption[];
+}
+
+export interface PriceSensitivity {
+  readonly knownGet: number;
+  readonly knownGive: number;
+  readonly parityUnknownNet: number;
+  readonly groups: readonly ScenarioGroup[];
+  readonly evaluatedCombinations: number;
+  readonly gapRange: readonly [number, number] | undefined;
+  readonly status: Status;
+  readonly directionalSide: DirectionalSide | undefined;
+  readonly supportsDirectionalVerdict: boolean;
+  readonly lines: readonly string[];
+}
+
+export function analyzePriceSensitivity(
+  trade: Trade,
+  context: EvaluationContext,
+): PriceSensitivity {
+  const { rosterId, values } = context;
+  const score = scoreTrade(trade, { ...context, packageDiscount: false });
+  const priced = { get: 0, give: 0 };
+  const unknown = { get: 0, give: 0 };
+  const byRight = new Map<string, { pick: DraftPickAsset; side: Side }[]>();
+  const groups: ScenarioGroup[] = [];
+  const missing: string[] = [];
+  let hasPlayers = false;
+  const lines = [
+    "Price sensitivity uses the evaluator's adjusted points (age and roster need when enabled).",
+  ];
+  const record = (side: Side, label: string, price: number | undefined) => {
+    if (price !== undefined) priced[side] += price;
+    else {
+      unknown[side]++;
+      missing.push(label);
+    }
+  };
+
+  for (const side of ["get", "give"] as const) {
+    const assets = trade.sides
+      .flatMap((from) =>
+        side === "give"
+          ? from.rosterId === rosterId
+            ? from.sends
+            : []
+          : from.sends.filter((transfer) => transfer.toRosterId === rosterId),
+      )
+      .map(({ asset }) => asset);
+    const tradeAssetCount = assets.length;
+    if (side === "give") assets.push(...(context.rosterCosts ?? []));
+    hasPlayers ||= assets.some((asset) => asset.kind === "player");
+    const scores = side === "get" ? score.gets : score.gives;
+    assets.forEach((asset, index) => {
+      if (asset.kind === "player") {
+        const player = scores[index];
+        const flow = index >= tradeAssetCount ? "hypothetical cut" : side;
+        record(
+          side,
+          `${flow} ${player?.label ?? "Unlisted player"} (${asset.playerId})`,
+          player?.notes.includes("no value") ? undefined : player?.adjusted,
+        );
+      } else {
+        const key = `${String(asset.season)}:${String(asset.round)}:${String(asset.originalRosterId)}`;
+        const picks = byRight.get(key) ?? [];
+        picks.push({ pick: asset, side });
+        byRight.set(key, picks);
+      }
+    });
+  }
+
+  for (const parts of byRight.values()) {
+    const first = parts[0];
+    if (!first) continue;
+    const { season, round, originalRosterId } = first.pick;
+    const groupLabel = `${String(season)} round ${String(round)} original roster ${String(originalRosterId)}`;
+    const settled = new Set(
+      parts.flatMap(({ pick }) => {
+        const tier = context.pickTier?.(pick);
+        return tier ? [tier] : [];
+      }),
+    );
+    const tier = settled.values().next().value;
+    const leagueSize = context.league?.rosters.size;
+    const quote = (pick: DraftPickAsset, option: PickTier) =>
+      values.pickScenario(pick.season, pick.round, option, leagueSize)?.value;
+
+    if (settled.size > 1) {
+      for (const { side } of parts) unknown[side]++;
+      missing.push(`${groupLabel} has conflicting settled tiers`);
+      continue;
+    }
+    if (tier !== undefined) {
+      for (const { pick, side } of parts) {
+        record(side, `${groupLabel} has no ${tier} quote`, quote(pick, tier));
+      }
+      continue;
+    }
+
+    for (const { pick, side } of parts) {
+      unknown[side]++;
+      const classQuote = values.pickClass(pick.season, pick.round);
+      if (TIERS.every((option) => quote(pick, option) === undefined)) {
+        const coverage = classQuote
+          ? `class quote ${format(classQuote.value)}, with tier prices unavailable`
+          : "no usable in-season tier quote";
+        lines.push(`${groupLabel} has ${coverage}.`);
+      }
+    }
+    const options = TIERS.map((option) => {
+      const totals: Record<Side, number | undefined> = { get: 0, give: 0 };
+      for (const { pick, side } of parts) {
+        const total = totals[side];
+        const value = quote(pick, option);
+        totals[side] =
+          total === undefined || value === undefined
+            ? undefined
+            : total + value;
+      }
+      return { tier: option, ...totals };
+    });
+    groups.push({ season, round, originalRosterId, options });
+    const show = (value: number | undefined) =>
+      value === undefined ? "unavailable" : format(value);
+    lines.push(
+      `${groupLabel} scenario points (received / sent) — ${options.map(({ tier: option, get, give }) => `${option} ${show(get)} / ${show(give)}`).join(", ")}.`,
+    );
+  }
+
+  const parityUnknownNet = priced.give - priced.get;
+  lines.push(
+    `Known adjusted points received ${format(priced.get)}, sent ${format(priced.give)}.`,
+  );
+  const caveats = context.caveats ?? [];
+  if (missing.length || caveats.length) {
+    lines.push(
+      `Unresolved prices or inputs — ${[...missing, ...caveats].join(", ")}.`,
+    );
+  }
+  if (unknown.get || unknown.give || caveats.length) {
+    const threshold = 100 - LEAN_MARGIN * 100;
+    const leanThreshold = (opposite: number, own: number) =>
+      Math.max(0, Math.max(1, Math.ceil((opposite * 100) / threshold)) - own);
+    if (!caveats.length && unknown.get > 0 !== unknown.give > 0) {
+      const incoming = unknown.get > 0;
+      const flow = incoming ? "received" : "sent";
+      const lean = incoming ? "accept" : "decline";
+      const own = incoming ? priced.get : priced.give;
+      const opposite = incoming ? priced.give : priced.get;
+      const deficit = opposite - own;
+      if (deficit > 0) {
+        lines.push(
+          `Break-even: the uncertain assets need ${format(deficit)} adjusted points ${flow} to tie.`,
+        );
+      } else if (deficit < 0) {
+        lines.push(
+          `Known ${flow} value leads by ${format(-deficit)} adjusted points. The uncertain assets are also ${flow}, so the sides cannot tie at a nonnegative price.`,
+        );
+      } else {
+        lines.push(
+          `Known values are equal. With uncertain assets only on the ${incoming ? "receive" : "send"} side, the sides tie only at zero combined value for those assets.`,
+        );
+      }
+      const needed = leanThreshold(opposite, own);
+      lines.push(
+        needed === 0
+          ? `Known values already meet the ${lean}-lean threshold.`
+          : `A${incoming ? "n" : ""} ${lean} lean requires at least ${format(needed)} unknown ${needed === 1 ? "point" : "points"} ${flow}.`,
+      );
+    } else {
+      lines.push(
+        `Parity requires ${format(parityUnknownNet)} net unknown points (unknown received minus unknown sent).`,
+      );
+      lines.push(
+        `An accept lean needs sent points at most ${format(threshold)}% of received points, with a positive received total. A decline lean reverses those sides.`,
+      );
+    }
+  }
+
+  const quoteDates = [
+    ["Player", hasPlayers ? values.asOf : undefined],
+    ["Pick", byRight.size > 0 ? values.picksAsOf : undefined],
+  ] as const;
+  const evaluationTime = Date.parse(context.evaluationTime);
+  let stale = false;
+  for (const [asset, date] of quoteDates) {
+    if (date === undefined) continue;
+    const ageDays = (evaluationTime - Date.parse(date)) / 86_400_000;
+    const status = !Number.isFinite(ageDays)
+      ? "cannot be compared with the evaluation date"
+      : ageDays < 0
+        ? "is after the evaluation cutoff"
+        : ageDays > STALE_AFTER_DAYS
+          ? "is stale"
+          : undefined;
+    if (status !== undefined) stale = true;
+    lines.push(
+      `${asset} quote date ${date}${status === undefined ? "" : ` ${status}`}.`,
+    );
+  }
+
+  // Limit the full Cartesian product. Sampled combinations cannot certify a stable result.
+  if (groups.length > 0) {
+    lines.push(
+      "Each unique draft right shares one tier across the package. Different rights vary independently across the quoted tiers because order can differ by round.",
+    );
+  }
+  const combinationCount = TIERS.length ** groups.length;
+  const overLimit = combinationCount > MAX_COMBINATIONS;
+  const incomplete =
+    missing.length > 0 ||
+    caveats.length > 0 ||
+    context.packageDiscount === true ||
+    groups.some(({ options }) =>
+      options.some(({ get, give }) => get === undefined || give === undefined),
+    ) ||
+    overLimit;
+  if (overLimit)
+    lines.push(
+      `Tier scenarios exceed the ${format(MAX_COMBINATIONS)} combination limit.`,
+    );
+  if (context.packageDiscount === true)
+    lines.push("Sensitivity does not include the historical package discount.");
+
+  let evaluatedCombinations = 0;
+  let gapRange: [number, number] | undefined;
+  const directions = new Set<DirectionalSide>();
+  if (!incomplete) {
+    const evaluate = (index: number, get: number, give: number) => {
+      const group = groups[index];
+      if (group !== undefined) {
+        for (const option of group.options) {
+          if (option.get === undefined || option.give === undefined) continue;
+          evaluate(index + 1, get + option.get, give + option.give);
+        }
+        return;
+      }
+      const gap = get - give;
+      const direction = directionFor(gap / (Math.max(get, give) || 1));
+      if (index === 1) {
+        const tier = groups[0]?.options[evaluatedCombinations]?.tier;
+        if (tier !== undefined) {
+          lines.push(
+            `With a quoted ${tier} tier, adjusted totals are ${format(get)} received and ${format(give)} sent (${DIRECTION_LABEL[direction]}).`,
+          );
+        }
+      }
+      directions.add(
+        direction === "fair_preference_dependent"
+          ? "fair"
+          : direction.endsWith("_accept")
+            ? "accept"
+            : "decline",
+      );
+      evaluatedCombinations++;
+      gapRange = gapRange
+        ? [Math.min(gapRange[0], gap), Math.max(gapRange[1], gap)]
+        : [gap, gap];
+    };
+    evaluate(0, priced.get, priced.give);
+  }
+  if (gapRange !== undefined && groups.length > 0) {
+    lines.push(
+      `Across ${format(evaluatedCombinations)} quoted tier combinations, the adjusted received-minus-sent gap ranges from ${format(gapRange[0])} to ${format(gapRange[1])}.`,
+    );
+  }
+
+  const status: Status = stale
+    ? "stale"
+    : incomplete
+      ? "incomplete"
+      : directions.size === 1
+        ? "stable"
+        : "mixed";
+  const directionalSide =
+    status === "stable" ? directions.values().next().value : undefined;
+  if (status === "stable" && groups.length > 0) {
+    lines.push(
+      `All evaluated tier combinations favor the same result (${directionalSide ?? "unavailable"}).`,
+    );
+  } else if (status === "mixed") {
+    lines.push("Quoted tier scenarios change the price verdict.");
+  } else if (incomplete) {
+    lines.push("Price coverage is incomplete.");
+  }
+
+  return {
+    knownGet: priced.get,
+    knownGive: priced.give,
+    parityUnknownNet,
+    groups,
+    evaluatedCombinations,
+    gapRange,
+    status,
+    directionalSide,
+    supportsDirectionalVerdict:
+      directionalSide === "accept" || directionalSide === "decline",
+    lines,
+  };
+}

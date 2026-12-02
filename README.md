@@ -1,0 +1,426 @@
+# Dynasty GM
+
+[![ci](https://github.com/michaelportale/dynasty-gm/actions/workflows/ci.yml/badge.svg)](https://github.com/michaelportale/dynasty-gm/actions/workflows/ci.yml)
+[![secrets-scan](https://github.com/michaelportale/dynasty-gm/actions/workflows/secrets-scan.yml/badge.svg)](https://github.com/michaelportale/dynasty-gm/actions/workflows/secrets-scan.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A read-only trade evaluator for a [Sleeper](https://sleeper.com) dynasty
+fantasy football league, built around one question: **should I accept this
+trade?** It reads pending offers, scores each side with public market values,
+adjusts for roster and player age, and gives a verdict with its reasons,
+assumptions, and confidence. It never makes moves; "no move" is a valid answer.
+
+Why it exists, beyond my own league: it is a small, complete example of
+building on a platform you do not control, with the data treated carefully.
+
+- **External API client with an allowlist.** All network access goes through
+  one module per language to a fixed set of read-only endpoints; redirects are
+  refused, responses are size-capped and schema-validated, and there is no
+  generic query passthrough.
+- **Privacy boundary enforced in code and CI.** Real league identity lives only
+  in a git-ignored config. A pre-commit hook blocks it from commits, and CI
+  scans the tree and full history for it, failing closed when the denylist is
+  missing (fork PRs, which get no secrets, skip with a logged notice). Fixtures
+  are synthetic.
+- **No-lookahead backtest.** Each historical trade is scored only with values
+  published before it happened, and a test checks that nothing recorded later
+  can change its score.
+- **Honest negative result.** None of the model's adjustments beat plain
+  market value. That is reported below rather than tuned away.
+
+What exists today is a deterministic value model and its backtest; the
+longer-term goal is an evidence-driven AI general manager.
+
+## Problem
+
+I play in a dynasty league that has completed several hundred trades over
+several seasons. Offers arrive constantly and my read on them was gut feel. I
+wanted a consistent first pass on every offer: who wins on value, whether it
+fits my roster, and how much to trust the answer.
+
+## Approach
+
+1. **Read the offers.** An optional, off-by-default, read-only Python reader
+   pulls my pending trade proposals from Sleeper and saves a private,
+   timestamped snapshot ([example](#example) below). Offers can also be
+   entered by hand.
+2. **Score each side.** For the roster being advised:
+
+   `value to you = market value x age factor x positional-need factor`
+
+   - **Value delta.** Market values for players and picks come from
+     [DynastyProcess](https://github.com/dynastyprocess/data) open data
+     (GPL-3.0), which is built from FantasyPros expert consensus rankings.
+     Files are downloaded on first use and cached in the git-ignored
+     `.local/values/`; nothing from the source is committed here. The 1QB or
+     superflex column is chosen from the league's roster slots.
+   - **Dynasty age curve.** A player at or past his position's decline age
+     (RB 26, WR 29, TE 30, QB 32) counts 5% less per year, capped at 25%.
+   - **Positional need.** Your starters at each position are ranked against
+     the league's by summed value. Bottom third: that position counts 10% more
+     to you. Top third: 10% less.
+   - **Pick tiers.** Current proposals use a verified draft order where it fixes a tier. For unresolved rights, the report shows the available early, middle and late prices and the resulting directions. A pick is identified by year, round and original roster.
+3. **Verify the decision.** Confirm each sender owns every asset, then check each asset is only spent once. Market margins of 7% and 20% define lean and strong calls. The live report withholds a directional verdict when ownership, terms, material prices, or the cost of fitting the package are unresolved. An explicitly hypothetical package can still be inspected.
+
+The parameters were set up front from common dynasty heuristics. They were
+not tuned against the backtest below.
+
+```bash
+npm run evaluate -- --give "Player A, 2027 1st" --get "Player B"
+npm run evaluate -- --offers     # every offer in the reader's latest snapshot
+npm run backtest
+```
+
+### Review an offer
+
+Run the Python reader to refresh pending proposals, then use these commands. Replace the sample IDs and names with the ones in your private report.
+
+| Question | Command |
+| --- | --- |
+| Which incoming offers spend the same player or original pick? | `npm run evaluate -- --offers` |
+| Which alternatives would accepting one offer rule out? | `npm run evaluate -- --offer 42` |
+| Which lineup slot changes if I release a player to fit the deal? | `npm run evaluate -- --offer 42 --cut "Player C"` |
+| Where does a speculative offer flip? | `npm run evaluate -- --hypothetical --with 4 --give "Player A" --get "2027 1st from roster 2"` |
+| How do I record my own decision? | `npm run evaluate -- --offers --record 42 --decision pass --reason "Keep my WR depth"` |
+| What happened after the same 30 days for each decision? | `npm run review -- --days 30` |
+| How did trading for a pick work out, separately from selecting the rookie? | `npm run backtest -- --pick-history` |
+
+For an unranked player, enter `player:<Sleeper ID>`. With a known counterparty, a pick written without an origin denotes that team's original pick. Include `from roster <ID>` for an acquired right. Multiple active cuts can be supplied as a comma-separated list. The report includes their foregone market value and shows the projected roster membership. Slot coverage uses market-listed positions and assumes incoming players are active. An over-limit trade can go through, but lineup edits and free-agent adds can be locked until the roster fits. [Sleeper’s roster rules](https://support.sleeper.com/en/articles/3956140-can-a-team-go-over-the-roster-limit)
+
+The offer comparison checks other consenters and treats snapshots over 24 hours old as stale. It identifies real, observed alternatives; offers can change immediately after a snapshot. Outgoing and already-consented proposals are shown for context. Unknown FAAB terms require a manual check in Sleeper. The sensitivity report shows the net value missing assets must add to reach parity and varies only supported draft prices. Its points are model units, not FAAB dollars.
+
+Recording `accept`, `pass`, or `hold` saves a private receipt with terms, alternatives, reason, roster context, and the dated market baseline. Each receipt distinguishes the offer creation time supplied by Sleeper, when available, from the time the reader retrieved the offer. Recording a decision is local. The default directory is `$XDG_STATE_HOME/dynasty-gm/journal` or `~/.local/state/dynasty-gm/journal`. Override it with an absolute `DYNASTY_GM_JOURNAL_DIR` outside Git. Equal-horizon reviews use archived prices available by the cutoff and report immature or unavailable outcomes. To review a saved roster without refreshing its current owner, pass `--roster <ID>` along with the same league and account configuration. The comparison measures market movement and leaves actual execution unknown.
+
+Historical pick attribution shows acquisition cost, the last supported quote by selection (or the labeled draft-start proxy), and the selected player's later movement. The report identifies missing dates, uncertain draft identity, and incomplete companion-asset comparisons. Draft execution times can be unavailable in Sleeper's history.
+
+### Evaluator example
+
+Rendered from the synthetic test fixtures (a six-team league of invented
+players):
+
+```text
+Proposed trade
+Package: verified.
+You give                                 market   to you
+  Bravo Catcher (WR, 25.0)                6,000    5,400  surplus -10%
+You get
+  Alpha Runner (RB, 23.4)                 8,000    8,800  need +10%
+  2027 Mid 1st                            2,027    2,027
+
+Verdict: Strong accept (+50% margin, high confidence)
+The displayed margin and strength use the baseline pick prices.
+Why:
+  - Value: you get 10,027 and give 6,000 at market (+4,027).
+  - Need: your RB starters rank 4 of 6, so RB counts 10% more to you.
+  - Surplus: your WR starters rank 1 of 6, so WR counts 10% less to you.
+  - Age: no player in this trade is past his position's decline age.
+  - After adjustments you get 10,827 for 5,400, a margin of +50%.
+Assumptions:
+  - Values are market consensus as of 2026-11-13 (1QB), not a projection.
+  - 2027 1st: draft slot unknown, valued as a mid-round pick.
+Price sensitivity:
+  - Price sensitivity uses the evaluator's adjusted points (age and roster need when enabled).
+  - 2027 round 1 original roster 2 scenario points (received / sent) — early 4,613 / 0, mid 2,027 / 0, late 1,001 / 0.
+  - Known adjusted points received 8,800, sent 5,400.
+  - Known received value leads by 3,400 adjusted points. The uncertain assets are also received, so the sides cannot tie at a nonnegative price.
+  - Known values already meet the accept-lean threshold.
+  - Player quote date 2026-11-13.
+  - Pick quote date 2026-11-13.
+  - Each unique draft right shares one tier across the package. Different rights vary independently across the quoted tiers because order can differ by round.
+  - With a quoted early tier, adjusted totals are 13,413 received and 5,400 sent (Strong accept).
+  - With a quoted mid tier, adjusted totals are 10,827 received and 5,400 sent (Strong accept).
+  - With a quoted late tier, adjusted totals are 9,801 received and 5,400 sent (Strong accept).
+  - Across 3 quoted tier combinations, the adjusted received-minus-sent gap ranges from 4,401 to 8,013.
+  - All evaluated tier combinations favor the same result (accept).
+Roster consequences:
+Eligibility uses market-listed positions only. These assignments illustrate coverage; Sleeper dual designations and game-day availability are unverified. Incoming players count as active.
+Hold active: 1/6.
+Hold coverage: QB #1 = unfilled, RB #1 = unfilled, WR #1 = Bravo Catcher, TE #1 = unfilled, FLEX #1 = unfilled.
+Hold without Bravo Catcher: WR #1 = unfilled (slots without verified cover: QB #1, RB #1, WR #1, TE #1, FLEX #1).
+Offer active: 1/6.
+Offer loses modeled hold coverage at WR #1.
+Offer coverage: QB #1 = unfilled, RB #1 = Alpha Runner, WR #1 = unfilled, TE #1 = unfilled, FLEX #1 = unfilled.
+Offer without Alpha Runner: RB #1 = unfilled (slots without verified cover: QB #1, RB #1, WR #1, TE #1, FLEX #1).
+Values: DynastyProcess open data (github.com/dynastyprocess/data, GPL-3.0), built from FantasyPros expert consensus rankings.
+```
+
+## Results
+
+**Headline: nothing I tried beats plain market value.** On the trades I
+could score, market value alone favors the side that is ahead today 62% of the
+time (95% interval 57% to 68%). The evaluator's age curve and pick
+tiers land within noise of that, and so did the two extra signals I tested.
+
+I replayed every completed trade in my league, several hundred across several
+seasons. Each trade was scored with the last values published before it
+happened, then checked against the 13 November 2026 values: is the side that
+was favored then the side that is ahead today? Every row below is scored on
+the same set of trades with the same definition of "ahead today"; each "+" row
+adds one signal to market value alone.
+
+| Variant | Calls (margin of 7% or more) | All scored trades | Against market value: difference |
+| --- | --- | --- | --- |
+| Market value alone | 64% (58% to 70%) | 62% (57% to 68%) | baseline |
+| + age curve | 65% (59% to 70%) | 62% (57% to 67%) | -2.3 to +1.6 points |
+| + pick tiers known at trade time | 64% (58% to 69%) | 62% (56% to 67%) | -2.9 to +1.6 points |
+| + four-week momentum (tested, not used) | 66% (60% to 72%) | 65% (60% to 70%) | -0.4 to +5.7 points |
+| + package discount (tested, not used) | 61% (55% to 66%) | 60% (55% to 66%) | -4.2 to +0.3 points |
+| **Evaluator: age curve + pick tiers** | 65% (59% to 70%) | 62% (56% to 67%) | -3.7 to +2.4 points |
+
+How to read it:
+
+- **Calls** are trades where that variant leaned one way by 7% or more. **All
+  scored trades** takes whichever side it favored at all; a variant that
+  scores a trade as an exact tie has no favored side and is left out of that
+  row.
+- **Difference** is a 95% interval on the change in hit rate against market
+  value alone over all scored trades, in percentage points. I set the rule
+  before running it: a signal is kept only if that interval is entirely above
+  zero. None is.
+- Percentages are rounded; intervals are Wilson intervals.
+
+What each signal did:
+
+- **Age curve:** changed the favored side in a handful of trades, slightly more
+  often for the worse than the better. It stays because it is a reason I want shown on a verdict,
+  not because the backtest earned it.
+- **Pick tiers:** a pick's third of the round (early, mid, late) is used only
+  where it was already settled when the trade happened: a pick in that
+  season's rookie draft, traded after the previous season ended. That covers
+  about one in six picks in scored trades. The tier comes from the previous
+  season's playoff finish, never from the draft that later took place, and a
+  test checks that nothing recorded after a trade can change its score. As a
+  sanity check on the rule itself, it names the tier each roster actually
+  drafted in for every slot of the drafts it could check. It still did
+  not help: it lost slightly more trades than it gained.
+- **Four-week momentum** (carry each player's last four weeks of value change
+  forward once): the best row, gaining about twice as many trades as it lost, but the interval still
+  includes zero, so by the rule it is not used. It is the one worth retesting
+  with more trades.
+- **Package discount** (when one side gets more pieces, its extra, least
+  valuable ones count half): made things worse, losing about three trades for each one gained. Not used.
+
+Evaluator calls by time since the trade:
+
+| Trade happened | Favored side is ahead today (95% interval) |
+| --- | --- |
+| Under 6 months ago | 80% (65% to 89%) |
+| 6 to 18 months ago | 75% (62% to 84%) |
+| Over 18 months ago | 57% (50% to 65%) |
+
+What else this does and does not show:
+
+- Agreement fades with time: 80% for trades in the last six months, 57% for
+  trades more than 18 months old, where the interval reaches a coin flip.
+  Recent trades are easy because values barely move in a few months.
+- Positional need is not in the backtest. Sleeper does not serve past rosters,
+  and scoring old trades against today's rosters would leak the future.
+- About a quarter of trades were not scored: those worth under 500 in total
+  value at trade time, those that included FAAB, and three-team trades. Which trades are scored is
+  decided by market value alone, so it is the same set for every row.
+
+How the backtest values things: at trade time, the newest DynastyProcess
+snapshot published before the trade (its roughly weekly commit history is the
+record). A pick without a settled tier is a round-average or mid-round pick.
+Today, a pick that has been used counts as the player drafted with it. Run it
+with `npm run backtest`.
+
+## Limits
+
+- **Market against market.** "Ahead today" means worth more at today's
+  consensus values. It is not fantasy points, wins, or titles.
+- **One value source.** Weekly expert consensus for standard 1QB or superflex
+  leagues. League scoring is not modeled, and there is no injury or news input.
+- **Price coverage.** The historical benchmark uses its original zero-fill scoring rules. The current proposal report exposes an unpriced component and withholds unsupported verdicts. It shows supported pick scenarios and labels horizon extrapolations.
+- **Positional need** uses current rosters only, counts a FLEX slot toward
+  both RB and WR, and has not been validated.
+- **No package adjustment.** Two lesser players for one better one are simply
+  added up. The one adjustment I tested made the backtest worse.
+- **The model does not beat its own input.** See Results: its adjustments are
+  explanations on top of market value, not an edge over it.
+- **One league, in sample.** These numbers describe my league's history. They
+  are not evidence the evaluator would do as well elsewhere.
+
+## Next
+
+- Split the backtest by strong and lean calls, and set the thresholds on one
+  part of the history and test them on the rest.
+- Judge outcomes by fantasy points scored, not only by later market value.
+- Rebuild past rosters from the transaction log so positional need can be
+  backtested.
+- Retest four-week momentum once there are enough trades to tell it from
+  noise.
+- Finish the [TypeScript port](docs/ARCHITECTURE.md) of
+  the reader, then add league inventory and a model-written explanation on
+  top of this deterministic score, in the
+  [V0 output contract](docs/product/v0-incoming-trade-evaluation.md).
+
+## Status
+
+- **Read-only Sleeper offer reader** (Python 3.10+, standard library only, no
+  dependencies). It finds your roster from your Sleeper user ID, pulls
+  pending trade proposals, classifies each as incoming, outgoing, or awaiting
+  execution, decodes player names and original pick owners, flags ownership
+  conflicts and unresolved FAAB, and saves private timestamped snapshots with a
+  change summary between checks. **59 unit tests**, using synthetic fixtures
+  and fake HTTP and process boundaries.
+- **Trade evaluator, backtest, and CLI** (TypeScript, Node 24, `zod` as the
+  only runtime dependency). Tests run with `node:test`, using invented
+  players and a fake `fetch`.
+- No test touches the network or the real Keychain.
+- **Not built yet:** league inventory, a model-driven recommendation, and the
+  rest of the TypeScript port of the reader.
+
+### Example
+
+The `offers` report, rendered from the synthetic test fixtures (managers and
+IDs are fake; player names are public NFL data):
+
+```text
+Sleeper offers checked at 2026-09-17T12:00:00Z
+2 incoming | 1 outgoing | 0 already consented; still proposed
+Read-only snapshot; availability can change after this check.
+
+[INCOMING] Manager A — 9000000000000000001
+You give: Bucky Irving
+You get:  Jacory Croskey-Merritt + Ja'Kobi Lane + Brandon Aiyuk + Manager E's 2027 round 1
+Proposed: 2026-09-16T21:59:06.335000Z
+
+[INCOMING] Manager E — 9000000000000000002
+You give: Carnell Tate + Manager C's 2027 round 1 + Manager D's 2028 round 1
+You get:  Christian McCaffrey
+Proposed: 2026-09-16T21:04:14.202000Z
+
+[OUTGOING] Manager B — 9000000000000000003
+You give: Xavier Worthy + Manager F's 2028 round 2
+You get:  Quinshon Judkins
+Proposed: 2026-09-16T18:58:58.127000Z
+
+First saved snapshot; future checks will show changes.
+Note: Public player/owner data may be cached by Sleeper; this is a timestamped observation.
+
+Saved privately: <repo>/.local/sleeper/latest.json
+```
+
+## Design
+
+**Read-only by construction.** The reader has no accept, reject, counter,
+lineup, waiver, drop, or messaging commands and no generic query flag. The
+authenticated request goes only to `https://sleeper.com/graphql`; public
+decoding reads go to a fixed allowlist of `api.sleeper.app` endpoints and carry
+no session header. Redirects are refused, responses are size-capped, and every
+upstream payload is validated before use. See
+[ADR 0001](docs/adr/0001-read-only-league-integration.md).
+
+The TypeScript evaluator never sees the session. Every request it makes goes
+through one module, `src/net.ts`: unauthenticated GETs to a fixed allowlist of
+public Sleeper league reads and DynastyProcess data files, with redirects
+refused, responses size-capped and validated, and errors that name only the
+host.
+
+**Credentials stay in the macOS Keychain.** `connect` reads the session at a
+hidden prompt and stores it in one dedicated Keychain item through
+Security.framework, with access lists reset to no trusted apps. The token is
+never a command-line argument, never printed, and never written to snapshots
+or logs, and upstream error bodies are suppressed. The Sleeper session is not
+a scoped read-only token, so the read-only boundary is enforced by this code.
+The endpoint is undocumented and the reader is off unless you run `connect`.
+Details: [scope and credential safety](docs/sleeper-reader.md).
+
+**Private by default.** League and account identity live in a git-ignored
+`.local/league.json`, never in source. Fixtures are synthetic. A pre-commit
+hook runs `gitleaks` and a private-identity check, and CI repeats both against
+the tree and the full history.
+
+**Facts versus assessments.** League data is ground truth with `observedAt`
+and `retrievedAt` timestamps; "contender" or "overpay" is a derived assessment
+that must cite evidence. History is stored as structured records, not generic
+memory ([ADR 0002](docs/adr/0002-structured-history-not-vector-memory.md)).
+Challenging a recommendation should trigger an audit of its facts and
+assumptions, not a more agreeable answer.
+
+## Quick start
+
+The reader needs macOS for Keychain storage and Python 3.10 or later. The
+evaluator and backtest need Node 24 and no credentials. The tests run on any
+OS.
+
+```bash
+git clone https://github.com/michaelportale/dynasty-gm.git
+cd dynasty-gm
+mkdir -p .local && cp league.example.json .local/league.json
+# edit .local/league.json: leagueId, userId, account, optional managerNames
+
+# Optional authenticated reader: read docs/sleeper-reader.md first
+python3 scripts/sleeper_reader.py connect      # one-time, hidden prompt
+python3 scripts/sleeper_reader.py offers       # check and snapshot offers
+python3 scripts/sleeper_reader.py offers --json
+python3 scripts/sleeper_reader.py status       # local credential check only
+
+npm ci
+npm run evaluate -- --offers                   # verdict on each saved offer
+npm run evaluate -- --give "Player A, 2027 1st" --get "Player B"
+npm run backtest                               # replay completed trades
+```
+
+`DYNASTY_GM_CONFIG` overrides the config path. The authenticated reader uses
+your own Sleeper session against an undocumented endpoint that may change or
+may not be permitted by Sleeper's terms; review those terms yourself before
+using it. Its scope and limits are in [docs/sleeper-reader.md](docs/sleeper-reader.md).
+
+In a hand-entered trade, assets are separated by commas, a pick is written
+`2027 1st` (add `from roster 4` if it was originally another team's), and
+players can be selected by value-source name or by Sleeper ID.
+
+## Development
+
+```bash
+python3 -m unittest discover -s tests/sleeper -t tests/sleeper   # reader tests
+
+npm ci                         # Node 24; pinned toolchain, lockfile committed
+npm run check                  # typecheck + lint + format check + node:test
+npm audit --audit-level=high
+
+git config core.hooksPath .githooks   # pre-commit: gitleaks + private-identity check
+```
+
+The hook needs [`gitleaks`](https://github.com/gitleaks/gitleaks) on your
+`PATH`. CI (GitHub Actions, pinned by commit SHA) runs the Python tests; the
+TypeScript typecheck, lint, format check, tests, and `npm audit`; a
+private-identity scan of the tree and full history; and `gitleaks` over all
+refs. Contributor and agent conventions are in [AGENTS.md](AGENTS.md).
+
+## Repository map
+
+```text
+scripts/sleeper_reader.py   CLI: connect, status, offers
+scripts/sleeper_local/      Sleeper client, offer normalization, snapshots, Keychain, config
+scripts/dev/                Private-identity guard used by the hook and CI
+tests/sleeper/              Reader unit tests and synthetic fixtures
+src/cli.ts                  CLI for evaluate, backtest, and decision review
+src/analysis/               Trade evaluator, backtest, and the V0 evaluation contract
+src/values/                 DynastyProcess value files: parsing, lookup, fetch and cache
+src/sleeper/                Public Sleeper reads and completed-trade history
+src/net.ts                  The only network access in TypeScript: fixed read-only allowlist
+src/config.ts               League config loader (TypeScript port of config.py)
+src/domain/                 Framework-independent TypeScript domain types
+src/testing/                Synthetic fixtures for the TypeScript tests
+docs/                       Architecture, changelog, ADRs, product spec, reader guide
+```
+
+## Docs
+
+- [V0: incoming trade evaluation](docs/product/v0-incoming-trade-evaluation.md)
+- [Architecture](docs/ARCHITECTURE.md): components, data boundaries, domain model
+- [Changelog](docs/CHANGELOG.md)
+- [Decision records](docs/adr/)
+- [Sleeper reader scope and safety](docs/sleeper-reader.md)
+
+## License
+
+[MIT](LICENSE). Not affiliated with or endorsed by Sleeper, DynastyProcess, or
+FantasyPros.
+
+Trade values are [DynastyProcess](https://github.com/dynastyprocess/data) open
+data, licensed GPL-3.0 and built from FantasyPros expert consensus rankings.
+They are downloaded at run time and are not redistributed in this repository.

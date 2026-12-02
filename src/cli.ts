@@ -1,0 +1,243 @@
+import { dirname, join } from "node:path";
+import { backtest } from "./commands/backtest.ts";
+import { parseCommand, USAGE } from "./commands/options.ts";
+import { CliError, journalError, parseAssets } from "./commands/input.ts";
+export { CliError, parseAssets } from "./commands/input.ts";
+import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
+import { observedOffers } from "./commands/observed-offers.ts";
+import {
+  resolveOwnership,
+  loadProposalInventory,
+  type ProposalInventory,
+} from "./analysis/validity.ts";
+import { reviewDecisions, renderDecisionReview } from "./analysis/journal.ts";
+import { OfferReadError } from "./offer-review.ts";
+import { ConfigError, configPath, requireLeagueConfig } from "./config.ts";
+import type { Asset, Trade } from "./domain/types.ts";
+import { NetworkError, type Fetch } from "./net.ts";
+import { TradeDataError } from "./sleeper/history.ts";
+import { SleeperPublic } from "./sleeper/public.ts";
+import { ValueDataError } from "./values/csv.ts";
+import { ATTRIBUTION, type ValueFormat } from "./values/dynastyprocess.ts";
+import { ValueSource } from "./values/source.ts";
+export interface CliDeps {
+  readonly fetch?: Fetch;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly now?: () => Date;
+  readonly out?: (line: string) => void;
+}
+
+function accountRoster(
+  rosters: readonly {
+    roster_id: number;
+    owner_id?: string | null | undefined;
+  }[],
+  userId: string,
+) {
+  const mine = rosters.filter((r) => r.owner_id === userId);
+  if (mine.length !== 1 || !mine[0])
+    throw new CliError(
+      "Your account must own exactly one roster in this league.",
+    );
+  return mine[0].roster_id;
+}
+export async function main(
+  argv: readonly string[],
+  deps: CliDeps = {},
+): Promise<number> {
+  const out =
+    deps.out ??
+    ((line: string) => {
+      console.log(line);
+    });
+  try {
+    const parsed = parseCommand(argv, out);
+    if (parsed.exit !== undefined) return parsed.exit;
+    const { command, flags, recording, days } = parsed;
+    const now = deps.now ?? (() => new Date());
+    const path = configPath(deps.env);
+    const config = requireLeagueConfig(path);
+    const api = new SleeperPublic(deps.fetch);
+    const source = new ValueSource({
+      cacheDir: join(dirname(path), "values"),
+      now,
+      ...(deps.fetch && { fetch: deps.fetch }),
+    });
+    const nowTime = now().toISOString();
+    const journalOptions = {
+      now: new Date(nowTime),
+      ...(deps.env?.DYNASTY_GM_JOURNAL_DIR && {
+        directory: deps.env.DYNASTY_GM_JOURNAL_DIR,
+      }),
+    };
+    if (command === "review") {
+      const rosterId =
+        flags.roster === undefined
+          ? accountRoster(await api.rosters(config.leagueId), config.userId)
+          : Number(flags.roster);
+      try {
+        const rows = await reviewDecisions(
+          { leagueId: config.leagueId, userId: config.userId, rosterId },
+          days,
+          source,
+          journalOptions,
+        );
+        out(
+          `Decision review at ${String(days)} days · ${String(rows.length)} recorded decision(s)`,
+        );
+        renderDecisionReview(rows).forEach(out);
+      } catch (e) {
+        throw journalError(e);
+      }
+      return 0;
+    }
+    const league = await api.league(config.leagueId);
+    const quarterbacks = league.roster_positions.filter(
+      (slot) => slot === "QB" || slot === "SUPER_FLEX",
+    ).length;
+    const valueFormat: ValueFormat = quarterbacks > 1 ? "2qb" : "1qb";
+    const latest = await source.asOf(nowTime);
+    if (latest === undefined) {
+      throw new CliError("The value source has no published snapshots.");
+    }
+    const values = await source.table(latest, valueFormat);
+
+    if (command === "backtest") {
+      await backtest(
+        api,
+        config.leagueId,
+        source,
+        valueFormat,
+        values,
+        nowTime,
+        flags["pick-history"] ?? false,
+        out,
+      );
+      return 0;
+    }
+
+    const rosters = await api.rosters(config.leagueId);
+    const myRosterId = accountRoster(rosters, config.userId);
+    const context = {
+      values,
+      rosterId: myRosterId,
+      evaluationTime: nowTime,
+      league: {
+        rosterPositions: league.roster_positions,
+        rosters: new Map(
+          rosters.map((roster) => [roster.roster_id, roster.players ?? []]),
+        ),
+      },
+    };
+    const fullRosters =
+      rosters.length === league.total_rosters &&
+      new Set(rosters.map((r) => r.roster_id)).size === rosters.length;
+    const playersOnly: ProposalInventory = fullRosters
+      ? { rosters, season: Number(league.season) }
+      : { season: Number(league.season) };
+    let inventoryPromise: Promise<ProposalInventory> | undefined;
+    const inventoryFor = (assets: readonly Asset[]) => {
+      if (!assets.some((a) => a.kind === "draft_pick"))
+        return Promise.resolve(playersOnly);
+      return (inventoryPromise ??= loadProposalInventory(api, league, rosters));
+    };
+    const applyProposal = proposalEvaluator(
+      rosters,
+      league,
+      values,
+      myRosterId,
+    );
+    if (flags.offers || flags.offer) {
+      await observedOffers({
+        snapshotPath: join(dirname(path), "sleeper", "latest.json"),
+        config,
+        context,
+        league,
+        rosters,
+        nowTime,
+        flags,
+        recording,
+        latest,
+        valueFormat,
+        inventoryFor,
+        applyProposal,
+        journalOptions,
+        out,
+      });
+      return 0;
+    }
+    if (flags.give === undefined || flags.get === undefined)
+      throw new CliError(
+        `Give both --give and --get, or use --offers.\n\n${USAGE}`,
+      );
+    const gives = parseAssets(flags.give, values, myRosterId);
+    // Zero is a temporary marker for an unspecified original roster until a counterparty is resolved.
+    const preliminary = parseAssets(flags.get, values, 0);
+    if (!gives.length || !preliminary.length)
+      throw new CliError("Give and get must both contain at least one asset.");
+    const inventory = await inventoryFor([...gives, ...preliminary]);
+    const possible = new Set<number>();
+    for (const a of preliminary) {
+      if (a.kind === "draft_pick" && !a.originalRosterId) continue;
+      const owner = resolveOwnership(a, inventory);
+      if (owner.status === "owned" && owner.owner !== undefined)
+        possible.add(owner.owner);
+    }
+    const inferred = possible.size === 1 ? [...possible][0] : undefined;
+    const other = flags.with === undefined ? inferred : Number(flags.with);
+    if (other === undefined)
+      throw new CliError(
+        "Specify --with <roster ID> for an ambiguous counterparty.",
+      );
+    if (other === myRosterId || !rosters.some((r) => r.roster_id === other))
+      throw new CliError("--with must be another roster ID in this league.");
+    const gets = parseAssets(flags.get, values, other);
+    const trade: Trade = {
+      id: "hand-entered",
+      leagueId: config.leagueId,
+      completedAt: nowTime,
+      sides: [
+        {
+          rosterId: myRosterId,
+          sends: gives.map((asset) => ({ asset, toRosterId: other })),
+        },
+        {
+          rosterId: other,
+          sends: gets.map((asset) => ({ asset, toRosterId: myRosterId })),
+        },
+      ],
+    };
+    const report = applyProposal(
+      trade,
+      inventory,
+      context,
+      flags.hypothetical ? ["Explicit hypothetical estimate."] : [],
+      flags.cut,
+    );
+    ["Proposed trade", ...report.lines, ATTRIBUTION].forEach(out);
+    return report.validity.status === "impossible" && !flags.hypothetical
+      ? 1
+      : 0;
+  } catch (error) {
+    if (
+      error instanceof CliError ||
+      error instanceof OfferReadError ||
+      error instanceof ConfigError ||
+      error instanceof NetworkError ||
+      error instanceof ValueDataError ||
+      error instanceof TradeDataError ||
+      (error instanceof TypeError &&
+        "code" in error &&
+        typeof error.code === "string" &&
+        error.code.startsWith("ERR_PARSE_ARGS"))
+    ) {
+      out(error.message);
+      return 1;
+    }
+    throw error;
+  }
+}
+
+if (import.meta.main) {
+  process.exitCode = await main(process.argv.slice(2));
+}

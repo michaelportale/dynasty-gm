@@ -1,0 +1,52 @@
+import type { Asset, RosterId } from "../domain/types.ts";
+import type { ValueTable } from "../values/dynastyprocess.ts";
+/** Safe, user-facing messages only. */
+export class CliError extends Error {
+  override readonly name = "CliError";
+}
+
+const PICK =
+  /^(\d{4}) (?:round )?(\d)(?:st|nd|rd|th)?(?: pick)?(?: from roster (\d+))?$/i;
+
+/** Turns "Player A, 2027 1st from roster 4" into assets. */
+export function parseAssets(
+  text: string,
+  values: ValueTable,
+  senderRosterId: RosterId,
+): Asset[] {
+  return text
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .map((part): Asset => {
+      const pick = PICK.exec(part);
+      if (pick) {
+        return {
+          kind: "draft_pick",
+          season: Number(pick[1]),
+          round: Number(pick[2]),
+          originalRosterId:
+            pick[3] === undefined ? senderRosterId : Number(pick[3]),
+        };
+      }
+      const explicit = /^player:([A-Za-z0-9_-]+)$/i.exec(part);
+      if (explicit?.[1]) return { kind: "player", playerId: explicit[1] };
+      const [playerId, ...more] = values.findByName(part);
+      if (playerId === undefined || more.length > 0) {
+        throw new CliError(
+          playerId === undefined
+            ? `No valued player is named "${part}". Check the spelling or use player:<Sleeper ID> for an unlisted player.`
+            : `More than one valued player is named "${part}".`,
+        );
+      }
+      return { kind: "player", playerId };
+    });
+}
+
+export function journalError(error: unknown): CliError {
+  if (error instanceof Error && !("code" in error) && error.name === "Error")
+    return new CliError(error.message);
+  return new CliError(
+    "The private journal could not be read or updated. Check its path, permissions, and evidence.",
+  );
+}

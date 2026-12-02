@@ -1,0 +1,120 @@
+# Architecture
+
+Dynasty GM is a read-only AI GM for one Sleeper dynasty fantasy football
+league. Its first job is to evaluate incoming trade offers with evidence-stamped,
+explainable recommendations. It never writes to Sleeper: no accepting,
+declining, countering, lineup changes, waivers, or messages
+([ADR 0001](adr/0001-read-only-league-integration.md)).
+
+## Components
+
+| Path | Role |
+| --- | --- |
+| `scripts/sleeper_reader.py`, `scripts/sleeper_local/` | Working Python 3.10+ (stdlib only) offer reader: CLI (`connect`, `status`, `offers`), Sleeper client, offer normalization, snapshots, Keychain storage, config. Reference implementation during the port. |
+| `tests/sleeper/`, `tests/parity/` | Reader unit tests (synthetic fixtures, fake HTTP and process boundaries, no network, no real Keychain) and Python/TypeScript parity fixtures. |
+| `src/config.ts` | TypeScript league-config loader (zod schema over `.local/league.json`). |
+| `src/domain/` | Framework-independent domain types. |
+| `src/analysis/` | Trade-recommendation contracts, the evaluator (market value x age curve x positional need, mapped to the V0 directions), the backtest, and decision review: transfer validity against current inventory, price sensitivity, competing offers, legal lineup coverage, draft-right vs selected-player attribution, and the private decision journal. |
+| `src/values/` | DynastyProcess open data (GPL-3.0): CSV parsing, player-ID mapping, dated snapshots chosen from the repository's commit history. |
+| `src/sleeper/` | Unauthenticated public Sleeper reads (league, rosters, traded picks, drafts, transactions) and completed-trade history. |
+| `src/net.ts` | The only TypeScript module that opens a connection: GET only, fixed URL allowlist, no credentials or redirects, size cap, errors that never echo a path or body. |
+| `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest`. |
+| `scripts/dev/check_private.py` | Private-identity guard used by the pre-commit hook and CI. |
+
+Setup and credential handling for the reader: [sleeper-reader.md](sleeper-reader.md).
+The recommendation output contract: [product/v0-incoming-trade-evaluation.md](product/v0-incoming-trade-evaluation.md).
+
+## Data flow
+
+Sleeper API (fixed endpoint allowlist, no redirects, size and shape limits) ->
+client -> offer normalization (roster resolution by Sleeper user ID) ->
+sanitized, diffable snapshots in a private directory -> trade-evaluation inputs
+-> recommendation (direction + confidence, assumptions, citations, `asOf`).
+The session token lives in a dedicated macOS Keychain item and never appears in
+arguments, logs, errors, fixtures, or snapshots.
+
+## Data boundaries
+
+| Boundary | Examples | Authority | Lifecycle |
+| --- | --- | --- | --- |
+| League truth | rosters, scoring, transactions, picks | Sleeper | synchronized snapshots |
+| External evidence | rankings, news, injuries, market values | cited sources | fetched when needed; expires |
+| Derived analysis | contender status, comparable trades, player risk | Dynasty GM | recalculated; must stay explainable |
+| Personal knowledge | goals, preferences, decision journal | the user | editable, versioned |
+
+- Every mutable value carries `observedAt` (when the source says it was current)
+  and `retrievedAt` (when we obtained it), so stale evidence is detectable.
+- No market claim, injury claim, or recommendation is stored without a source
+  or an explicit "user preference" declaration. Model output is not evidence.
+- TypeScript reads are unauthenticated GETs through `src/net.ts` to public
+  Sleeper endpoints, the DynastyProcess commit list on `api.github.com`, and
+  files at a pinned commit on `raw.githubusercontent.com`. It never reads or
+  sends the reader's session.
+- Value files are cached in git-ignored `.local/values/` (files at a commit
+  forever, the commit index for a day; a download that fails to parse is not
+  cached). They are never committed.
+- The decision journal is opt-in and owner-private: under
+  `$XDG_STATE_HOME/dynasty-gm/journal/` (or `DYNASTY_GM_JOURNAL_DIR`, absolute
+  only), outside any Git repository, directories 0700 and files 0600,
+  symbolic links refused, one folder per league scope.
+- Verdicts are withheld when evidence is stale or incomplete: observed offers
+  over 24 hours old, unverified ownership or pick rights, unpriced assets, or
+  unverified roster capacity.
+- The backtest scores each trade with the newest value snapshot published
+  before it; pick tiers are used only where known at trade time. Published
+  results are league-wide rates only, with no trade, manager, or exact count.
+- League history is structured data (trades, snapshots, settings,
+  transactions), kept separate from interpretations; any semantic index is
+  derived, never the source of truth
+  ([ADR 0002](adr/0002-structured-history-not-vector-memory.md)).
+
+## Domain model
+
+```text
+League
+├── LeagueSettings (rules and scoring)
+├── Manager ── manages a roster, observed as ── RosterSnapshot ── contains ── Asset
+├── Trade ── contains ── TradeSide (one per roster) ── sends ── AssetTransfer ── moves ── Asset
+└── HistoricalTransaction
+
+Evidence ── supports / contradicts ── Assessment ── informs ── Recommendation
+```
+
+- Ground truth: League, LeagueSettings, Manager, Player and DraftPick
+  identity, RosterSnapshot, Trade/TradeSide, Evidence metadata.
+- Derived: Assessment and Recommendation. Each records evidence, assumptions,
+  confidence, and `asOf`, and never replaces the factual record.
+- Roster slots, not managers, are the stable identity: draft picks are keyed by
+  season, round, and original roster; trade sides are rosters (two or more),
+  and every asset names its receiving roster.
+- Invariants the types cannot express (duplicate side roster IDs, an asset sent
+  to its own roster, a recipient not among the sides) must be checked at
+  runtime, mirroring `normalize_offers` and `place()` in `offers.py`. Treat any
+  `Trade` built outside that validator as unchecked until the port covers it.
+
+## Key decisions and constraints
+
+- One language eventually: TypeScript on Node 24 LTS, run directly via type
+  stripping (`tsc` only type-checks; erasable syntax only, `.ts` import
+  specifiers). Zod validates every untrusted Sleeper response at the boundary.
+  Tests use `node:test`; lint is eslint (typescript-eslint strict) + prettier.
+- The Python reader is retired only after the TS port matches it test for test.
+  Port phases: tooling (done), config + domain (done), Sleeper client, offer
+  normalization, snapshots, Keychain + CLI (Swift helper for store, `security`
+  CLI for read; the token must never appear in argv), parity run and retire,
+  then league inventory (`node:sqlite`, no ORM).
+- Known intentional divergences of `src/config.ts` from `config.py` are pinned
+  in `src/config.test.ts` (stricter handling of non-string manager names,
+  invalid JSON extensions, and Unicode-version lowercasing differences).
+- Privacy: real league data stays in git-ignored `.local/`; CI's
+  `private-identity` job scans the tree and full history against a secret denylist.
+
+## Build, test, run
+
+```bash
+git config core.hooksPath .githooks            # once per clone (needs gitleaks)
+mkdir -p .local && cp league.example.json .local/league.json
+python3 -m unittest discover -s tests/sleeper -t tests/sleeper
+npm ci && npm run check && npm audit --audit-level=high
+npm run evaluate -- --help                     # also: npm run review, npm run backtest
+```

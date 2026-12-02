@@ -1,0 +1,140 @@
+import contextlib
+import importlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from fixtures import CMC, PICKS, PLAYERS, BRAVO_OFFER, ROSTERS, USERS, ALPHA_OFFER
+from test_client import Response
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Routes:
+    def __init__(self, trades=None, errors=None):
+        self.trades = [ALPHA_OFFER, CMC, BRAVO_OFFER] if trades is None else trades
+        self.errors = errors
+        self.requests = []
+
+    def open(self, request, timeout):
+        self.requests.append(request)
+        if request.full_url == "https://sleeper.com/graphql":
+            return Response({"errors": self.errors} if self.errors else
+                            {"data": {"league_transactions_filtered": self.trades}})
+        if request.full_url.endswith("/players/nfl"):
+            return Response(PLAYERS)
+        if request.full_url.endswith("/rosters"):
+            return Response(ROSTERS)
+        if request.full_url.endswith("/users"):
+            return Response(USERS)
+        if request.full_url.endswith("/traded_picks"):
+            return Response(PICKS)
+        raise AssertionError("Unexpected network endpoint")
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue((ROOT / "scripts/sleeper_reader.py").exists(), "Reader CLI has not been implemented")
+        self.module = importlib.import_module("sleeper_reader")
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name) / "sleeper"
+        # Keychain I/O is mocked in every test; pretend to be macOS so the suite runs on Linux CI too.
+        platform = patch("sleeper_local.client.sys.platform", "darwin")
+        platform.start()
+        self.addCleanup(platform.stop)
+
+    def invoke(self, args, routes=None):
+        routes = routes or Routes()
+        output, errors = io.StringIO(), io.StringIO()
+        def run(command, **kwargs):
+            if "find-generic-password" in command:
+                return subprocess.CompletedProcess(command, 0, "synthetic-secret\n", "")
+            raise AssertionError("Unexpected process")
+        with patch("sleeper_local.client.subprocess.run", side_effect=run), \
+                patch("sleeper_local.client.getpass.getpass", return_value="synthetic-secret"), \
+                patch("sleeper_local.client.store_session"), \
+                patch("sleeper_local.client.urllib.request.build_opener", return_value=routes), \
+                patch.object(self.module, "SNAPSHOT_DIRECTORY", self.directory), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            result = self.module.main(args)
+        return result, output.getvalue(), errors.getvalue(), routes
+
+    def test_offers_runs_real_normalization_and_private_storage(self):
+        code, output, errors, routes = self.invoke(["offers"])
+        self.assertEqual(code, 0, errors)
+        self.assertIn("2 incoming", output)
+        self.assertIn("1 outgoing", output)
+        self.assertIn("Carnell Tate", output)
+        self.assertIn("Manager C's 2027 round 1", output)
+        self.assertIn("Christian McCaffrey", output)
+        self.assertNotIn("synthetic-secret", output + errors)
+        stored = json.loads((self.directory / "latest.json").read_text())
+        self.assertEqual(len(stored["offers"]), 3)
+        self.assertNotIn("synthetic-secret", str(stored))
+        self.assertEqual(len(routes.requests), 5)
+
+    def test_json_output_matches_saved_sanitized_report(self):
+        code, output, errors, _ = self.invoke(["offers", "--json"])
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(json.loads(output), json.loads((self.directory / "latest.json").read_text()))
+
+    def test_failed_read_preserves_snapshot_and_outputs_no_secret(self):
+        self.invoke(["offers"])
+        before = (self.directory / "latest.json").read_bytes()
+        code, output, errors, _ = self.invoke(["offers"], Routes(errors=[{"code": "unauthorized", "message": "synthetic-secret"}]))
+        self.assertEqual(code, 1)
+        self.assertEqual(output, "")
+        self.assertNotIn("synthetic-secret", errors)
+        self.assertEqual((self.directory / "latest.json").read_bytes(), before)
+
+    def test_connect_does_not_claim_success_before_live_validation(self):
+        code, output, errors, _ = self.invoke(["connect"], Routes(errors=[{"code": "unauthorized"}]))
+        self.assertEqual(code, 1)
+        self.assertNotIn("Live API access verified", output)
+        self.assertIn("stored", errors.lower())
+        self.assertFalse(self.directory.exists())
+
+    def test_connect_verifies_read_access_without_saving_snapshot(self):
+        code, output, errors, routes = self.invoke(["connect"])
+        self.assertEqual(code, 0, errors)
+        self.assertIn("Live API access verified", output)
+        self.assertFalse(self.directory.exists())
+        self.assertEqual(len(routes.requests), 2)
+
+    def test_status_is_local_and_does_not_claim_live_authentication(self):
+        code, output, errors, routes = self.invoke(["status"])
+        self.assertEqual(code, 0, errors)
+        self.assertIn("not checked", output)
+        self.assertEqual(routes.requests, [])
+        self.assertFalse(self.directory.exists())
+
+    def test_possible_truncation_is_visible(self):
+        trades = []
+        for number in range(200):
+            trade = dict(CMC, transaction_id=str(1000 + number))
+            trades.append(trade)
+        code, output, errors, _ = self.invoke(["offers"], Routes(trades=trades))
+        self.assertEqual(code, 0, errors)
+        self.assertIn("truncated", output.lower())
+
+    def test_help_is_safe_and_unknown_options_do_not_echo_credentials(self):
+        for args, expected in [(["--help"], 0), (["offers", "--token", "synthetic-secret"], 2), (["accept"], 2)]:
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/sleeper_reader.py"), *args],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, expected)
+            self.assertNotIn("synthetic-secret", result.stdout + result.stderr)
+        self.assertIn("offers", subprocess.run(
+            [sys.executable, str(ROOT / "scripts/sleeper_reader.py"), "--help"],
+            capture_output=True, text=True, timeout=10).stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

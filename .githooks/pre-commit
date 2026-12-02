@@ -1,0 +1,10 @@
+#!/bin/sh
+# Enabled with: git config core.hooksPath .githooks
+set -e
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --staged --redact --no-banner
+else
+  echo "gitleaks not installed (brew install gitleaks); commit blocked." >&2
+  exit 1
+fi
+python3 scripts/dev/check_private.py

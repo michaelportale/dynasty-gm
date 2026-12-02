@@ -1,0 +1,200 @@
+/**
+ * Public, unauthenticated Sleeper reads used by the trade evaluator and the
+ * backtest. No session header is ever sent from TypeScript; pending offers
+ * still come from the Python reader (scripts/sleeper_local). Every response
+ * is validated before use.
+ */
+import { z } from "zod";
+
+import { getJson, NetworkError, type Fetch } from "../net.ts";
+
+const ROOT = "https://api.sleeper.app/v1";
+const RosterId = z.number().int().positive();
+const NumericId = z.string().regex(/^\d{1,24}$/);
+
+const League = z.object({
+  league_id: NumericId,
+  season: z.string().regex(/^\d{4}$/),
+  previous_league_id: z.string().nullish(),
+  status: z.string(),
+  total_rosters: z.number().int().positive(),
+  settings: z
+    .object({
+      type: z.number().int().optional(),
+      draft_rounds: z.number().int().nonnegative().optional(),
+      pick_trading: z.number().int().optional(),
+      reserve_slots: z.number().int().nonnegative().optional(),
+      taxi_slots: z.number().int().nonnegative().optional(),
+    })
+    .nullish(),
+  roster_positions: z.array(z.string()),
+});
+
+const Roster = z.object({
+  roster_id: RosterId,
+  owner_id: z.string().nullish(),
+  reserve: z.array(z.string()).nullish(),
+  taxi: z.array(z.string()).nullish(),
+  players: z.array(z.string()).nullish(),
+});
+
+const TradedPick = z.object({
+  season: z.string().regex(/^\d{4}$/),
+  round: z.number().int().positive(),
+  roster_id: RosterId,
+  owner_id: RosterId,
+});
+export type SleeperTradedPick = z.infer<typeof TradedPick>;
+
+const TransactionKind = z.object({ type: z.string(), status: z.string() });
+
+const TradeTransaction = z.object({
+  transaction_id: NumericId,
+  status_updated: z.number().int().positive(),
+  roster_ids: z.array(RosterId),
+  adds: z.record(z.string(), RosterId).nullish(),
+  drops: z.record(z.string(), RosterId).nullish(),
+  draft_picks: z
+    .array(
+      z.object({
+        season: z.string().regex(/^\d{4}$/),
+        round: z.number().int().positive(),
+        roster_id: RosterId,
+        owner_id: RosterId,
+        previous_owner_id: RosterId,
+      }),
+    )
+    .nullish(),
+  waiver_budget: z.array(z.unknown()).nullish(),
+});
+
+/** One playoff game. `p` marks a placement game: its winner finished in place `p`. */
+const BracketGame = z.object({
+  w: RosterId.nullish(),
+  l: RosterId.nullish(),
+  p: z.number().int().positive().nullish(),
+});
+
+const DraftSummary = z.object({ draft_id: NumericId });
+
+const DraftTime = z
+  .number()
+  .int()
+  .positive()
+  .max(8640000000000000)
+  .nullish()
+  .catch(undefined);
+
+const Draft = z.object({
+  type: z.string().optional(),
+  start_time: DraftTime,
+  last_picked: DraftTime,
+  settings: z
+    .object({
+      rounds: z.number().int().positive().optional(),
+      teams: z.number().int().positive().optional(),
+      player_type: z.number().int().optional(),
+    })
+    .nullish(),
+  season: z.string().regex(/^\d{4}$/),
+  status: z.string(),
+  slot_to_roster_id: z.record(z.string(), RosterId.nullable()).nullish(),
+});
+
+const DraftPick = z.object({
+  picked_at: DraftTime,
+  pick_no: z.number().int().positive().optional(),
+  round: z.number().int().positive(),
+  draft_slot: z.number().int().positive(),
+  player_id: z.string().nullish(),
+});
+
+export type SleeperLeague = z.infer<typeof League>;
+export type SleeperRoster = z.infer<typeof Roster>;
+export type SleeperTrade = z.infer<typeof TradeTransaction>;
+export type SleeperDraft = z.infer<typeof Draft>;
+export type SleeperBracketGame = z.infer<typeof BracketGame>;
+export type SleeperDraftPick = z.infer<typeof DraftPick>;
+
+export class SleeperPublic {
+  readonly #fetch: Fetch;
+
+  constructor(fetchImpl: Fetch = fetch) {
+    this.#fetch = fetchImpl;
+  }
+
+  league(leagueId: string): Promise<SleeperLeague> {
+    return getJson(`${ROOT}/league/${leagueId}`, League, this.#fetch);
+  }
+
+  rosters(leagueId: string): Promise<SleeperRoster[]> {
+    return getJson(
+      `${ROOT}/league/${leagueId}/rosters`,
+      z.array(Roster),
+      this.#fetch,
+    );
+  }
+
+  tradedPicks(leagueId: string): Promise<SleeperTradedPick[]> {
+    return getJson(
+      `${ROOT}/league/${leagueId}/traded_picks`,
+      z.array(TradedPick),
+      this.#fetch,
+    );
+  }
+
+  /** Completed trades from one week's transactions; everything else is ignored. */
+  async completedTrades(
+    leagueId: string,
+    week: number,
+  ): Promise<SleeperTrade[]> {
+    const rows = await getJson(
+      `${ROOT}/league/${leagueId}/transactions/${String(week)}`,
+      z.array(z.unknown()),
+      this.#fetch,
+    );
+    return rows.flatMap((row) => {
+      const kind = TransactionKind.safeParse(row);
+      if (!kind.success) throw invalid();
+      if (kind.data.type !== "trade" || kind.data.status !== "complete") {
+        return [];
+      }
+      const trade = TradeTransaction.safeParse(row);
+      if (!trade.success) throw invalid();
+      return [trade.data];
+    });
+  }
+
+  winnersBracket(leagueId: string): Promise<SleeperBracketGame[]> {
+    return getJson(
+      `${ROOT}/league/${leagueId}/winners_bracket`,
+      z.array(BracketGame),
+      this.#fetch,
+    );
+  }
+
+  async draftIds(leagueId: string): Promise<string[]> {
+    const drafts = await getJson(
+      `${ROOT}/league/${leagueId}/drafts`,
+      z.array(DraftSummary),
+      this.#fetch,
+    );
+    return drafts.map((draft) => draft.draft_id);
+  }
+
+  draft(draftId: string): Promise<SleeperDraft> {
+    return getJson(`${ROOT}/draft/${draftId}`, Draft, this.#fetch);
+  }
+
+  draftPicks(draftId: string): Promise<SleeperDraftPick[]> {
+    return getJson(
+      `${ROOT}/draft/${draftId}/picks`,
+      z.array(DraftPick),
+      this.#fetch,
+    );
+  }
+}
+
+function invalid(): NetworkError {
+  return new NetworkError("api.sleeper.app returned unexpected data.");
+}

@@ -1,0 +1,9 @@
+{
+  "_comment": "Template only. Copy to .local/league.json (git-ignored) and fill in real values there.",
+  "leagueId": "YOUR_SLEEPER_LEAGUE_ID",
+  "userId": "YOUR_SLEEPER_USER_ID",
+  "account": "your_sleeper_username",
+  "managerNames": {
+    "leaguemate_handle": "Display Name"
+  }
+}

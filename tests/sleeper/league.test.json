@@ -1,0 +1,15 @@
+{
+  "_synthetic": "SYNTHETIC test data: every ID, handle, and name here is fake.",
+  "leagueId": "100000000000000001",
+  "userId": "700000000000000003",
+  "account": "manager_l",
+  "managerNames": {
+    "manager_a": "Manager A",
+    "manager_b": "Manager B",
+    "manager_l": "Test Manager",
+    "manager_c": "Manager C",
+    "manager_d": "Manager D",
+    "manager_e": "Manager E",
+    "manager_f": "Manager F"
+  }
+}

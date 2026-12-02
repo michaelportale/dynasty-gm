@@ -1,0 +1,143 @@
+import copy
+import fcntl
+import importlib
+import json
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from fixtures import AS_OF, CMC, PICKS, PLAYERS, BRAVO_OFFER, ROSTERS, USERS, ALPHA_OFFER
+from sleeper_local.offers import normalize_offers
+
+
+class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.module = importlib.import_module("sleeper_local.snapshots")
+        except ModuleNotFoundError:
+            self.fail("Private snapshots and diffs have not been implemented")
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name) / ".local" / "sleeper"
+        self.report = normalize_offers([ALPHA_OFFER, CMC, BRAVO_OFFER], PLAYERS, ROSTERS, USERS, PICKS, 3, AS_OF)
+
+    def test_private_permissions_and_unique_history(self):
+        first = self.module.save_snapshot(self.report, self.directory)
+        self.assertTrue(first["baseline"])
+        self.assertEqual(len(first["new"]), 3)
+        second = self.module.save_snapshot(self.report, self.directory)
+        self.assertEqual(second["new"], [])
+        self.assertEqual(second["changed"], [])
+        history = list(self.directory.glob("snapshot-*.json"))
+        self.assertEqual(len(history), 2)
+        for directory in [self.directory, self.directory.parent]:
+            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+        for file in history + [self.directory / "latest.json", self.directory / ".lock"]:
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+
+    def test_diff_ignores_fetch_time_but_detects_trade_terms(self):
+        self.module.save_snapshot(self.report, self.directory)
+        changed = copy.deepcopy(self.report)
+        changed["retrievedAt"] = "2026-09-16T22:00:00Z"
+        for offer in changed["offers"]:
+            offer["retrievedAt"] = changed["retrievedAt"]
+        self.assertEqual(self.module.save_snapshot(changed, self.directory)["changed"], [])
+        changed["offers"][1]["sends"][-1]["round"] = 2
+        diff = self.module.save_snapshot(changed, self.directory)
+        self.assertEqual(diff["changed"], ["9000000000000000002"])
+
+    def test_removed_offer_has_no_claim_about_acceptance(self):
+        self.module.save_snapshot(self.report, self.directory)
+        changed = copy.deepcopy(self.report)
+        changed["offers"] = [changed["offers"][0]]
+        diff = self.module.save_snapshot(changed, self.directory)
+        self.assertEqual(set(diff["noLongerProposed"]), {"9000000000000000002", "9000000000000000003"})
+        self.assertNotIn("accepted", diff)
+        self.assertNotIn("rejected", diff)
+
+    def test_unknown_credential_fields_are_not_saved(self):
+        self.report["authorization"] = "synthetic-secret"
+        self.report["offers"][0]["rawRequest"] = {"authorization": "synthetic-secret"}
+        self.report["offers"][0]["sends"][0]["token"] = "synthetic-secret"
+        self.module.save_snapshot(self.report, self.directory)
+        for file in self.directory.glob("*.json"):
+            self.assertNotIn("synthetic-secret", file.read_text())
+
+    def test_bad_report_preserves_latest(self):
+        self.module.save_snapshot(self.report, self.directory)
+        prior = (self.directory / "latest.json").read_bytes()
+        changed = copy.deepcopy(self.report)
+        changed["offers"][0]["sends"][0]["kind"] = "unknown"
+        with self.assertRaises(self.module.ReaderError):
+            self.module.save_snapshot(changed, self.directory)
+        self.assertEqual((self.directory / "latest.json").read_bytes(), prior)
+
+    def test_atomic_replacement_failure_preserves_prior_latest(self):
+        self.module.save_snapshot(self.report, self.directory)
+        prior = (self.directory / "latest.json").read_bytes()
+        real_replace = self.module.os.replace
+        def fail_latest(source, destination):
+            if Path(destination).name == "latest.json":
+                raise OSError("synthetic-secret")
+            return real_replace(source, destination)
+        with patch.object(self.module.os, "replace", side_effect=fail_latest):
+            with self.assertRaises(self.module.ReaderError) as error:
+                self.module.save_snapshot(self.report, self.directory)
+        self.assertNotIn("synthetic-secret", str(error.exception))
+        self.assertEqual((self.directory / "latest.json").read_bytes(), prior)
+
+    def test_symlinked_storage_refused(self):
+        target = Path(self.temporary.name) / "elsewhere"
+        target.mkdir()
+        self.directory.parent.mkdir()
+        self.directory.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(self.module.ReaderError):
+            self.module.save_snapshot(self.report, self.directory)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_symlinked_latest_refused_without_overwriting_target(self):
+        self.directory.mkdir(parents=True)
+        target = Path(self.temporary.name) / "other.json"
+        target.write_text("leave me alone")
+        (self.directory / "latest.json").symlink_to(target)
+        with self.assertRaises(self.module.ReaderError):
+            self.module.save_snapshot(self.report, self.directory)
+        self.assertEqual(target.read_text(), "leave me alone")
+
+    def test_corrupt_prior_latest_is_not_silently_overwritten(self):
+        self.module.save_snapshot(self.report, self.directory)
+        latest = self.directory / "latest.json"
+        latest.write_text("corrupt synthetic-secret")
+        with self.assertRaises(self.module.ReaderError) as error:
+            self.module.save_snapshot(self.report, self.directory)
+        self.assertNotIn("synthetic-secret", str(error.exception))
+        self.assertEqual(latest.read_text(), "corrupt synthetic-secret")
+
+    def test_truncated_snapshot_does_not_claim_omitted_proposals_disappeared(self):
+        self.module.save_snapshot(self.report, self.directory)
+        partial = copy.deepcopy(self.report)
+        partial["possiblyTruncated"] = True
+        partial["offers"] = [partial["offers"][0]]
+        diff = self.module.save_snapshot(partial, self.directory)
+        self.assertEqual(diff["noLongerProposed"], [])
+        self.assertEqual(set(diff["absenceUndetermined"]), {"9000000000000000002", "9000000000000000003"})
+
+    def test_busy_snapshot_writer_fails_promptly_without_waiting(self):
+        self.module.save_snapshot(self.report, self.directory)
+        # Mock only the OS lock boundary, otherwise run real validation/storage.
+        calls = []
+        def busy(descriptor, flags):
+            calls.append(flags)
+            raise BlockingIOError("writer is busy")
+        with patch.object(self.module.fcntl, "flock", side_effect=busy):
+            with self.assertRaises(self.module.ReaderError):
+                self.module.save_snapshot(self.report, self.directory)
+        self.assertTrue(calls[0] & fcntl.LOCK_NB)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,395 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { promisify } from "node:util";
+import { ValueTable, parsePlayerIds } from "../values/dynastyprocess.ts";
+import {
+  table,
+  SHA_NEW,
+  PLAYERS,
+  PICKS,
+  playersCsv,
+  picksCsv,
+  IDS_CSV,
+} from "../testing/fixtures.ts";
+import type { Trade } from "../domain/types.ts";
+import { scoreTrade } from "./evaluator.ts";
+import {
+  saveDecision,
+  readDecisions,
+  reviewDecisions,
+  renderDecisionReview,
+} from "./journal.ts";
+
+const scope = { leagueId: "demo-league", userId: "demo-user", rosterId: 1 };
+const decidedAt = "2026-11-14T12:00:00.000Z";
+const snapshot = { sha: SHA_NEW, committedAt: "2026-11-13T12:00:00.000Z" };
+const trade: Trade = {
+  leagueId: scope.leagueId,
+  id: "offer/1",
+  completedAt: decidedAt,
+  sides: [
+    {
+      rosterId: 1,
+      sends: [{ asset: { kind: "player", playerId: "102" }, toRosterId: 2 }],
+    },
+    {
+      rosterId: 2,
+      sends: [{ asset: { kind: "player", playerId: "101" }, toRosterId: 1 }],
+    },
+  ],
+};
+const input = {
+  trade,
+  observedAt: decidedAt,
+  decidedAt,
+  decision: "pass" as const,
+  reason: "Keep a starting receiver.",
+  unresolvedFaab: [],
+  market: { snapshot, format: "1qb" as const, asOf: "2026-11-13" },
+  baseline: scoreTrade(trade, {
+    rosterId: 1,
+    evaluationTime: decidedAt,
+    values: table(),
+  }),
+  rosterEvidence: { starters: ["102"] },
+  offerEvidence: { direction: "incoming" },
+};
+function sandbox(t: TestContext) {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "journal-"));
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  return {
+    directory: join(root, "journal"),
+    now: new Date("2026-11-30T00:00:00Z"),
+  };
+}
+test("keeps immutable terms, context and decision, dedupes retries and isolates accounts", (t) => {
+  const o = sandbox(t);
+  const first = saveDecision(scope, input, o);
+  assert.ok(first.created);
+  const later = {
+    ...input,
+    decidedAt: "2026-11-15T12:00:00Z",
+    trade: { ...trade, sides: [trade.sides[1], trade.sides[0]] as const },
+  };
+  assert.deepEqual(saveDecision(scope, later, o), {
+    id: first.id,
+    created: false,
+  });
+  assert.throws(
+    () => saveDecision(scope, { ...later, reason: "A conflicting reason" }, o),
+    /conflict/i,
+  );
+  assert.equal(readDecisions({ ...scope, userId: "other" }, o).length, 0);
+  assert.throws(
+    () => saveDecision({ ...scope, leagueId: "other" }, input, o),
+    /scope|league/i,
+  );
+  const [saved] = readDecisions(scope, o);
+  assert.equal(saved?.decidedAt, decidedAt);
+  assert.deepEqual(saved.rosterEvidence, input.rosterEvidence);
+  assert.deepEqual(saved.baseline, input.baseline);
+  assert.ok(
+    saveDecision(scope, { ...input, unresolvedFaab: [{ amount: 10 }] }, o)
+      .created,
+  );
+  assert.ok(saveDecision(scope, { ...input, decision: "hold" }, o).created);
+  assert.equal(statSync(o.directory).mode & 0o777, 0o700);
+});
+test("competing processes cannot overwrite the winning reason", async (t) => {
+  const o = sandbox(t);
+  const js =
+    "import { saveDecision } from " +
+    JSON.stringify(new URL("./journal.ts", import.meta.url).href) +
+    ";const [scope,input,dir,now]=JSON.parse(process.argv[1]);saveDecision(scope,input,{directory:dir,now:new Date(now)})";
+  const results = await Promise.allSettled(
+    ["alpha", "beta"].map((reason) =>
+      promisify(execFile)(process.execPath, [
+        "--input-type=module",
+        "-e",
+        js,
+        JSON.stringify([scope, { ...input, reason }, o.directory, o.now]),
+      ]),
+    ),
+  );
+  assert.deepEqual(results.map((x) => x.status).sort(), [
+    "fulfilled",
+    "rejected",
+  ]);
+  assert.equal(readDecisions(scope, o).length, 1);
+});
+test("rejects future or invalid times, insecure paths, linked files and damaged evidence", (t) => {
+  const o = sandbox(t);
+  for (const time of [
+    "2026-12-02T00:00:00Z",
+    "2026-02-30T00:00:00Z",
+    "yesterday",
+  ])
+    assert.throws(() => saveDecision(scope, { ...input, decidedAt: time }, o));
+  for (const retrievedAt of ["2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"]) {
+    assert.throws(
+      () => saveDecision(scope, { ...input, retrievedAt }, o),
+      /time/i,
+    );
+  }
+  assert.throws(
+    () =>
+      saveDecision(scope, input, {
+        ...o,
+        directory: join(process.cwd(), ".local", "journal"),
+      }),
+    /git|repository/i,
+  );
+  mkdirSync(o.directory, { mode: 0o755 });
+  chmodSync(o.directory, 0o755);
+  assert.throws(() => saveDecision(scope, input, o), /private|permission/i);
+  chmodSync(o.directory, 0o700);
+  const link = o.directory + "-link";
+  symlinkSync(o.directory, link);
+  assert.throws(
+    () => saveDecision(scope, input, { ...o, directory: join(link, "child") }),
+    /link/i,
+  );
+  saveDecision(scope, input, o);
+  const name = readdirSync(o.directory, {
+    recursive: true,
+    encoding: "utf8",
+  }).find((x) => x.endsWith(".json"));
+  assert.ok(name);
+  const path = join(o.directory, name);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  const data = readFileSync(path, "utf8");
+  writeFileSync(path, data.replace(input.reason, "silently changed"));
+  assert.throws(() => readDecisions(scope, o), /integrity|corrupt/i);
+  rmSync(path);
+  symlinkSync(link, path);
+  assert.throws(() => readDecisions(scope, o));
+});
+test("compares the fixed horizon using only dated quotes; holds and passes keep the given side", async (t) => {
+  const o = sandbox(t);
+  for (const decision of ["pass", "hold", "accept"] as const)
+    saveDecision(scope, { ...input, decision }, o);
+  const cutoffs: string[] = [];
+  const source = {
+    asOf: (at: string) => {
+      cutoffs.push(at);
+      return Promise.resolve({
+        ...snapshot,
+        committedAt: "2026-11-20T00:00:00Z",
+      });
+    },
+    table: () => Promise.resolve(table({ date: "2026-11-20" })),
+  };
+  const immature = await reviewDecisions(scope, 30, source, o);
+  assert.ok(immature.every((r) => r.status === "immature"));
+  assert.deepEqual(cutoffs, []);
+  const rows = await reviewDecisions(scope, 7, source, o);
+  assert.ok(cutoffs.every((c) => c === "2026-11-21T12:00:00.000Z"));
+  assert.deepEqual(rows.map((r) => r.grade).sort(), [
+    "favorable",
+    "unfavorable",
+    "unfavorable",
+  ]);
+  assert.match(renderDecisionReview(rows).join("\n"), /outcome unknown/i);
+  for (const committedAt of ["2026-11-22T12:00:00Z", "2026-11-01T00:00:00Z"]) {
+    const gaps = await reviewDecisions(
+      scope,
+      7,
+      { ...source, asOf: () => Promise.resolve({ ...snapshot, committedAt }) },
+      o,
+    );
+    assert.ok(gaps.every((r) => r.status === "unavailable"));
+  }
+  await assert.rejects(reviewDecisions(scope, 0, source, o));
+});
+test("used, unquoted, extrapolated picks and unsupported FAAB leave a gap", async (t) => {
+  const o = sandbox(t);
+  for (const season of [2026, 2033])
+    saveDecision(
+      scope,
+      {
+        ...input,
+        trade: {
+          ...trade,
+          sides: [
+            trade.sides[0],
+            {
+              rosterId: 2,
+              sends: [
+                {
+                  asset: {
+                    kind: "draft_pick",
+                    season,
+                    round: 1,
+                    originalRosterId: 2,
+                  },
+                  toRosterId: 1,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      o,
+    );
+  saveDecision(scope, { ...input, unresolvedFaab: [{ amount: 7 }] }, o);
+  const rows = await reviewDecisions(
+    scope,
+    7,
+    {
+      asOf: () =>
+        Promise.resolve({ ...snapshot, committedAt: "2026-11-20T00:00:00Z" }),
+      table: () => Promise.resolve(table({ date: "2026-11-20" })),
+    },
+    o,
+  );
+  assert.ok(
+    rows.every((r) => r.status === "unavailable" && r.grade === undefined),
+  );
+});
+
+test("review readback identifies the original baseline, observation and market; ignores future-dated scrapes", async (t) => {
+  const o = sandbox(t);
+  saveDecision(scope, input, o);
+  const rows = await reviewDecisions(
+    scope,
+    7,
+    {
+      asOf: () =>
+        Promise.resolve({ ...snapshot, committedAt: "2026-11-19T00:00:00Z" }),
+      table: () => Promise.resolve(table({ date: "2026-11-20" })),
+    },
+    o,
+  );
+  assert.equal(rows[0]?.status, "unavailable");
+  const text = renderDecisionReview(rows).join("\n");
+  for (const detail of [
+    input.baseline.direction,
+    input.market.asOf,
+    input.observedAt,
+    "6000",
+    "8000",
+  ])
+    assert.ok(text.includes(detail));
+});
+
+test("withheld and incomplete legacy baselines never present directions or partial market totals", async (t) => {
+  const cases = [
+    { assessment: { status: "withheld" as const, cuts: [] } },
+    { baseline: { ...input.baseline, confidence: "low" as const } },
+    { offerEvidence: { assessment: "withheld" } },
+    { unresolvedFaab: [{ amount: 3 }] },
+    { market: { ...input.market, asOf: "2026-10-20" } },
+  ];
+  for (const evidence of cases) {
+    const o = sandbox(t);
+    saveDecision(scope, { ...input, ...evidence }, o);
+    const rows = await reviewDecisions(
+      scope,
+      60,
+      {
+        asOf: () => Promise.resolve(undefined),
+        table: () => Promise.resolve(table()),
+      },
+      o,
+    );
+    const text = renderDecisionReview(rows).join("\n");
+    assert.match(text, /initial baseline.*withheld/i);
+    assert.ok(!text.includes(input.baseline.direction));
+    assert.ok(!text.includes("market receive 8000"));
+  }
+});
+test("explicit cut assets affect only the hold side, are deduped and can block grading", async (t) => {
+  const o = sandbox(t);
+  const record = (cuts: string[]) =>
+    saveDecision(
+      scope,
+      { ...input, assessment: { status: "supported", cuts } },
+      o,
+    );
+  assert.ok(record([]).created);
+  assert.ok(record(["103", "104"]).created);
+  assert.equal(record(["104", "103"]).created, false);
+  assert.ok(record(["unknown"]).created);
+  const source = {
+    asOf: () =>
+      Promise.resolve({ ...snapshot, committedAt: "2026-11-20T00:00:00Z" }),
+    table: () => Promise.resolve(table({ date: "2026-11-20" })),
+  };
+  const rows = await reviewDecisions(scope, 7, source, o);
+  const cost = rows.find((r) => r.record.assessment?.cuts.length === 2);
+  assert.ok(cost);
+  assert.equal(cost.grade, "favorable");
+  assert.equal(cost.give, 13000);
+  assert.deepEqual(cost.record.sides, trade.sides);
+  assert.match(
+    renderDecisionReview([cost]).join("\n"),
+    /hypothetical cuts.*103.*104/i,
+  );
+  assert.equal(
+    rows.find((r) => r.record.assessment?.cuts.includes("unknown"))?.status,
+    "unavailable",
+  );
+});
+test("pick-only horizons check the pick scrape independently of the player file", async (t) => {
+  const o = sandbox(t);
+  const pick = (originalRosterId: number, round: number) => ({
+    kind: "draft_pick" as const,
+    season: 2028,
+    round,
+    originalRosterId,
+  });
+  saveDecision(
+    scope,
+    {
+      ...input,
+      trade: {
+        ...trade,
+        sides: [
+          { rosterId: 1, sends: [{ asset: pick(1, 1), toRosterId: 2 }] },
+          { rosterId: 2, sends: [{ asset: pick(2, 2), toRosterId: 1 }] },
+        ],
+      },
+    },
+    o,
+  );
+  for (const [date, pickDate, status] of [
+    ["2026-11-20", "2026-11-24", "unavailable"],
+    ["2026-11-20", "2026-10-24", "unavailable"],
+    ["2026-10-01", "2026-11-20", "graded"],
+  ] as const) {
+    const values = new ValueTable({
+      playersCsv: playersCsv(date, PLAYERS),
+      picksCsv: picksCsv(pickDate, PICKS),
+      format: "1qb",
+      sleeperIdByFpId: parsePlayerIds(IDS_CSV),
+    });
+    const [result] = await reviewDecisions(
+      scope,
+      7,
+      {
+        asOf: () =>
+          Promise.resolve({ ...snapshot, committedAt: "2026-11-20T00:00:00Z" }),
+        table: () => Promise.resolve(values),
+      },
+      o,
+    );
+    assert.equal(result?.status, status);
+  }
+});

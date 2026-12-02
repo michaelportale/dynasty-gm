@@ -1,0 +1,33 @@
+{
+  "name": "dynasty-gm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Evidence-driven AI dynasty fantasy football GM",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
+    "evaluate": "node src/cli.ts evaluate",
+    "review": "node src/cli.ts review",
+    "backtest": "node src/cli.ts backtest"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.2",
+    "eslint": "10.15.0",
+    "prettier": "3.9.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.73.0"
+  },
+  "license": "MIT"
+}
