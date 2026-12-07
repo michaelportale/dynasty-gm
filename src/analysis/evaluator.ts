@@ -27,17 +27,17 @@ import type { Confidence } from "../domain/types.ts";
 
 /** Margin (share of the larger side) at which a verdict leans, then is strong. */
 export const LEAN_MARGIN = 0.07;
-export const STRONG_MARGIN = 0.2;
+const STRONG_MARGIN = 0.2;
 /** Age at which a position's value is first discounted. */
-export const AGE_CLIFF: Readonly<Record<string, number>> = {
+const AGE_CLIFF: Readonly<Record<string, number>> = {
   QB: 32,
   RB: 26,
   WR: 29,
   TE: 30,
 };
-export const AGE_DISCOUNT_PER_YEAR = 0.05;
-export const AGE_DISCOUNT_CAP = 0.25;
-export const NEED_ADJUSTMENT = 0.1;
+const AGE_DISCOUNT_PER_YEAR = 0.05;
+const AGE_DISCOUNT_CAP = 0.25;
+const NEED_ADJUSTMENT = 0.1;
 export const STALE_AFTER_DAYS = 14;
 
 export interface LeagueContext {

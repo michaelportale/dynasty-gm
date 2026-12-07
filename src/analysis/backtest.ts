@@ -22,7 +22,7 @@ import { scoreTrade, type EvaluationContext } from "./evaluator.ts";
 /** Trades worth less than this in total at trade time are not judged. */
 export const MIN_TOTAL_VALUE = 500;
 /** How far back the momentum signal looks. */
-export const MOMENTUM_DAYS = 28;
+const MOMENTUM_DAYS = 28;
 
 export interface BacktestInput {
   readonly trades: readonly HistoricalTrade[];
@@ -44,7 +44,7 @@ export interface Tally {
   hits: number;
 }
 
-export type SkipReason =
+type SkipReason =
   "multi_team" | "faab" | "no_values" | "little_value" | "no_outcome";
 
 type Signals = Pick<
@@ -52,7 +52,7 @@ type Signals = Pick<
   "ageCurve" | "pickTier" | "earlierValues" | "packageDiscount"
 >;
 
-export interface VariantResult {
+interface VariantResult {
   readonly name: string;
   /** Trades where this variant leaned one way (margin of 7% or more). */
   readonly calls: Tally;
@@ -77,7 +77,7 @@ export interface BacktestResult {
 }
 
 /** The signals the evaluator ships with. Named so the table can point at it. */
-export const EVALUATOR = "Evaluator: age curve + pick tiers";
+const EVALUATOR = "Evaluator: age curve + pick tiers";
 
 const AGE_BUCKETS = [
   { label: "under 6 months ago", maxDays: 183 },
