@@ -27,7 +27,7 @@ export interface HistoricalTrade {
   readonly hasFaab: boolean;
 }
 
-export interface DraftResult {
+interface DraftResult {
   /** Draft slot (1-based position within each round) by original roster. */
   readonly slotByRoster: ReadonlyMap<RosterId, number>;
   /** `${round}.${slot}` to the player taken there. */
@@ -42,13 +42,13 @@ export interface SeasonFinish {
   readonly place: ReadonlyMap<RosterId, number>;
 }
 
-export interface DraftSelection {
+interface DraftSelection {
   readonly slot?: number;
   readonly playerId: string;
   readonly at?: string;
 }
 
-export interface AttributionDraft {
+interface AttributionDraft {
   readonly rookie?: boolean;
   readonly start?: string;
   readonly end?: string;

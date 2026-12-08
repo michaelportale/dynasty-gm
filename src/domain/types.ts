@@ -59,7 +59,7 @@ export interface RosterSnapshot {
  * One roster's side of a trade. Sides are rosters, not managers, matching
  * Sleeper's `roster_ids` and the Python reader's sender/recipient roster IDs.
  */
-export interface TradeSide {
+interface TradeSide {
   rosterId: RosterId;
   sends: readonly AssetTransfer[];
 }
