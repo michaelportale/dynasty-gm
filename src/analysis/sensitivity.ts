@@ -16,6 +16,11 @@ type Side = "get" | "give";
 type DirectionalSide = "accept" | "decline" | "fair";
 type Status = "stable" | "mixed" | "incomplete" | "stale";
 
+interface PickFlow {
+  pick: DraftPickAsset;
+  side: Side;
+}
+
 interface TierOption {
   readonly tier: PickTier;
   readonly get: number | undefined;
@@ -27,6 +32,10 @@ interface ScenarioGroup {
   readonly round: number;
   readonly originalRosterId: number;
   readonly options: readonly TierOption[];
+}
+
+interface PricedScenarioGroup extends ScenarioGroup {
+  readonly options: readonly (TierOption & Record<Side, number>)[];
 }
 
 export interface PriceSensitivity {
@@ -50,7 +59,7 @@ export function analyzePriceSensitivity(
   const score = scoreTrade(trade, { ...context, packageDiscount: false });
   const priced = { get: 0, give: 0 };
   const unknown = { get: 0, give: 0 };
-  const byRight = new Map<string, { pick: DraftPickAsset; side: Side }[]>();
+  const byRight = new Map<string, [PickFlow, ...PickFlow[]]>();
   const groups: ScenarioGroup[] = [];
   const missing: string[] = [];
   let hasPlayers = false;
@@ -90,16 +99,15 @@ export function analyzePriceSensitivity(
         );
       } else {
         const key = `${String(asset.season)}:${String(asset.round)}:${String(asset.originalRosterId)}`;
-        const picks = byRight.get(key) ?? [];
-        picks.push({ pick: asset, side });
-        byRight.set(key, picks);
+        const picks = byRight.get(key);
+        if (picks) picks.push({ pick: asset, side });
+        else byRight.set(key, [{ pick: asset, side }]);
       }
     });
   }
 
   for (const parts of byRight.values()) {
     const first = parts[0];
-    if (!first) continue;
     const { season, round, originalRosterId } = first.pick;
     const groupLabel = `${String(season)} round ${String(round)} original roster ${String(originalRosterId)}`;
     const settled = new Set(
@@ -235,13 +243,16 @@ export function analyzePriceSensitivity(
   }
   const combinationCount = TIERS.length ** groups.length;
   const overLimit = combinationCount > MAX_COMBINATIONS;
+  const completeGroups = groups.filter((group): group is PricedScenarioGroup =>
+    group.options.every(
+      ({ get, give }) => get !== undefined && give !== undefined,
+    ),
+  );
   const incomplete =
     missing.length > 0 ||
     caveats.length > 0 ||
     context.packageDiscount === true ||
-    groups.some(({ options }) =>
-      options.some(({ get, give }) => get === undefined || give === undefined),
-    ) ||
+    completeGroups.length !== groups.length ||
     overLimit;
   if (overLimit)
     lines.push(
@@ -255,10 +266,9 @@ export function analyzePriceSensitivity(
   const directions = new Set<DirectionalSide>();
   if (!incomplete) {
     const evaluate = (index: number, get: number, give: number) => {
-      const group = groups[index];
+      const group = completeGroups[index];
       if (group !== undefined) {
         for (const option of group.options) {
-          if (option.get === undefined || option.give === undefined) continue;
           evaluate(index + 1, get + option.get, give + option.give);
         }
         return;
