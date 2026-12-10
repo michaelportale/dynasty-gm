@@ -183,18 +183,17 @@ describe("evaluate", () => {
     assert.equal(code, 0);
     assert.match(
       text,
-      /Bravo Catcher \(WR, 25\.0\) +6,000 +5,400 {2}surplus -10%/,
+      /Bravo Catcher \(WR, 25\.0\) +6,000 +6,000 {2}surplus -10% \(not counted\)/,
     );
     assert.match(
       text,
-      /Alpha Runner \(RB, 23\.4\) +8,000 +8,800 {2}need \+10%/,
+      /Alpha Runner \(RB, 23\.4\) +8,000 +8,000 {2}need \+10% \(not counted\)/,
     );
     assert.match(text, /2027 Mid 1st +2,027 +2,027/);
     assert.match(
       text,
-      /Verdict: Strong accept \(\+50% margin, high confidence\)/,
+      /Verdict: Strong accept \(\+40% margin, high confidence\)/,
     );
-    assert.match(text, /Need: your RB starters rank 4 of 6/);
     assert.match(
       text,
       /2027 1st: draft slot unknown, valued as a mid-round pick\./,

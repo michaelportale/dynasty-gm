@@ -102,35 +102,31 @@ players):
 Proposed trade
 Package: verified.
 You give                                 market   to you
-  Bravo Catcher (WR, 25.0)                6,000    5,400  surplus -10%
+  Bravo Catcher (WR, 25.0)                6,000    6,000  surplus -10% (not counted)
 You get
-  Alpha Runner (RB, 23.4)                 8,000    8,800  need +10%
+  Alpha Runner (RB, 23.4)                 8,000    8,000  need +10% (not counted)
   2027 Mid 1st                            2,027    2,027
 
-Verdict: Strong accept (+50% margin, high confidence)
+Verdict: Strong accept (+40% margin, high confidence)
 The displayed margin and strength use the baseline pick prices.
 Why:
   - Value: you get 10,027 and give 6,000 at market (+4,027).
-  - Need: your RB starters rank 4 of 6, so RB counts 10% more to you.
-  - Surplus: your WR starters rank 1 of 6, so WR counts 10% less to you.
-  - Age: no player in this trade is past his position's decline age.
-  - After adjustments you get 10,827 for 5,400, a margin of +50%.
 Assumptions:
   - Values are market consensus as of 2026-11-13 (1QB), not a projection.
   - 2027 1st: draft slot unknown, valued as a mid-round pick.
 Price sensitivity:
   - Price sensitivity uses the evaluator's adjusted points (age and roster need when enabled).
   - 2027 round 1 original roster 2 scenario points (received / sent) — early 4,613 / 0, mid 2,027 / 0, late 1,001 / 0.
-  - Known adjusted points received 8,800, sent 5,400.
-  - Known received value leads by 3,400 adjusted points. The uncertain assets are also received, so the sides cannot tie at a nonnegative price.
+  - Known adjusted points received 8,000, sent 6,000.
+  - Known received value leads by 2,000 adjusted points. The uncertain assets are also received, so the sides cannot tie at a nonnegative price.
   - Known values already meet the accept-lean threshold.
   - Player quote date 2026-11-13.
   - Pick quote date 2026-11-13.
   - Each unique draft right shares one tier across the package. Different rights vary independently across the quoted tiers because order can differ by round.
-  - With a quoted early tier, adjusted totals are 13,413 received and 5,400 sent (Strong accept).
-  - With a quoted mid tier, adjusted totals are 10,827 received and 5,400 sent (Strong accept).
-  - With a quoted late tier, adjusted totals are 9,801 received and 5,400 sent (Strong accept).
-  - Across 3 quoted tier combinations, the adjusted received-minus-sent gap ranges from 4,401 to 8,013.
+  - With a quoted early tier, adjusted totals are 12,613 received and 6,000 sent (Strong accept).
+  - With a quoted mid tier, adjusted totals are 10,027 received and 6,000 sent (Strong accept).
+  - With a quoted late tier, adjusted totals are 9,001 received and 6,000 sent (Strong accept).
+  - Across 3 quoted tier combinations, the adjusted received-minus-sent gap ranges from 3,001 to 6,613.
   - All evaluated tier combinations favor the same result (accept).
 Roster consequences:
 Eligibility uses market-listed positions only. These assignments illustrate coverage; Sleeper dual designations and game-day availability are unverified. Incoming players count as active.

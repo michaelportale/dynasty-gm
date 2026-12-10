@@ -167,14 +167,14 @@ it("distinguishes class quotes, missing tier rows and extrapolated prices", () =
   );
 });
 
-it("uses adjusted prices and preserves a completely priced fair result", () => {
+it("uses market prices", () => {
   const result = analyzePriceSensitivity(
     trade([player("105")], [player("103")]),
     context,
   );
-  assert.equal(result.knownGet, 2550);
+  assert.equal(result.knownGet, 3000);
   assert.equal(result.status, "stable");
-  assert.equal(result.directionalSide, "fair");
+  assert.equal(result.directionalSide, "accept");
 });
 
 it("marks stale and future prices as unusable for a directional verdict", () => {

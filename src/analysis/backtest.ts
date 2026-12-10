@@ -49,7 +49,7 @@ type SkipReason =
 
 type Signals = Pick<
   EvaluationContext,
-  "ageCurve" | "pickTier" | "earlierValues" | "packageDiscount"
+  "countUnproven" | "pickTier" | "earlierValues" | "packageDiscount"
 >;
 
 interface VariantResult {
@@ -146,7 +146,6 @@ export async function runBacktest(
       values,
       rosterId: first.rosterId,
       evaluationTime: trade.completedAt,
-      ageCurve: false,
     };
     // The scored set is fixed by market value alone, so every variant is
     // judged on the same trades.
@@ -177,11 +176,11 @@ export async function runBacktest(
     );
     const signals: readonly Signals[] = [
       {},
-      { ageCurve: true },
+      { countUnproven: true },
       { pickTier },
       earlierValues ? { earlierValues } : {},
       { packageDiscount: true },
-      { ageCurve: true, pickTier },
+      { countUnproven: true, pickTier },
     ];
     const days =
       (Date.parse(input.nowTime) - Date.parse(trade.completedAt)) / 86_400_000;

@@ -6,6 +6,7 @@ import { table } from "../testing/fixtures.ts";
 import { valueFromEcr } from "../values/dynastyprocess.ts";
 import {
   ageFactor,
+  bandFor,
   createValueEvaluator,
   directionFor,
   positionalNeeds,
@@ -56,6 +57,8 @@ const LEAGUE = {
   ]),
 };
 
+const veteranForYouth = trade([player("103")], [player("105")]);
+
 describe("directionFor", () => {
   it("maps the margin onto the five V0 directions", () => {
     assert.equal(directionFor(0.2), "strong_accept");
@@ -66,6 +69,17 @@ describe("directionFor", () => {
     assert.equal(directionFor(-0.07), "lean_decline");
     assert.equal(directionFor(-0.199), "lean_decline");
     assert.equal(directionFor(-0.2), "strong_decline");
+  });
+});
+
+describe("bandFor", () => {
+  it("uses the same boundaries as directionFor, either sign", () => {
+    assert.equal(bandFor(0.2), "strong");
+    assert.equal(bandFor(-0.2), "strong");
+    assert.equal(bandFor(0.07), "lean");
+    assert.equal(bandFor(-0.1999), "lean");
+    assert.equal(bandFor(0.0699), "close");
+    assert.equal(bandFor(0), "close");
   });
 });
 
@@ -102,7 +116,7 @@ describe("scoreTrade value delta", () => {
     assert.equal(score.confidence, "high");
     assert.equal(
       score.summary,
-      "Strong accept: you get 8,000 for 6,000 (+25%).",
+      "Strong accept: you get 8,000 for 6,000 at market value (+25%).",
     );
     assert.equal(
       score.reasons[0],
@@ -131,7 +145,7 @@ describe("scoreTrade value delta", () => {
   it("calls a small gap fair, with medium confidence", () => {
     const score = scoreTrade(
       trade([player("103")], [player("106"), player("107")]),
-      context({ ageCurve: false }),
+      context(),
     );
     assert.equal(score.direction, "fair_preference_dependent");
     assert.equal(score.confidence, "medium");
@@ -165,50 +179,44 @@ describe("scoreTrade value delta", () => {
 });
 
 describe("scoreTrade age curve", () => {
-  const veteranForYouth = trade([player("103")], [player("105")]);
-
-  it("discounts a player past his position's decline age and explains it", () => {
+  it("leaves age out of the verdict and reports what it would have done", () => {
     const score = scoreTrade(veteranForYouth, context());
+    assert.equal(score.basis, "market");
+    assert.equal(score.give, 3000);
+    assert.equal(score.get, 2500);
+    assert.equal(score.direction, "lean_decline");
     assert.deepEqual(score.gives, [
       {
         label: "Charlie Veteran (RB, 28.5)",
         market: 3000,
-        adjusted: 2550,
-        notes: ["age -15%"],
+        adjusted: 3000,
+        notes: ["age -15% (not counted)"],
       },
     ]);
-    assert.equal(score.direction, "fair_preference_dependent");
-    assert.ok(
-      score.reasons.includes(
-        "Age: Charlie Veteran (RB, 28.5) is at or past the RB decline age of 26: counted 15% lower.",
-      ),
-    );
+    assert.deepEqual(score.notCounted?.notes, [
+      "Age: Charlie Veteran (RB, 28.5) is at or past the RB decline age of 26; the age curve would count him 15% lower. Tested: did not beat market value.",
+    ]);
+    assert.equal(score.notCounted.direction, "fair_preference_dependent");
+    assert.ok(Math.abs(score.notCounted.margin - -50 / 2550) < 1e-9);
+    assert.deepEqual(score.reasons, [
+      "Value: you get 2,500 and give 3,000 at market (-500).",
+    ]);
   });
 
-  it("scores on market value alone when the age curve is off", () => {
-    const score = scoreTrade(veteranForYouth, context({ ageCurve: false }));
-    assert.equal(score.give, 3000);
-    assert.equal(score.direction, "lean_decline");
-    assert.equal(
-      score.whatCouldChange[0],
-      "This becomes fair if the 500-point gap shrinks below 210.",
-    );
-    assert.equal(
-      score.reasons.some((reason) => reason.startsWith("Age:")),
-      false,
-    );
+  it("counts the age curve only when the backtest asks for it", () => {
+    const score = scoreTrade(veteranForYouth, context({ countUnproven: true }));
+    assert.equal(score.basis, "market_with_unproven");
+    assert.equal(score.give, 2550);
+    assert.deepEqual(score.gives[0]?.notes, ["age -15%"]);
+    assert.equal("notCounted" in score, false);
   });
 
-  it("says so when no player is past his decline age", () => {
+  it("omits notCounted when no age or need effect applies", () => {
     const score = scoreTrade(
       trade([player("102")], [player("101")]),
       context(),
     );
-    assert.ok(
-      score.reasons.includes(
-        "Age: no player in this trade is past his position's decline age.",
-      ),
-    );
+    assert.equal("notCounted" in score, false);
   });
 });
 
@@ -246,7 +254,7 @@ describe("positional need", () => {
     assert.equal(positionalNeeds(LEAGUE, values, 9).size, 0);
   });
 
-  it("values a need 10% higher and a surplus 10% lower, both ways", () => {
+  it("leaves need out of the verdict and reports what it would have done", () => {
     const score = scoreTrade(
       {
         ...trade([], []),
@@ -257,28 +265,23 @@ describe("positional need", () => {
       },
       context({ rosterId: 6, league: LEAGUE }),
     );
-    assert.equal(score.get, 8800);
-    assert.equal(score.give, 5400);
-    assert.deepEqual(score.gets[0]?.notes, ["need +10%"]);
-    assert.deepEqual(score.gives[0]?.notes, ["surplus -10%"]);
-    assert.ok(
-      score.reasons.includes(
-        "Need: your RB starters rank 4 of 6, so RB counts 10% more to you.",
-      ),
-    );
-    assert.ok(
-      score.reasons.includes(
-        "Surplus: your WR starters rank 1 of 6, so WR counts 10% less to you.",
-      ),
-    );
-    assert.ok(
-      score.whatCouldChange.includes(
-        "A change in your roster's needs (injury, another trade).",
-      ),
+    assert.equal(score.get, 8000);
+    assert.equal(score.give, 6000);
+    assert.equal(score.direction, "strong_accept");
+    assert.deepEqual(score.gets[0]?.notes, ["need +10% (not counted)"]);
+    assert.deepEqual(score.gives[0]?.notes, ["surplus -10% (not counted)"]);
+    assert.deepEqual(score.notCounted?.notes, [
+      "Need: your RB starters rank 4 of 6; a need adjustment would count RB 10% more. Never tested.",
+      "Surplus: your WR starters rank 1 of 6; a need adjustment would count WR 10% less. Never tested.",
+    ]);
+    assert.ok(Math.abs(score.notCounted.margin - 3400 / 8800) < 1e-9);
+    assert.equal(
+      score.whatCouldChange.some((line) => line.includes("roster's needs")),
+      false,
     );
   });
 
-  it("says when need was not assessed, and when nothing in the trade is a need", () => {
+  it("says when need was not assessed", () => {
     const without = scoreTrade(
       trade([player("102")], [player("101")]),
       context(),
@@ -286,15 +289,6 @@ describe("positional need", () => {
     assert.ok(
       without.assumptions.includes(
         "Positional need was not assessed (no league rosters).",
-      ),
-    );
-    const neutral = scoreTrade(
-      trade([player("104")], [player("105")]),
-      context({ league: LEAGUE }),
-    );
-    assert.ok(
-      neutral.reasons.includes(
-        "Need: no position in this trade is a need or a surplus for you.",
       ),
     );
   });
@@ -385,6 +379,34 @@ describe("scoreTrade picks, gaps, and confidence", () => {
   });
 });
 
+describe("scoreTrade shape", () => {
+  it("describes each side in plain facts", () => {
+    const score = scoreTrade(veteranForYouth, context());
+    assert.deepEqual(score.shape.give, {
+      assets: 1,
+      pickShare: 0,
+      averageAge: 28.5,
+      largestShare: 1,
+    });
+  });
+  it("handles picks, unknown ages and an empty side without dividing by zero", () => {
+    const picks = scoreTrade(
+      trade([pick(2027, 1)], [player("107")]),
+      context(),
+    );
+    assert.equal(picks.shape.give.pickShare, 1);
+    assert.equal(picks.shape.give.averageAge, null);
+    assert.equal(picks.shape.get.averageAge, null); // 107 has no age
+    const empty = scoreTrade(trade([], [player("101")]), context());
+    assert.deepEqual(empty.shape.give, {
+      assets: 0,
+      pickShare: 0,
+      averageAge: null,
+      largestShare: 0,
+    });
+  });
+});
+
 describe("signals tested in the backtest and left off by default", () => {
   it("momentum carries a player's last change forward once", () => {
     // Alpha was 7,000 four weeks ago and is 8,000 now: counted as 9,000.
@@ -457,7 +479,7 @@ describe("createValueEvaluator", () => {
       tradeId: "t1",
       direction: "strong_accept",
       confidence: "high",
-      summary: "Strong accept: you get 8,000 for 6,000 (+25%).",
+      summary: "Strong accept: you get 8,000 for 6,000 at market value (+25%).",
       asOf: "2026-11-14T00:00:00Z",
       supportingAssessmentIds: [],
       evidenceIds: ["values:2026-11-13"],
