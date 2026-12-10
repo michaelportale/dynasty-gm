@@ -234,6 +234,15 @@ describe("runBacktest", () => {
     assert.ok(result.trackRecord.every((r) => r.anyAge.calls === 0));
   });
 
+  it("leaves the long horizon empty when no trade is 18 months old", async () => {
+    const result = await run([hit, futurePick]);
+    assert.ok(result.trackRecord.every((r) => r.longHorizon.calls === 0));
+    assert.equal(
+      result.trackRecord.reduce((total, r) => total + r.anyAge.calls, 0),
+      2,
+    );
+  });
+
   it("puts a trade exactly 548 days old in the long horizon and the oldest bucket", async () => {
     // nowTime is 2026-11-19T00:00Z; 548 days earlier is 2025-05-20T00:00Z.
     const boundary = traded("2025-05-20", [player("102")], [player("101")]);

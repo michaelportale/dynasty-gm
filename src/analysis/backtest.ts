@@ -134,11 +134,15 @@ export async function runBacktest(
     label,
     tally: { calls: 0, hits: 0 },
   }));
-  const trackRecord = BANDS.map((band) => ({
-    band,
+  const emptyRecord = () => ({
     longHorizon: { calls: 0, hits: 0 },
     anyAge: { calls: 0, hits: 0 },
-  }));
+  });
+  const byBand: Record<MarginBand, Omit<BandRecord, "band">> = {
+    close: emptyRecord(),
+    lean: emptyRecord(),
+    strong: emptyRecord(),
+  };
   const picks = { total: 0, withTier: 0 };
   let scored = 0;
 
@@ -226,14 +230,10 @@ export async function runBacktest(
       if (!right(score.margin) && right(market.margin)) variant.lost++;
       const shipped = variant.name === EVALUATOR;
       if (shipped && score.margin !== 0) {
-        const band = bandFor(score.margin);
-        const record = trackRecord.find((entry) => entry.band === band);
-        const tallies = record
-          ? days >= LONG_HORIZON_DAYS
-            ? [record.anyAge, record.longHorizon]
-            : [record.anyAge]
-          : [];
-        for (const tally of tallies) {
+        const { anyAge, longHorizon } = byBand[bandFor(score.margin)];
+        for (const tally of days >= LONG_HORIZON_DAYS
+          ? [anyAge, longHorizon]
+          : [anyAge]) {
           tally.calls++;
           if (right(score.margin)) tally.hits++;
         }
@@ -255,7 +255,7 @@ export async function runBacktest(
     variants,
     picks,
     byAge,
-    trackRecord,
+    trackRecord: BANDS.map((band) => ({ band, ...byBand[band] })),
   };
 }
 
