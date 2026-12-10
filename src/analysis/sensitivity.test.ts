@@ -177,6 +177,46 @@ it("uses market prices", () => {
   assert.equal(result.directionalSide, "accept");
 });
 
+it("reports the single band of a fully priced trade", () => {
+  const result = analyzePriceSensitivity(
+    trade([player("102")], [player("101")]),
+    context,
+  );
+  assert.deepEqual(result.bands, ["strong"]); // 8000 for 6000 is 25%
+});
+
+it("reports every band the quoted tiers reach, even on one side", () => {
+  // 5,000 received for a 2027 1st: 4,613 early is 8%, 1,001 late is 80%.
+  const result = analyzePriceSensitivity(
+    trade([pick(2027)], [player("104"), player("107")]),
+    context,
+  );
+  assert.equal(result.status, "stable");
+  assert.equal(result.directionalSide, "accept");
+  assert.equal(result.bands.length, 2);
+  assert.deepEqual(result.bands, ["lean", "strong"]);
+});
+
+it("reports no band when no combination was evaluated", () => {
+  const result = analyzePriceSensitivity(
+    trade([player("105")], [player("unlisted")]),
+    context,
+  );
+  assert.equal(result.status, "incomplete");
+  assert.deepEqual(result.bands, []);
+});
+
+it("says market value, never adjusted points", () => {
+  const result = analyzePriceSensitivity(
+    trade([player("105")], [player("103")]),
+    context,
+  );
+  const text = result.lines.join("\n");
+  assert.doesNotMatch(text, /adjusted/i);
+  assert.match(text, /Price sensitivity uses market value\./);
+  assert.match(text, /Known market points received 3,000, sent 2,500\./);
+});
+
 it("marks stale and future prices as unusable for a directional verdict", () => {
   for (const evaluationTime of [
     "2026-12-01T00:00:00Z",
@@ -241,10 +281,7 @@ it("gives a positive break-even for the side carrying the uncertain assets", () 
     [trade([pick(2027)], [player("105")]), "sent"],
   ] as const) {
     const lines = analyzePriceSensitivity(proposal, context).lines.join("\n");
-    assert.match(
-      lines,
-      new RegExp("2,500 adjusted points " + flow + " to tie"),
-    );
+    assert.match(lines, new RegExp("2,500 market points " + flow + " to tie"));
     assert.doesNotMatch(lines, /net unknown points/);
   }
 });

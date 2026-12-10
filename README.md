@@ -115,18 +115,18 @@ Assumptions:
   - Values are market consensus as of 2026-11-13 (1QB), not a projection.
   - 2027 1st: draft slot unknown, valued as a mid-round pick.
 Price sensitivity:
-  - Price sensitivity uses the evaluator's adjusted points (age and roster need when enabled).
+  - Price sensitivity uses market value.
   - 2027 round 1 original roster 2 scenario points (received / sent) — early 4,613 / 0, mid 2,027 / 0, late 1,001 / 0.
-  - Known adjusted points received 8,000, sent 6,000.
-  - Known received value leads by 2,000 adjusted points. The uncertain assets are also received, so the sides cannot tie at a nonnegative price.
+  - Known market points received 8,000, sent 6,000.
+  - Known received value leads by 2,000 market points. The uncertain assets are also received, so the sides cannot tie at a nonnegative price.
   - Known values already meet the accept-lean threshold.
   - Player quote date 2026-11-13.
   - Pick quote date 2026-11-13.
   - Each unique draft right shares one tier across the package. Different rights vary independently across the quoted tiers because order can differ by round.
-  - With a quoted early tier, adjusted totals are 12,613 received and 6,000 sent (Strong accept).
-  - With a quoted mid tier, adjusted totals are 10,027 received and 6,000 sent (Strong accept).
-  - With a quoted late tier, adjusted totals are 9,001 received and 6,000 sent (Strong accept).
-  - Across 3 quoted tier combinations, the adjusted received-minus-sent gap ranges from 3,001 to 6,613.
+  - With a quoted early tier, market totals are 12,613 received and 6,000 sent (Strong accept).
+  - With a quoted mid tier, market totals are 10,027 received and 6,000 sent (Strong accept).
+  - With a quoted late tier, market totals are 9,001 received and 6,000 sent (Strong accept).
+  - Across 3 quoted tier combinations, the market received-minus-sent gap ranges from 3,001 to 6,613.
   - All evaluated tier combinations favor the same result (accept).
 Roster consequences:
 Eligibility uses market-listed positions only. These assignments illustrate coverage; Sleeper dual designations and game-day availability are unverified. Incoming players count as active.
