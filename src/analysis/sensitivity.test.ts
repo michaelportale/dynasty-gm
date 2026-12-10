@@ -215,6 +215,12 @@ it("says market value, never adjusted points", () => {
   assert.doesNotMatch(text, /adjusted/i);
   assert.match(text, /Price sensitivity uses market value\./);
   assert.match(text, /Known market points received 3,000, sent 2,500\./);
+  // Still market value when the caller counts age in its own verdict.
+  const counted = analyzePriceSensitivity(
+    trade([player("105")], [player("103")]),
+    { ...context, countUnproven: true },
+  );
+  assert.equal(counted.knownGet, 3000);
 });
 
 it("marks stale and future prices as unusable for a directional verdict", () => {

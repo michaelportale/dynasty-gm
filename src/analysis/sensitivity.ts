@@ -54,6 +54,8 @@ export interface PriceSensitivity {
   /**
    * The distinct margin bands across every evaluated tier combination, in
    * order close, lean, strong. Empty when no combination was evaluated.
+   * A band has no direction and is filled even when prices are stale, so
+   * read it only when `status` is "stable".
    */
   readonly bands: readonly MarginBand[];
   readonly lines: readonly string[];
@@ -64,7 +66,12 @@ export function analyzePriceSensitivity(
   context: EvaluationContext,
 ): PriceSensitivity {
   const { rosterId, values } = context;
-  const score = scoreTrade(trade, { ...context, packageDiscount: false });
+  // Priced at market value whatever the caller counts in its own verdict.
+  const score = scoreTrade(trade, {
+    ...context,
+    packageDiscount: false,
+    countUnproven: false,
+  });
   const priced = { get: 0, give: 0 };
   const unknown = { get: 0, give: 0 };
   const byRight = new Map<string, [PickFlow, ...PickFlow[]]>();
