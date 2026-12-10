@@ -281,6 +281,24 @@ describe("positional need", () => {
     );
   });
 
+  it("counts need only when the backtest asks for it", () => {
+    const score = scoreTrade(
+      {
+        ...trade([], []),
+        sides: [
+          { rosterId: 6, sends: [{ asset: player("102"), toRosterId: 2 }] },
+          { rosterId: 2, sends: [{ asset: player("101"), toRosterId: 6 }] },
+        ],
+      },
+      context({ rosterId: 6, league: LEAGUE, countUnproven: true }),
+    );
+    assert.equal(score.get, 8800);
+    assert.equal(score.give, 5400);
+    assert.deepEqual(score.gets[0]?.notes, ["need +10%"]);
+    assert.deepEqual(score.gives[0]?.notes, ["surplus -10%"]);
+    assert.equal("notCounted" in score, false);
+  });
+
   it("says when need was not assessed", () => {
     const without = scoreTrade(
       trade([player("102")], [player("101")]),
@@ -445,6 +463,33 @@ describe("signals tested in the backtest and left off by default", () => {
     assert.equal(score.get, 6000 + 1250 + 500);
     assert.equal(score.give, 8000);
     assert.deepEqual(score.gets[2]?.notes, ["extra piece -50%"]);
+  });
+
+  it("the package discount picks the would-be extras by their would-be value", () => {
+    // An older Charlie (3,000) and Echo (2,500) for Delta (4,000): the age
+    // curve takes Charlie to 2,250, below Echo, so the cheaper piece differs.
+    const values = table({
+      players: [
+        ["Charlie Veteran", "RB", 31.5, 3000, "9003"],
+        ["Delta Thrower", "QB", 27, 4000, "9004"],
+        ["Echo Tight", "TE", 24, 2500, "9005"],
+      ],
+    });
+    const offer = trade([player("104")], [player("103"), player("105")]);
+    const counted = scoreTrade(
+      offer,
+      context({ values, packageDiscount: true, countUnproven: true }),
+    );
+    // Charlie counts 25% lower (2,250), so he is the cheaper, halved piece.
+    assert.equal(counted.get, 1125 + 2500);
+    const market = scoreTrade(
+      offer,
+      context({ values, packageDiscount: true }),
+    );
+    // At market the cheaper piece is Echo.
+    assert.equal(market.get, 3000 + 1250);
+    assert.equal(market.notCounted?.margin, counted.margin);
+    assert.equal(market.notCounted.direction, counted.direction);
   });
 
   it("the package discount does nothing to an even swap or when it is off", () => {

@@ -346,26 +346,29 @@ export function scoreTrade(
     };
   };
 
-  /** Halves the `extra` least valuable assets of the side that gets more pieces. */
+  /**
+   * Halves the `extra` least valuable assets of the side that gets more
+   * pieces. The would-be values pick their own least valuable assets, so they
+   * match what counting age and need would have produced.
+   */
   const discountExtras = (side: readonly Scored[], extra: number): Scored[] => {
-    const cheapest = new Set(
-      [...side]
-        .sort((a, b) => a.asset.adjusted - b.asset.adjusted)
-        .slice(0, extra),
-    );
-    return side.map((scored) =>
-      cheapest.has(scored)
+    const cheapest = (value: (scored: Scored) => number) =>
+      new Set([...side].sort((a, b) => value(a) - value(b)).slice(0, extra));
+    const countedExtras = cheapest((scored) => scored.asset.adjusted);
+    const wouldBeExtras = cheapest((scored) => scored.wouldBe);
+    return side.map((scored) => ({
+      ...scored,
+      asset: countedExtras.has(scored)
         ? {
-            ...scored,
-            asset: {
-              ...scored.asset,
-              adjusted: Math.round(scored.asset.adjusted / 2),
-              notes: [...scored.asset.notes, "extra piece -50%"],
-            },
-            wouldBe: Math.round(scored.wouldBe / 2),
+            ...scored.asset,
+            adjusted: Math.round(scored.asset.adjusted / 2),
+            notes: [...scored.asset.notes, "extra piece -50%"],
           }
-        : scored,
-    );
+        : scored.asset,
+      wouldBe: wouldBeExtras.has(scored)
+        ? Math.round(scored.wouldBe / 2)
+        : scored.wouldBe,
+    }));
   };
 
   let scoredGets = trade.sides
