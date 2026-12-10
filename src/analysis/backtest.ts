@@ -3,7 +3,10 @@
  * then check which side is ahead at today's values.
  *
  * Every variant is scored on the same trades with the same outcome, so the
- * rows of the ablation table differ only in the signal being tested.
+ * rows of the ablation table differ only in the signal being tested. One row
+ * is the evaluator as shipped: market value, with a pick priced at its slot
+ * when that slot was settled at trade time. Its record is also broken down by
+ * the size of the margin and by how long ago the trade was.
  *
  * This measures agreement between the market then and the market now. It is
  * not a measure of fantasy points or wins, and because player values persist
@@ -17,12 +20,19 @@ import type {
 } from "../domain/types.ts";
 import type { HistoricalTrade } from "../sleeper/history.ts";
 import type { PickTier, ValueTable } from "../values/dynastyprocess.ts";
-import { scoreTrade, type EvaluationContext } from "./evaluator.ts";
+import {
+  bandFor,
+  scoreTrade,
+  type EvaluationContext,
+  type MarginBand,
+} from "./evaluator.ts";
 
 /** Trades worth less than this in total at trade time are not judged. */
 export const MIN_TOTAL_VALUE = 500;
 /** How far back the momentum signal looks. */
 const MOMENTUM_DAYS = 28;
+/** Trades at least this old count toward the long-horizon record (matches the "over 18 months" bucket). */
+export const LONG_HORIZON_DAYS = 548;
 
 export interface BacktestInput {
   readonly trades: readonly HistoricalTrade[];
@@ -42,6 +52,13 @@ export interface BacktestInput {
 export interface Tally {
   calls: number;
   hits: number;
+}
+
+export interface BandRecord {
+  readonly band: MarginBand;
+  /** Trades at least `LONG_HORIZON_DAYS` old. */
+  readonly longHorizon: Tally;
+  readonly anyAge: Tally;
 }
 
 type SkipReason =
@@ -74,16 +91,19 @@ export interface BacktestResult {
   readonly picks: { readonly total: number; readonly withTier: number };
   /** The evaluator's calls by time elapsed since the trade. */
   readonly byAge: readonly { readonly label: string; readonly tally: Tally }[];
+  /** The shipped evaluator's record by |margin| at trade time, in order close, lean, strong. */
+  readonly trackRecord: readonly BandRecord[];
 }
 
 /** The signals the evaluator ships with. Named so the table can point at it. */
-const EVALUATOR = "Evaluator: age curve + pick tiers";
+const EVALUATOR = "Evaluator: market value + settled pick tiers";
 
 const AGE_BUCKETS = [
   { label: "under 6 months ago", maxDays: 183 },
-  { label: "6 to 18 months ago", maxDays: 548 },
+  { label: "6 to 18 months ago", maxDays: LONG_HORIZON_DAYS },
   { label: "over 18 months ago", maxDays: Infinity },
 ] as const;
+const BANDS = ["close", "lean", "strong"] as const;
 
 export async function runBacktest(
   input: BacktestInput,
@@ -98,10 +118,10 @@ export async function runBacktest(
   const names = [
     "Market value alone",
     "+ age curve",
-    "+ pick tiers known at trade time",
+    EVALUATOR,
     "+ four-week momentum",
     "+ package discount",
-    EVALUATOR,
+    "+ age curve and pick tiers",
   ] as const;
   const variants = names.map((name) => ({
     name,
@@ -113,6 +133,11 @@ export async function runBacktest(
   const byAge = AGE_BUCKETS.map(({ label }) => ({
     label,
     tally: { calls: 0, hits: 0 },
+  }));
+  const trackRecord = BANDS.map((band) => ({
+    band,
+    longHorizon: { calls: 0, hits: 0 },
+    anyAge: { calls: 0, hits: 0 },
   }));
   const picks = { total: 0, withTier: 0 };
   let scored = 0;
@@ -199,10 +224,24 @@ export async function runBacktest(
       }
       if (right(score.margin) && !right(market.margin)) variant.gained++;
       if (!right(score.margin) && right(market.margin)) variant.lost++;
+      const shipped = variant.name === EVALUATOR;
+      if (shipped && score.margin !== 0) {
+        const band = bandFor(score.margin);
+        const record = trackRecord.find((entry) => entry.band === band);
+        const tallies = record
+          ? days >= LONG_HORIZON_DAYS
+            ? [record.anyAge, record.longHorizon]
+            : [record.anyAge]
+          : [];
+        for (const tally of tallies) {
+          tally.calls++;
+          if (right(score.margin)) tally.hits++;
+        }
+      }
       if (score.direction === "fair_preference_dependent") return;
       variant.calls.calls++;
       if (right(score.margin)) variant.calls.hits++;
-      if (variant.name === EVALUATOR && bucket) {
+      if (shipped && bucket) {
         bucket.tally.calls++;
         if (right(score.margin)) bucket.tally.hits++;
       }
@@ -216,6 +255,7 @@ export async function runBacktest(
     variants,
     picks,
     byAge,
+    trackRecord,
   };
 }
 

@@ -84,6 +84,12 @@ const fair = traded(
   [player("102")],
   [player("104"), player("106")],
 );
+// 8500 given for 8000: under 7% against roster 1, who ends up ahead. Over 18 months old.
+const closeMiss = traded(
+  "2025-01-10",
+  [player("102"), player("105")],
+  [player("101")],
+);
 const usedPick = traded("2025-06-01", [pick(2026, 1)], [player("102")]);
 const futurePick = traded("2026-10-01", [pick(2028, 1)], [player("107")]);
 const threeTeam: HistoricalTrade = {
@@ -164,7 +170,11 @@ describe("runBacktest", () => {
       all: [1, 1],
       vsMarket: [1, 0],
     });
-    assert.deepEqual(row(result, "Evaluator").vsMarket, [1, 0]);
+    assert.deepEqual(
+      row(result, "+ age curve and pick tiers").vsMarket,
+      [1, 0],
+    );
+    assert.deepEqual(row(result, "Evaluator").vsMarket, [0, 0]);
     assert.deepEqual(row(result, "+ package discount").vsMarket, [1, 0]);
   });
 
@@ -183,19 +193,67 @@ describe("runBacktest", () => {
       [
         "Market value alone",
         "+ age curve",
-        "+ pick tiers known at trade time",
+        "Evaluator: market value + settled pick tiers",
         "+ four-week momentum",
         "+ package discount",
-        "Evaluator: age curve + pick tiers",
+        "+ age curve and pick tiers",
       ],
     );
     assert.deepEqual(row(result, "Market value alone").calls, [4, 2]);
     assert.deepEqual(row(result, "+ age curve").calls, [5, 3]);
     assert.deepEqual(result.byAge, [
       { label: "under 6 months ago", tally: { calls: 2, hits: 2 } },
-      { label: "6 to 18 months ago", tally: { calls: 2, hits: 1 } },
+      { label: "6 to 18 months ago", tally: { calls: 1, hits: 0 } },
       { label: "over 18 months ago", tally: { calls: 1, hits: 0 } },
     ]);
+  });
+
+  it("records the shipped evaluator by margin band and horizon", async () => {
+    const result = await run([hit, miss, closeMiss]);
+    assert.deepEqual(result.trackRecord, [
+      {
+        band: "close",
+        longHorizon: { calls: 1, hits: 0 },
+        anyAge: { calls: 1, hits: 0 },
+      },
+      {
+        band: "lean",
+        longHorizon: { calls: 1, hits: 0 },
+        anyAge: { calls: 1, hits: 0 },
+      },
+      {
+        band: "strong",
+        longHorizon: { calls: 0, hits: 0 },
+        anyAge: { calls: 1, hits: 1 },
+      },
+    ]);
+  });
+
+  it("leaves an exact tie out of the track record", async () => {
+    const result = await run([fair]);
+    assert.ok(result.trackRecord.every((r) => r.anyAge.calls === 0));
+  });
+
+  it("puts a trade exactly 548 days old in the long horizon and the oldest bucket", async () => {
+    // nowTime is 2026-11-19T00:00Z; 548 days earlier is 2025-05-20T00:00Z.
+    const boundary = traded("2025-05-20", [player("102")], [player("101")]);
+    const at = {
+      ...boundary,
+      trade: { ...boundary.trade, completedAt: "2025-05-20T00:00:00.000Z" },
+    };
+    const justUnder = {
+      ...boundary,
+      trade: { ...boundary.trade, completedAt: "2025-05-20T00:00:01.000Z" },
+    };
+    const strong = (result: BacktestResult) =>
+      result.trackRecord.find((r) => r.band === "strong");
+    const on = await run([at]);
+    assert.deepEqual(strong(on)?.longHorizon, { calls: 1, hits: 1 });
+    assert.deepEqual(on.byAge[2]?.tally, { calls: 1, hits: 1 });
+    const under = await run([justUnder]);
+    assert.deepEqual(strong(under)?.longHorizon, { calls: 0, hits: 0 });
+    assert.deepEqual(strong(under)?.anyAge, { calls: 1, hits: 1 });
+    assert.deepEqual(under.byAge[1]?.tally, { calls: 1, hits: 1 });
   });
 
   it("values a used pick as a round-average pick then and the player drafted now", async () => {
@@ -210,9 +268,9 @@ describe("runBacktest", () => {
     const result = await run([usedPick], () => "early");
     assert.deepEqual(row(result, "Market value alone").calls, [1, 0]);
     assert.deepEqual(row(result, "+ age curve").calls, [1, 0]);
-    assert.deepEqual(row(result, "+ pick tiers").calls, [1, 1]);
-    assert.deepEqual(row(result, "+ pick tiers").vsMarket, [1, 0]);
     assert.deepEqual(row(result, "Evaluator").calls, [1, 1]);
+    assert.deepEqual(row(result, "Evaluator").vsMarket, [1, 0]);
+    assert.deepEqual(row(result, "+ age curve and pick tiers").calls, [1, 1]);
     assert.deepEqual(result.picks, { total: 1, withTier: 1 });
   });
 

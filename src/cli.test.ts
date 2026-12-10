@@ -435,7 +435,10 @@ describe("backtest", () => {
       /^Market value alone +0 of 1 +0% \(0% to 79%\) +0 of 1 .* baseline$/m,
     );
     assert.match(text, /^\+ age curve +0 of 1 .* 0\/0, \+0\.0 to \+0\.0$/m);
-    assert.match(text, /^Evaluator: age curve \+ pick tiers +0 of 1 /m);
+    assert.match(
+      text,
+      /^Evaluator: market value \+ settled pick tiers +0 of 1 /m,
+    );
     assert.match(text, /6 to 18 months ago +0 of 1/);
     assert.match(text, /under 6 months ago +0 of 0\s*$/m);
     assert.ok(text.endsWith(ATTRIBUTION));
