@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { reviewDecisions } from "./decision-review.ts";
+import { exactPairedDifference, reviewDecisions } from "./decision-review.ts";
 import type { FrozenDecision, BoundedOutcome } from "./decision-review.ts";
 
 const cutoff = "2026-01-01T00:00:00Z";
@@ -144,4 +144,24 @@ test("does not pool a tuned candidate with an older frozen version", () => {
     () => reviewDecisions("redraft-ppr", [decision, later], [], horizon),
     /version pair/,
   );
+});
+
+test("the exact paired interval matches the binomial bounds it is built from", () => {
+  const near = (actual: number | undefined, expected: number) => {
+    assert.ok(actual !== undefined && Math.abs(actual - expected) < 1e-6);
+  };
+  // 5 of 10 changed calls gained: the exact 95% bounds on that share are
+  // 0.187086 and 0.812914, so the difference is (2 * share - 1) * 10 / 40.
+  const even = exactPairedDifference(5, 5, 40);
+  near(even?.[0], (2 * 0.187086 - 1) * 0.25);
+  near(even?.[1], (2 * 0.812914 - 1) * 0.25);
+  // All four changed calls gained: lower share 0.025^(1/4), upper share 1.
+  const four = exactPairedDifference(4, 0, 30);
+  near(four?.[0], ((2 * 0.025 ** 0.25 - 1) * 4) / 30);
+  near(four?.[1], 4 / 30);
+  // The mirror image is the same interval with its sign turned.
+  const mirror = exactPairedDifference(0, 4, 30);
+  near(mirror?.[0], -4 / 30);
+  near(mirror?.[1], -((2 * 0.025 ** 0.25 - 1) * 4) / 30);
+  assert.equal(exactPairedDifference(0, 0, 30), undefined);
 });

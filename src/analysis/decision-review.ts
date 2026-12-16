@@ -153,3 +153,50 @@ export function reviewDecisions(
   }
   return result;
 }
+
+/** P(X >= k) for X ~ Binomial(n, p), summed in log space. */
+function upperTail(k: number, n: number, p: number): number {
+  let total = 0;
+  let logTerm = n * Math.log1p(-p);
+  const step = Math.log(p) - Math.log1p(-p);
+  for (let i = 0; i <= n; i++) {
+    if (i >= k) total += Math.exp(logTerm);
+    logTerm += Math.log((n - i) / (i + 1)) + step;
+  }
+  return total;
+}
+
+/** Exact (Clopper-Pearson) 95% lower bound on a share of `k` in `n`. */
+function exactLower(k: number, n: number): number {
+  if (k === 0) return 0;
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 60; i++) {
+    const mid = (low + high) / 2;
+    if (upperTail(k, n, mid) < 0.025) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
+/**
+ * 95% interval for candidate hit rate minus baseline hit rate on the same
+ * `paired` calls. Only calls where the two differ can move the difference,
+ * so the interval is the exact binomial one on the candidate's share of
+ * those calls, the interval form of an exact sign test. A normal
+ * approximation calls four changed calls out of four proof; this does not.
+ * Undefined when no call changed: there is then nothing to compare.
+ */
+export function exactPairedDifference(
+  gained: number,
+  lost: number,
+  paired: number,
+): [number, number] | undefined {
+  const changed = gained + lost;
+  if (changed === 0) return undefined;
+  const difference = (share: number) => ((2 * share - 1) * changed) / paired;
+  return [
+    difference(exactLower(gained, changed)),
+    difference(1 - exactLower(lost, changed)),
+  ];
+}

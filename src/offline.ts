@@ -1,8 +1,10 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { z } from "zod";
-import { pairedDifference } from "./analysis/backtest.ts";
 import { solveRedraftLineup } from "./analysis/redraft-lineup.ts";
-import { reviewDecisions } from "./analysis/decision-review.ts";
+import {
+  exactPairedDifference,
+  reviewDecisions,
+} from "./analysis/decision-review.ts";
 
 const safeId = z
   .string()
@@ -175,12 +177,13 @@ export function runOffline(
       `Changed calls: ${String(r.gained)} improved, ${String(r.lost)} worsened.`,
     );
     out(pairedDifferenceLine(r.gained, r.lost, r.paired));
-    if (data.cohort === "dynasty-market")
-      out(
-        "A hit is agreement with the later market direction, not fantasy points or wins.",
-      );
     out(
-      `Not graded as wins: ${String(r.immature)} immature, ${String(r.unknown)} unknown, ${String(r.ties)} tied; baseline abstentions ${String(r.baselineAbstentions)}, candidate abstentions ${String(r.candidateAbstentions)}.`,
+      data.cohort === "dynasty-market"
+        ? "A hit is agreement with the later market direction, not fantasy points or wins."
+        : "A hit is agreement with the outcome label supplied in the snapshot.",
+    );
+    out(
+      `Not graded: ${String(r.immature)} immature, ${String(r.unknown)} unknown, ${String(r.ties)} tied. Abstentions among all ${String(r.eligible)} eligible calls: baseline ${String(r.baselineAbstentions)}, candidate ${String(r.candidateAbstentions)}.`,
     );
     out("Review only. No rule revised or promoted.");
     return 0;
@@ -194,9 +197,8 @@ export function runOffline(
 const MIN_PAIRED_CALLS = 30;
 
 /**
- * Candidate hit rate minus baseline hit rate on the same calls, as a 95%
- * interval. The interval is a normal approximation that collapses on a
- * handful of calls, so below the floor it is withheld.
+ * Candidate hit rate minus baseline hit rate on the same calls, as an exact
+ * 95% interval. Withheld below the floor, and when no call changed.
  */
 export function pairedDifferenceLine(
   gained: number,
@@ -205,12 +207,15 @@ export function pairedDifferenceLine(
 ): string {
   if (paired < MIN_PAIRED_CALLS)
     return `Candidate minus baseline: too few paired calls to say (${String(paired)} of the ${String(MIN_PAIRED_CALLS)} needed).`;
+  const interval = exactPairedDifference(gained, lost, paired);
+  if (!interval)
+    return `Candidate minus baseline: no call changed across ${String(paired)} paired calls, so there is nothing to compare.`;
   const points = (fraction: number) => {
     const value = Math.round(fraction * 1000) / 10;
     return `${value < 0 ? "-" : "+"}${Math.abs(value).toFixed(1)}`;
   };
-  const [low, high] = pairedDifference(gained, lost, paired);
-  return `Candidate minus baseline hit rate: ${points(low)} to ${points(high)} percentage points (95% interval, ${String(paired)} paired calls). The candidate is better only if this interval is entirely above zero.`;
+  const [low, high] = interval;
+  return `Candidate minus baseline hit rate: ${points(low)} to ${points(high)} percentage points (95% exact interval from the ${String(gained + lost)} ${gained + lost === 1 ? "call" : "calls"} that changed, ${String(paired)} paired calls). The candidate is better only if this interval is entirely above zero.`;
 }
 
 if (import.meta.main) process.exitCode = runOffline(process.argv.slice(2));
