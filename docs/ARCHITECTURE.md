@@ -130,9 +130,12 @@ the final regular-season week, every roster is one result short, and every
 roster appears once in complete two-team matchups. It declines unresolved
 ties and unsupported league settings. The native
 bracket overrides a projection and does not independently establish seeds.
-A listed matchup is called confirmed only when the league is complete or every
-roster's results cover the whole regular season; a bracket listed earlier is
-declined. The game for first place is the championship; other placement games
+A listed matchup is called confirmed only when the league is complete, or
+every roster in the league is present with results covering the whole regular
+season and the playoff start is a week from 2 to 18; a bracket listed earlier
+is declined. An opponent the bracket lists in two games of the round is not
+confirmed. Output always shows the roster number, with the team name beside it
+when there is one. The game for first place is the championship; other placement games
 are declined, not confirmed.
 
 ### Offline full-PPR lineup and evidence review
@@ -147,7 +150,7 @@ are declined, not confirmed.
   (at most 12 slots and 64 candidates). It holds locked starters in place, cannot
   start a player twice, and withholds its call when a material input is unknown,
   when a slot cannot be filled, or when the best complete lineup projects below
-  a current lineup that leaves a slot empty.
+  the current one.
   It recommends a lineup and never writes one.
 - `npm run learn -- <review.json>` evaluates a fixed baseline/candidate pair
   against the same matured observation for each distinct event. Dynasty market
@@ -155,6 +158,12 @@ are declined, not confirmed.
   is not fantasy production and neither horizon is a claim about actual traded
   roster outcomes. Unknown, immature, ties, and abstentions stay visible;
   reports retain the common-cases denominator and count improvements and regressions.
+  On 30 or more paired calls the report gives two separate quantities: the
+  observed difference in hit rate, with no interval, and the share of changed
+  calls the candidate got right, with an exact 95% interval compared against an
+  even split. The conclusion is drawn from the unrounded bounds. Timestamps
+  finer than a millisecond are refused, since cutting them could move evidence
+  back across a cutoff.
   Run examples use synthetic data.
 - The reviewer is not a training, provenance, or storage service. The caller
   must actually freeze decisions before outcomes, use independent evidence,
