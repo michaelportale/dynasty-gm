@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
+import { renderRecon } from "./recon.ts";
+
+// SYNTHETIC: an invented eight-team league in its final regular-season week.
+const LABELS = new Map([
+  [1, "Foxes"],
+  [2, "Owls"],
+  [3, "Bears"],
+  [4, "Lions"],
+  [5, "Hounds"],
+  [6, "Ravens"],
+  [7, "Comets"],
+  [8, "Ants"],
+]);
+const LEAGUE: SleeperLeague = {
+  league_id: "100000000000000001",
+  season: "2026",
+  status: "in_season",
+  total_rosters: 8,
+  settings: {
+    playoff_teams: 8,
+    playoff_week_start: 15,
+    divisions: 0,
+    playoff_type: 0,
+    league_average_match: 0,
+  },
+  roster_positions: ["QB"],
+};
+// Foxes v Ants, Owls v Ravens, Bears v Comets, Lions v Hounds.
+const MATCHUP = [1, 2, 3, 4, 4, 2, 3, 1];
+type Row = readonly [wins: number, ties: number, pointsFor: number];
+const STANDINGS: readonly Row[] = [
+  [12, 0, 1550],
+  [11, 0, 1500],
+  [9, 0, 1460],
+  [8, 0, 1420],
+  [8, 0, 1330],
+  [7, 0, 1310],
+  [7, 0, 1410],
+  [6, 0, 1300],
+];
+const SCORES = [120, 97.2, 115, 110, 105, 100, 90, 101];
+
+/** The "what flips it" line for the Comets (roster 7), who are losing to the Bears. */
+function flip(
+  scores: readonly number[],
+  standings: readonly Row[] = STANDINGS,
+): string {
+  const rosters: SleeperRoster[] = standings.map(([wins, ties, fpts], i) => ({
+    roster_id: i + 1,
+    settings: { wins, ties, losses: 13 - wins - ties, fpts, fpts_decimal: 0 },
+  }));
+  const lines = renderRecon(
+    LEAGUE,
+    rosters,
+    [],
+    7,
+    1,
+    LABELS,
+    scores.map((points, i) => ({
+      roster_id: i + 1,
+      matchup_id: MATCHUP[i],
+      points,
+    })),
+  );
+  return lines.find((line) => line.startsWith("What flips it")) ?? "";
+}
+const withScore = (roster: number, points: number) =>
+  SCORES.map((score, i) => (i === roster - 1 ? points : score));
+
+describe("what flips a projected seed", () => {
+  it("names the losing side's winning score", () => {
+    assert.match(
+      flip(SCORES),
+      /for Owls rises by 2\.81 points .* you project as No\. 6 vs Bears\.$/,
+    );
+  });
+
+  it("finds the flip in a game that is tied right now", () => {
+    assert.match(
+      flip(withScore(2, 100)),
+      /for Owls rises by 0\.01 points .* you project as No\. 6 vs Bears\.$/,
+    );
+  });
+
+  it("finds a flip that needs only points for, not a win", () => {
+    // The Owls lead the Ravens by 40, so the Ravens finish level with the
+    // Comets on record and 1.00 behind on points for.
+    const standings = STANDINGS.map((row, i): Row =>
+      i === 5 ? [7, 0, 1399] : row,
+    );
+    assert.match(
+      flip(withScore(2, 140), standings),
+      /for Ravens rises by 1\.01 points .* you project as No\. 7 vs Owls\.$/,
+    );
+  });
+
+  it("finds a flip that needs only a tie", () => {
+    // The Ants are 6-6-1 with more points for than the Comets. A tie with the
+    // Foxes, 19 away, puts them level on record and ahead.
+    const standings = STANDINGS.map((row, i): Row =>
+      i === 7 ? [6, 1, 1450] : row,
+    );
+    assert.match(
+      flip(withScore(2, 60), standings),
+      /for Ants rises by 19\.00 points .* you project as No\. 8 vs Foxes\.$/,
+    );
+  });
+});

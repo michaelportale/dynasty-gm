@@ -83,6 +83,60 @@ function applyWeek(
   });
 }
 
+/**
+ * The smallest rise in one roster's score, every other score held, that
+ * changes the projected seed or opponent. A projection can change only where
+ * a result changes (a tie, then a win) or where that roster's points for draw
+ * level with and then pass another's, so those are the rises tried. A rise
+ * that leaves a tie the standings cannot break is not a flip.
+ */
+function smallestFlip(
+  pairs: readonly Pair[],
+  mine: number,
+  index: number,
+  opponentId: number,
+) {
+  const now = applyWeek(pairs);
+  let best:
+    | {
+        other: Standing;
+        delta: number;
+        changed: NonNullable<ReturnType<typeof ranks>>;
+      }
+    | undefined;
+  for (const [a, b, scoreA, scoreB] of pairs) {
+    for (const [other, behind] of [
+      [a, scoreB - scoreA],
+      [b, scoreA - scoreB],
+    ] as const) {
+      const pointsFor = now.find((row) => row.id === other.id)?.pf ?? 0;
+      const rises = [
+        behind,
+        behind + 1,
+        ...now.flatMap((row) =>
+          row.id === other.id
+            ? []
+            : [row.pf - pointsFor, row.pf - pointsFor + 1],
+        ),
+      ]
+        .filter((delta) => delta > 0)
+        .sort((x, y) => x - y);
+      for (const delta of rises) {
+        if (best && delta >= best.delta) break;
+        const changed = ranks(applyWeek(pairs, { id: other.id, delta }), mine);
+        if (
+          changed &&
+          (changed.index !== index || changed.opponent?.id !== opponentId)
+        ) {
+          best = { other, delta, changed };
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
 export function getLiveWeek(
   league: SleeperLeague,
   rosters: readonly SleeperRoster[],
@@ -227,20 +281,7 @@ export function renderRecon(
   if (index >= 8)
     return ["Projected outside the playoffs · not confirmed by Sleeper."];
   if (!opponent) return missing("The relevant seeding rows are missing.");
-  const swing = pairs
-    ?.flatMap(([a, b, scoreA, scoreB]) => {
-      if (scoreA === scoreB) return [];
-      const other = scoreA < scoreB ? a : b;
-      const delta = Math.abs(scoreA - scoreB) + 1;
-      const changed = ranks(applyWeek(pairs, { id: other.id, delta }), mine);
-      if (
-        !changed ||
-        (changed.index === index && changed.opponent?.id === opponent.id)
-      )
-        return [];
-      return [{ other, delta, changed }];
-    })
-    .sort((a, b) => a.delta - b.delta)[0];
+  const swing = pairs && smallestFlip(pairs, mine, index, opponent.id);
   const rec = `${String(me.wins)}–${String(me.losses)}${me.ties ? `–${String(me.ties)}` : ""}`;
   const rationale =
     peer && record(peer) === record(me)
