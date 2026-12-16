@@ -120,7 +120,20 @@ test("does not present a complete lineup that projects below the current one", (
   });
   assert.deepEqual(result, {
     status: "unavailable",
-    reason:
-      "The best complete lineup projects below the current one, which leaves a slot empty.",
+    reason: "The best complete lineup projects below the current one.",
+  });
+  // Same decline with every slot filled: the starter is out and counts as
+  // zero, and the only replacement projects negative. No slot is empty.
+  const filled = solveRedraftLineup({
+    ...input,
+    slots: [{ id: "def", positions: ["DEF"], currentPlayerId: "starter" }],
+    players: [
+      { ...player("starter", ["DEF"], 5), availability: "unavailable" },
+      player("wall", ["DEF"], -2),
+    ],
+  });
+  assert.deepEqual(filled, {
+    status: "unavailable",
+    reason: "The best complete lineup projects below the current one.",
   });
 });
