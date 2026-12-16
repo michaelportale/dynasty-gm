@@ -20,6 +20,11 @@ const League = z.object({
   total_rosters: z.number().int().positive(),
   settings: z
     .object({
+      playoff_teams: z.number().int().nonnegative().optional(),
+      playoff_week_start: z.number().int().nonnegative().optional(),
+      divisions: z.number().int().nonnegative().nullish(),
+      league_average_match: z.number().int().nullish(),
+      playoff_type: z.number().int().nullish(),
       type: z.number().int().optional(),
       draft_rounds: z.number().int().nonnegative().optional(),
       pick_trading: z.number().int().optional(),
@@ -32,10 +37,40 @@ const League = z.object({
 
 const Roster = z.object({
   roster_id: RosterId,
+  settings: z
+    .object({
+      wins: z.number().int().nonnegative().optional(),
+      losses: z.number().int().nonnegative().optional(),
+      ties: z.number().int().nonnegative().optional(),
+      fpts: z.number().int().optional(),
+      fpts_decimal: z.number().int().min(0).max(99).optional(),
+      division: z.number().int().nonnegative().nullish(),
+    })
+    .nullish(),
   owner_id: z.string().nullish(),
   reserve: z.array(z.string()).nullish(),
   taxi: z.array(z.string()).nullish(),
   players: z.array(z.string()).nullish(),
+});
+
+const NflState = z.object({
+  week: z.number().int().nonnegative(),
+  leg: z.number().int().nonnegative(),
+  season_type: z.string(),
+  season: z.string().regex(/^\d{4}$/),
+});
+const WeeklyScore = z.object({
+  matchup_id: RosterId.nullish(),
+  roster_id: RosterId,
+  points: z.number().nullish(),
+  custom_points: z.number().nullish(),
+});
+export type SleeperWeeklyScore = z.infer<typeof WeeklyScore>;
+
+const LeagueUser = z.object({
+  user_id: NumericId,
+  display_name: z.string().nullish(),
+  metadata: z.object({ team_name: z.string().nullish() }).nullish(),
 });
 
 const TradedPick = z.object({
@@ -70,6 +105,10 @@ const TradeTransaction = z.object({
 
 /** One playoff game. `p` marks a placement game: its winner finished in place `p`. */
 const BracketGame = z.object({
+  r: RosterId.nullish(),
+  m: RosterId.nullish(),
+  t1: RosterId.nullish(),
+  t2: RosterId.nullish(),
   w: RosterId.nullish(),
   l: RosterId.nullish(),
   p: z.number().int().positive().nullish(),
@@ -131,6 +170,26 @@ export class SleeperPublic {
     return getJson(
       `${ROOT}/league/${leagueId}/rosters`,
       z.array(Roster),
+      this.#fetch,
+    );
+  }
+
+  regularWeekState(): Promise<z.infer<typeof NflState>> {
+    return getJson(`${ROOT}/state/nfl`, NflState, this.#fetch);
+  }
+
+  weekScores(leagueId: string, week: number): Promise<SleeperWeeklyScore[]> {
+    return getJson(
+      `${ROOT}/league/${leagueId}/matchups/${String(week)}`,
+      z.array(WeeklyScore),
+      this.#fetch,
+    );
+  }
+
+  users(leagueId: string): Promise<z.infer<typeof LeagueUser>[]> {
+    return getJson(
+      `${ROOT}/league/${leagueId}/users`,
+      z.array(LeagueUser),
       this.#fetch,
     );
   }

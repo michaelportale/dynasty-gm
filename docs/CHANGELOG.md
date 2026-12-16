@@ -1,6 +1,14 @@
 # Changelog
 
 Newest first.
+## 2026-12-15 — Read-only playoff recon
+
+- Added `npm run recon` to read the native Sleeper winners bracket and distinguish confirmed matchups from supported standard eight-team projections.
+
+- Added an offline full-PPR lineup optimizer with explicit eligibility and locks,
+  plus fixed-horizon paired decision reviews that separate dynasty market from redraft.
+  Neither command requests provider access or changes the model or league.
+- Added a synthetic interactive demo generated from the three workflows.
 
 ## 2026-12-01 — Public release preparation
 - Reader guide no longer explains how to obtain a session; it describes the optional, off-by-default authenticated reader factually (own session, Keychain, read-only, undocumented endpoint, users review Sleeper's terms). README aligned. No code changes.

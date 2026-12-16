@@ -883,3 +883,151 @@ it("reports a traded draft right and its original companion through fake HTTP", 
   assert.match(r.text, /rookie movement/);
   assert.match(r.text, /Companion 102/);
 });
+
+describe("playoff recon", () => {
+  const reconRoutes = (
+    bracket: unknown[],
+    { complete = true, divisions = 0, exactTie = false, type = 2 } = {},
+  ) => ({
+    [SLEEPER]: {
+      league_id: LEAGUE,
+      season: "2026",
+      status: "in_season",
+      total_rosters: 8,
+      settings: {
+        type,
+        playoff_teams: 8,
+        playoff_week_start: 15,
+        divisions,
+        playoff_type: 0,
+        league_average_match: 0,
+      },
+      roster_positions: ["QB"],
+      scoring_settings: { rec: 1 },
+    },
+    [`${SLEEPER}/rosters`]: Array.from({ length: 8 }, (_, index) => ({
+      roster_id: index + 1,
+      owner_id: index === 5 ? USER : String(index + 1),
+      settings: {
+        wins: 7,
+        losses: complete ? 7 : 6,
+        ties: 0,
+        fpts: exactTie && index === 6 ? 95 : 100 - index,
+        fpts_decimal: 50,
+      },
+    })),
+    [`${SLEEPER}/users`]: [
+      {
+        user_id: "3",
+        display_name: "Manager",
+        metadata: { team_name: "Example Cats" },
+      },
+    ],
+    [`${SLEEPER}/winners_bracket`]: bracket,
+  });
+
+  it("confirms only a directly reported winner bracket matchup in the requested round", async () => {
+    const fetch = fakeFetch(
+      reconRoutes([
+        { r: 1, m: 1, t1: 6, t2: 2 },
+        { r: 2, m: 5, t1: 3, t2: 6 },
+      ]),
+    );
+    const result = await run(["recon", "--round", "2"], { fetch });
+    assert.equal(result.code, 0);
+    assert.match(result.text, /Confirmed · Example Cats · round 2/);
+    assert.doesNotMatch(result.text, /Projected/);
+  });
+
+  it("projects standard seeding once complete, exposes the PF margin, and makes no matchups or market reads", async () => {
+    const fetch = fakeFetch(reconRoutes([], { type: 0 })); // PPR redraft; no value or draft data.
+    const result = await run(["recon"], { fetch });
+    assert.equal(result.code, 0);
+    assert.match(result.text, /Projected · No. 6 vs No. 3 Example Cats/);
+    assert.match(result.text, /7–7; 1.00 PF ahead of roster 7/);
+    assert.deepEqual(
+      new Set(fetch.calls),
+      new Set([
+        SLEEPER,
+        `${SLEEPER}/rosters`,
+        `${SLEEPER}/users`,
+        `${SLEEPER}/winners_bracket`,
+      ]),
+    );
+  });
+
+  it("does not guess with pending bracket slots, placement rows, incomplete play, or unsupported settings or ties", async () => {
+    for (const fixture of [
+      reconRoutes([{ r: 1, m: 1, t1: 6, t2: null, t2_from: { w: 2 } }]),
+      reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, p: 3 }]),
+      reconRoutes([], { complete: false }),
+      reconRoutes([], { divisions: 2 }),
+      reconRoutes([], { exactTie: true }),
+    ]) {
+      const result = await run(["recon"], { fetch: fakeFetch(fixture) });
+      assert.equal(result.code, 0);
+      assert.match(result.text, /^Opponent unavailable/);
+    }
+  });
+  it("uses only a proven final regular week, overlays its scores once, and shows a seed flip", async () => {
+    const state = "https://api.sleeper.app/v1/state/nfl";
+    const matchup = `${SLEEPER}/matchups/14`;
+    const scores = Array.from({ length: 8 }, (_, i) => ({
+      roster_id: i + 1,
+      matchup_id: Math.min(i + 1, 8 - i),
+      points: 110 - i,
+      custom_points: i === 7 ? 0 : null,
+    }));
+    const live = fakeFetch({
+      ...reconRoutes([], { complete: false }),
+      [state]: { season_type: "regular", season: "2026", week: 14, leg: 14 },
+      [matchup]: scores,
+    });
+    const result = await run(["recon"], { fetch: live });
+    assert.equal(result.code, 0);
+    assert.match(result.text, /Projected · No. 6 vs No. 3 Example Cats/);
+    assert.match(result.text, /Final regular-season week, as scored now/);
+    assert.match(
+      result.text,
+      /remaining players not checked\): if the score for .+ rises by [\d.]+ points/,
+    );
+    assert.ok(live.calls.includes(matchup));
+    for (const fetch of [
+      fakeFetch({
+        ...reconRoutes([], { complete: false }),
+        [state]: { season_type: "regular", season: "2026", week: 15, leg: 15 },
+      }),
+      fakeFetch({
+        ...reconRoutes([], { complete: false }),
+        [state]: { season_type: "regular", season: "2026", week: 14, leg: 14 },
+        [matchup]: scores.slice(1),
+      }),
+    ]) {
+      const unavailable = await run(["recon"], { fetch });
+      assert.match(unavailable.text, /^Opponent unavailable/);
+      assert.ok(!fetch.calls.includes(`${SLEEPER}/matchups/15`));
+    }
+    const rolled = fakeFetch(reconRoutes([]));
+    const finished = await run(["recon"], { fetch: rolled });
+    assert.doesNotMatch(finished.text, /as scored now/);
+    assert.ok(!rolled.calls.includes(state));
+  });
+
+  it("leaves duplicate opponent bracket rows and later-round projections unresolved", async () => {
+    for (const [args, fixture] of [
+      [
+        ["recon"],
+        reconRoutes([
+          { r: 1, m: 1, t1: 6, t2: 2 },
+          { r: 1, m: 2, t1: 2, t2: 8 },
+        ]),
+      ],
+      [["recon", "--round", "2"], reconRoutes([], { complete: false })],
+    ] as const) {
+      const fetch = fakeFetch(fixture);
+      const result = await run(args, { fetch });
+      assert.match(result.text, /^Opponent unavailable/);
+      assert.ok(!fetch.calls.includes("https://api.sleeper.app/v1/state/nfl"));
+    }
+  });
+});
