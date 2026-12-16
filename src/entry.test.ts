@@ -46,7 +46,9 @@ it("does nothing when a command module is only imported", () => {
   const imported = run(
     "--input-type=module",
     "--eval",
-    `await import(${JSON.stringify(path("src/offline.ts"))}); await import(${JSON.stringify(path("src/cli.ts"))});`,
+    // A module specifier is a URL: a native path breaks on "#" and on a
+    // Windows drive letter.
+    `await import(${JSON.stringify(new URL("./offline.ts", import.meta.url).href)}); await import(${JSON.stringify(new URL("./cli.ts", import.meta.url).href)});`,
     "redraft",
   );
   assert.equal(imported.status, 0, imported.stderr);
