@@ -163,7 +163,7 @@ export function renderRecon(
     league.status !== "in_season" ||
     config?.playoff_teams !== 8 ||
     config.playoff_week_start === undefined ||
-    (config.divisions ?? 0) > 0 ||
+    (config.divisions ?? 0) !== 0 ||
     config.league_average_match !== 0 ||
     config.playoff_type !== 0 ||
     ids.size !== league.total_rosters ||

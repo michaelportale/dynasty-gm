@@ -12,6 +12,22 @@ const ROOT = "https://api.sleeper.app/v1";
 const RosterId = z.number().int().positive();
 const NumericId = z.string().regex(/^\d{1,24}$/);
 
+/**
+ * Playoff recon reads a few fields no other command needs. These schemas are
+ * shared, so a value recon cannot use must never fail the read for everyone
+ * else: it reads as absent, and recon declines to project.
+ */
+const reconOnly = <T extends z.ZodType>(schema: T) =>
+  schema.optional().catch(undefined);
+/** Stands in for a division value that was present but unreadable: never "no divisions". */
+const UNREADABLE_DIVISION = -1;
+const reconDivision = z
+  .number()
+  .int()
+  .nonnegative()
+  .nullish()
+  .catch(UNREADABLE_DIVISION);
+
 const League = z.object({
   league_id: NumericId,
   season: z.string().regex(/^\d{4}$/),
@@ -20,11 +36,11 @@ const League = z.object({
   total_rosters: z.number().int().positive(),
   settings: z
     .object({
-      playoff_teams: z.number().int().nonnegative().optional(),
-      playoff_week_start: z.number().int().nonnegative().optional(),
-      divisions: z.number().int().nonnegative().nullish(),
-      league_average_match: z.number().int().nullish(),
-      playoff_type: z.number().int().nullish(),
+      playoff_teams: reconOnly(z.number().int().nonnegative()),
+      playoff_week_start: reconOnly(z.number().int().nonnegative()),
+      divisions: reconDivision,
+      league_average_match: reconOnly(z.number().int()),
+      playoff_type: reconOnly(z.number().int()),
       type: z.number().int().optional(),
       draft_rounds: z.number().int().nonnegative().optional(),
       pick_trading: z.number().int().optional(),
@@ -37,16 +53,16 @@ const League = z.object({
 
 const Roster = z.object({
   roster_id: RosterId,
-  settings: z
-    .object({
-      wins: z.number().int().nonnegative().optional(),
-      losses: z.number().int().nonnegative().optional(),
-      ties: z.number().int().nonnegative().optional(),
-      fpts: z.number().int().optional(),
-      fpts_decimal: z.number().int().min(0).max(99).optional(),
-      division: z.number().int().nonnegative().nullish(),
-    })
-    .nullish(),
+  settings: reconOnly(
+    z.object({
+      wins: reconOnly(z.number().int().nonnegative()),
+      losses: reconOnly(z.number().int().nonnegative()),
+      ties: reconOnly(z.number().int().nonnegative()),
+      fpts: reconOnly(z.number().int()),
+      fpts_decimal: reconOnly(z.number().int().min(0).max(99)),
+      division: reconDivision,
+    }),
+  ),
   owner_id: z.string().nullish(),
   reserve: z.array(z.string()).nullish(),
   taxi: z.array(z.string()).nullish(),
@@ -105,10 +121,12 @@ const TradeTransaction = z.object({
 
 /** One playoff game. `p` marks a placement game: its winner finished in place `p`. */
 const BracketGame = z.object({
-  r: RosterId.nullish(),
-  m: RosterId.nullish(),
-  t1: RosterId.nullish(),
-  t2: RosterId.nullish(),
+  // Round, match and the two rosters. A slot still waiting on an earlier game
+  // is null or a reference such as `{ w: 1 }`; both read as absent.
+  r: reconOnly(RosterId),
+  m: reconOnly(RosterId),
+  t1: reconOnly(RosterId),
+  t2: reconOnly(RosterId),
   w: RosterId.nullish(),
   l: RosterId.nullish(),
   p: z.number().int().positive().nullish(),

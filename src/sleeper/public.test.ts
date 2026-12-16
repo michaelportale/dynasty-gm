@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { fakeFetch } from "../testing/fixtures.ts";
+import { SleeperPublic } from "./public.ts";
+
+// SYNTHETIC: an invented league ID and invented rows.
+const LEAGUE = "100000000000000001";
+const ROOT = `https://api.sleeper.app/v1/league/${LEAGUE}`;
+const BASE = {
+  league_id: LEAGUE,
+  season: "2026",
+  status: "in_season",
+  total_rosters: 8,
+  roster_positions: ["QB"],
+};
+
+describe("fields only playoff recon reads never fail a shared read", () => {
+  it("reads a bracket whose slot is a reference to an earlier game", async () => {
+    const api = new SleeperPublic(
+      fakeFetch({
+        [`${ROOT}/winners_bracket`]: [
+          { r: 2, m: 5, t1: { w: 1 }, t2: 3, w: 3, l: 4 },
+          { r: "two", m: null, t1: 1, t2: 2, w: null, l: null, p: 1 },
+        ],
+      }),
+    );
+    const [semi, final] = await api.winnersBracket(LEAGUE);
+    assert.deepEqual(
+      [semi?.t1, semi?.t2, semi?.w, semi?.l],
+      [undefined, 3, 3, 4],
+    );
+    assert.deepEqual([final?.r, final?.m, final?.p], [undefined, undefined, 1]);
+  });
+
+  it("reads rosters whose standings are missing, null, fractional or not an object", async () => {
+    const api = new SleeperPublic(
+      fakeFetch({
+        [`${ROOT}/rosters`]: [
+          { roster_id: 1, players: ["101"] },
+          { roster_id: 2, settings: null },
+          { roster_id: 3, settings: "pending" },
+          {
+            roster_id: 4,
+            settings: { wins: null, fpts: 12.5, fpts_decimal: null },
+          },
+          {
+            roster_id: 5,
+            settings: { wins: 7, losses: 7, ties: 0, fpts: 100, division: "A" },
+          },
+        ],
+      }),
+    );
+    const rosters = await api.rosters(LEAGUE);
+    assert.deepEqual(
+      rosters.map((roster) => roster.roster_id),
+      [1, 2, 3, 4, 5],
+    );
+    const [, , , nulls, lettered] = rosters.map((roster) => roster.settings);
+    assert.deepEqual(
+      [nulls?.wins, nulls?.fpts, nulls?.fpts_decimal, lettered?.wins],
+      [undefined, undefined, undefined, 7],
+    );
+    // Present but unreadable is not the same as "no division".
+    assert.notEqual(lettered?.division ?? 0, 0);
+  });
+
+  it("reads a league whose playoff settings are missing or unreadable", async () => {
+    const api = new SleeperPublic(
+      fakeFetch({
+        [ROOT]: {
+          ...BASE,
+          settings: {
+            type: 2,
+            playoff_teams: "eight",
+            playoff_week_start: 15.5,
+            divisions: "2",
+            playoff_type: null,
+          },
+        },
+      }),
+    );
+    const league = await api.league(LEAGUE);
+    const { settings } = league;
+    assert.deepEqual(
+      [settings?.type, settings?.playoff_teams, settings?.playoff_week_start],
+      [2, undefined, undefined],
+    );
+    assert.notEqual(settings?.divisions ?? 0, 0);
+  });
+});

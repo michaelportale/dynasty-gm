@@ -969,6 +969,43 @@ describe("playoff recon", () => {
       assert.match(result.text, /^Opponent unavailable/);
     }
   });
+
+  it("declines, and does not fail, when standings or settings are unreadable", async () => {
+    const base = reconRoutes([]);
+    const rosters = base[`${SLEEPER}/rosters`];
+    const league = base[SLEEPER];
+    for (const fixture of [
+      {
+        ...base,
+        [`${SLEEPER}/rosters`]: rosters.map((roster) =>
+          roster.roster_id === 4
+            ? {
+                ...roster,
+                settings: { ...roster.settings, fpts_decimal: null },
+              }
+            : roster,
+        ),
+      },
+      {
+        ...base,
+        [`${SLEEPER}/rosters`]: rosters.map((roster) =>
+          roster.roster_id === 4 ? { ...roster, settings: "pending" } : roster,
+        ),
+      },
+      {
+        ...base,
+        [SLEEPER]: {
+          ...league,
+          settings: { ...league.settings, divisions: "2" },
+        },
+      },
+    ]) {
+      const result = await run(["recon"], { fetch: fakeFetch(fixture) });
+      assert.equal(result.code, 0);
+      assert.match(result.text, /^Opponent unavailable/);
+    }
+  });
+
   it("uses only a proven final regular week, overlays its scores once, and shows a seed flip", async () => {
     const state = "https://api.sleeper.app/v1/state/nfl";
     const matchup = `${SLEEPER}/matchups/14`;
