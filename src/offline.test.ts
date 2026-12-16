@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { pairedDifferenceLine, runOffline } from "./offline.ts";
+import { pairedComparisonLines, runOffline } from "./offline.ts";
 
 const fixture = (file: string) =>
   fileURLToPath(new URL("../tests/fixtures/" + file, import.meta.url));
@@ -41,36 +41,60 @@ test("learning CLI will not compare on a handful of calls and says what a hit is
     /^A hit is agreement with the later market direction, not fantasy points or wins\.$/m,
   );
 });
-test("the paired difference needs 30 calls, then carries its interval", () => {
+test("the paired comparison needs 30 calls", () => {
   // One call the candidate gained must not read as proof.
-  assert.equal(
-    pairedDifferenceLine(1, 0, 1),
+  assert.deepEqual(pairedComparisonLines(1, 0, 1), [
     "Candidate minus baseline: too few paired calls to say (1 of the 30 needed).",
-  );
-  assert.match(pairedDifferenceLine(29, 0, 29), /too few paired calls/);
-  // 6 gained, 0 lost: the gained share of changed calls is at least
-  // 0.025^(1/6) = 0.5407, so the difference is at least (2 * 0.5407 - 1) * 6/30.
-  assert.equal(
-    pairedDifferenceLine(6, 0, 30),
-    "Candidate minus baseline hit rate: +1.6 to +20.0 percentage points (95% exact interval from the 6 calls that changed, 30 paired calls). The candidate is better only if this interval is entirely above zero.",
+  ]);
+  assert.match(pairedComparisonLines(29, 0, 29).join("\n"), /too few paired/);
+});
+test("reports the observed difference and, separately, the share of changed calls that helped", () => {
+  // 6 of 30 calls changed, all for the better: 20 points observed. The exact
+  // lower bound on the share that helped is 0.025^(1/6) = 0.5407.
+  assert.deepEqual(pairedComparisonLines(6, 0, 30), [
+    "Candidate minus baseline hit rate: +20.0 percentage points observed on 30 paired calls.",
+    "Share of the 6 changed calls the candidate got right: 100.0% (95% exact interval 54.1% to 100.0%). The interval is entirely above 50%: the candidate did better on these calls.",
+  ]);
+  assert.deepEqual(pairedComparisonLines(0, 6, 30), [
+    "Candidate minus baseline hit rate: -20.0 percentage points observed on 30 paired calls.",
+    "Share of the 6 changed calls the candidate got right: 0.0% (95% exact interval 0.0% to 45.9%). The interval is entirely below 50%: the candidate did worse on these calls.",
+  ]);
+  // The interval is on the share, not on the difference: it is never
+  // presented as bounds on the hit-rate gain.
+  assert.doesNotMatch(
+    pairedComparisonLines(6, 0, 30)[0] ?? "",
+    /interval|to \+/,
   );
 });
 test("a few changed calls, all in the candidate's favour, are not proof", () => {
   // An exact sign test on 4 of 4 or 5 of 5 is not significant; 6 of 6 is.
-  assert.match(pairedDifferenceLine(4, 0, 30), /: -2\.7 to \+13\.3 percentage/);
+  for (const [gained, lost, paired] of [
+    [4, 0, 30],
+    [5, 0, 30],
+    [4, 0, 100],
+    [6, 1, 30],
+    [5, 5, 40],
+  ] as const)
+    assert.match(
+      pairedComparisonLines(gained, lost, paired)[1] ?? "",
+      /The interval includes 50%: these calls do not show a difference\.$/,
+    );
   assert.match(
-    pairedDifferenceLine(5, 0, 30),
-    /: -0\.\d to \+16\.7 percentage/,
+    pairedComparisonLines(1, 0, 30)[1] ?? "",
+    /^Share of the 1 changed call the candidate/,
   );
-  assert.match(pairedDifferenceLine(4, 0, 100), /: -0\.8 to \+4\.0 percentage/);
-  assert.match(pairedDifferenceLine(6, 1, 30), /: -\d+\.\d to \+/);
-  assert.match(pairedDifferenceLine(0, 6, 30), /: -20\.0 to -1\.6 percentage/);
-  assert.match(pairedDifferenceLine(1, 0, 30), /from the 1 call that changed/);
+});
+test("the conclusion comes from the bounds themselves, not their rounded print", () => {
+  // In 1,000 paired calls both differences print as +0.5 or +0.6 points and
+  // both differences are tiny, yet only six of six excludes an even split.
+  assert.match(pairedComparisonLines(5, 0, 1000)[1] ?? "", /includes 50%/);
+  assert.match(pairedComparisonLines(6, 0, 1000)[1] ?? "", /entirely above/);
 });
 test("no changed call is nothing to compare, not a zero-width interval", () => {
-  const line = pairedDifferenceLine(0, 0, 40);
-  assert.match(line, /no call changed/);
-  assert.doesNotMatch(line, /interval|\+0\.0/);
+  const lines = pairedComparisonLines(0, 0, 40);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0] ?? "", /no call changed/);
+  assert.doesNotMatch(lines[0] ?? "", /interval|\+0\.0/);
 });
 test("rejects a fixture supplied to the wrong mode", () => {
   const r = run("redraft", "decision-review.example.json");

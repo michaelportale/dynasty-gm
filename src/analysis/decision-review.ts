@@ -33,13 +33,17 @@ export interface BoundedOutcome {
 }
 
 function instant(value: string): number {
-  // Require timezone-qualified seconds; do not accept a local or date-only cutoff.
+  // Require timezone-qualified seconds; do not accept a local or date-only
+  // cutoff. A finer fraction would be cut to the millisecond, which can move
+  // an instant back across a cutoff, so it is refused.
   if (
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(
       value,
     )
   )
-    throw new Error("A timezone-qualified timestamp is required.");
+    throw new Error(
+      "A timezone-qualified timestamp, to the millisecond at most, is required.",
+    );
   const result = Date.parse(value);
   if (!Number.isFinite(result)) throw new Error("Invalid timestamp.");
   return result;
@@ -180,23 +184,12 @@ function exactLower(k: number, n: number): number {
 }
 
 /**
- * 95% interval for candidate hit rate minus baseline hit rate on the same
- * `paired` calls. Only calls where the two differ can move the difference,
- * so the interval is the exact binomial one on the candidate's share of
- * those calls, the interval form of an exact sign test. A normal
- * approximation calls four changed calls out of four proof; this does not.
- * Undefined when no call changed: there is then nothing to compare.
+ * Exact 95% interval on a share of `hits` in `n`. Used for the candidate's
+ * share of the calls where candidate and baseline differ, which is compared
+ * with an even split: the interval form of an exact sign test. It is not an
+ * interval on the difference in hit rate, which also depends on how many
+ * calls differ.
  */
-export function exactPairedDifference(
-  gained: number,
-  lost: number,
-  paired: number,
-): [number, number] | undefined {
-  const changed = gained + lost;
-  if (changed === 0) return undefined;
-  const difference = (share: number) => ((2 * share - 1) * changed) / paired;
-  return [
-    difference(exactLower(gained, changed)),
-    difference(1 - exactLower(lost, changed)),
-  ];
+export function exactShare(hits: number, n: number): [number, number] {
+  return [exactLower(hits, n), 1 - exactLower(n - hits, n)];
 }

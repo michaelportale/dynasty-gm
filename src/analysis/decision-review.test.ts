@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { exactPairedDifference, reviewDecisions } from "./decision-review.ts";
+import { exactShare, reviewDecisions } from "./decision-review.ts";
 import type { FrozenDecision, BoundedOutcome } from "./decision-review.ts";
 
 const cutoff = "2026-01-01T00:00:00Z";
@@ -146,22 +146,46 @@ test("does not pool a tuned candidate with an older frozen version", () => {
   );
 });
 
-test("the exact paired interval matches the binomial bounds it is built from", () => {
-  const near = (actual: number | undefined, expected: number) => {
-    assert.ok(actual !== undefined && Math.abs(actual - expected) < 1e-6);
+test("the exact interval on a share matches known binomial bounds", () => {
+  const near = (actual: number, expected: number) => {
+    assert.ok(Math.abs(actual - expected) < 1e-6, String(actual));
   };
-  // 5 of 10 changed calls gained: the exact 95% bounds on that share are
-  // 0.187086 and 0.812914, so the difference is (2 * share - 1) * 10 / 40.
-  const even = exactPairedDifference(5, 5, 40);
-  near(even?.[0], (2 * 0.187086 - 1) * 0.25);
-  near(even?.[1], (2 * 0.812914 - 1) * 0.25);
-  // All four changed calls gained: lower share 0.025^(1/4), upper share 1.
-  const four = exactPairedDifference(4, 0, 30);
-  near(four?.[0], ((2 * 0.025 ** 0.25 - 1) * 4) / 30);
-  near(four?.[1], 4 / 30);
-  // The mirror image is the same interval with its sign turned.
-  const mirror = exactPairedDifference(0, 4, 30);
-  near(mirror?.[0], -4 / 30);
-  near(mirror?.[1], -((2 * 0.025 ** 0.25 - 1) * 4) / 30);
-  assert.equal(exactPairedDifference(0, 0, 30), undefined);
+  // Clopper-Pearson 95% bounds for 5 of 10.
+  const [low, high] = exactShare(5, 10);
+  near(low, 0.187086);
+  near(high, 0.812914);
+  // All four: lower bound 0.025^(1/4), upper bound 1. None: the mirror.
+  near(exactShare(4, 4)[0], 0.025 ** 0.25);
+  assert.equal(exactShare(4, 4)[1], 1);
+  assert.equal(exactShare(0, 4)[0], 0);
+  near(exactShare(0, 4)[1], 1 - 0.025 ** 0.25);
+});
+
+test("refuses a timestamp finer than a millisecond, which would be cut to fit", () => {
+  // Published a fraction of a millisecond after the review: not yet evidence.
+  const late = { ...outcome, publishedAt: "2026-01-29T00:00:00.000999Z" };
+  assert.throws(
+    () => reviewDecisions("redraft-ppr", [decision], [late], horizon),
+    /millisecond/,
+  );
+  // Frozen a fraction of a millisecond after its cutoff.
+  assert.throws(
+    () =>
+      reviewDecisions(
+        "redraft-ppr",
+        [{ ...decision, frozenAt: "2026-01-01T00:00:00.0009Z" }],
+        [outcome],
+        horizon,
+      ),
+    /millisecond/,
+  );
+  // Millisecond precision is kept: the same instant grades, the next waits.
+  const exact = { ...outcome, publishedAt: "2026-01-29T00:00:00.000Z" };
+  assert.equal(
+    reviewDecisions("redraft-ppr", [decision], [exact], horizon).paired,
+    1,
+  );
+  const next = { ...outcome, publishedAt: "2026-01-29T00:00:00.001Z" };
+  const waiting = reviewDecisions("redraft-ppr", [decision], [next], horizon);
+  assert.deepEqual([waiting.paired, waiting.unknown], [0, 1]);
 });

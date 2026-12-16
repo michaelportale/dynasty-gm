@@ -1,10 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { z } from "zod";
 import { solveRedraftLineup } from "./analysis/redraft-lineup.ts";
-import {
-  exactPairedDifference,
-  reviewDecisions,
-} from "./analysis/decision-review.ts";
+import { exactShare, reviewDecisions } from "./analysis/decision-review.ts";
 
 const safeId = z
   .string()
@@ -176,7 +173,10 @@ export function runOffline(
     out(
       `Changed calls: ${String(r.gained)} improved, ${String(r.lost)} worsened.`,
     );
-    out(pairedDifferenceLine(r.gained, r.lost, r.paired));
+    // Not forEach(out): the default `out` is console.log, which would also
+    // print the index and the array it is handed.
+    for (const line of pairedComparisonLines(r.gained, r.lost, r.paired))
+      out(line);
     out(
       data.cohort === "dynasty-market"
         ? "A hit is agreement with the later market direction, not fantasy points or wins."
@@ -197,25 +197,40 @@ export function runOffline(
 const MIN_PAIRED_CALLS = 30;
 
 /**
- * Candidate hit rate minus baseline hit rate on the same calls, as an exact
- * 95% interval. Withheld below the floor, and when no call changed.
+ * The comparison on the same calls, as two separate quantities: the observed
+ * difference in hit rate, and the share of changed calls the candidate got
+ * right with its exact 95% interval. Only the share carries an interval and
+ * the conclusion, which is drawn from the bounds before they are rounded.
+ * Withheld below the floor, and when no call changed.
  */
-export function pairedDifferenceLine(
+export function pairedComparisonLines(
   gained: number,
   lost: number,
   paired: number,
-): string {
+): string[] {
   if (paired < MIN_PAIRED_CALLS)
-    return `Candidate minus baseline: too few paired calls to say (${String(paired)} of the ${String(MIN_PAIRED_CALLS)} needed).`;
-  const interval = exactPairedDifference(gained, lost, paired);
-  if (!interval)
-    return `Candidate minus baseline: no call changed across ${String(paired)} paired calls, so there is nothing to compare.`;
-  const points = (fraction: number) => {
-    const value = Math.round(fraction * 1000) / 10;
-    return `${value < 0 ? "-" : "+"}${Math.abs(value).toFixed(1)}`;
-  };
-  const [low, high] = interval;
-  return `Candidate minus baseline hit rate: ${points(low)} to ${points(high)} percentage points (95% exact interval from the ${String(gained + lost)} ${gained + lost === 1 ? "call" : "calls"} that changed, ${String(paired)} paired calls). The candidate is better only if this interval is entirely above zero.`;
+    return [
+      `Candidate minus baseline: too few paired calls to say (${String(paired)} of the ${String(MIN_PAIRED_CALLS)} needed).`,
+    ];
+  const changed = gained + lost;
+  if (changed === 0)
+    return [
+      `Candidate minus baseline: no call changed across ${String(paired)} paired calls, so there is nothing to compare.`,
+    ];
+  const tenths = (fraction: number) => Math.round(fraction * 1000) / 10;
+  const difference = tenths((gained - lost) / paired);
+  const percent = (fraction: number) => `${tenths(fraction).toFixed(1)}%`;
+  const [low, high] = exactShare(gained, changed);
+  const conclusion =
+    low > 0.5
+      ? "is entirely above 50%: the candidate did better on these calls."
+      : high < 0.5
+        ? "is entirely below 50%: the candidate did worse on these calls."
+        : "includes 50%: these calls do not show a difference.";
+  return [
+    `Candidate minus baseline hit rate: ${difference < 0 ? "-" : "+"}${Math.abs(difference).toFixed(1)} percentage points observed on ${String(paired)} paired calls.`,
+    `Share of the ${String(changed)} changed ${changed === 1 ? "call" : "calls"} the candidate got right: ${percent(gained / changed)} (95% exact interval ${percent(low)} to ${percent(high)}). The interval ${conclusion}`,
+  ];
 }
 
 if (import.meta.main) process.exitCode = runOffline(process.argv.slice(2));
