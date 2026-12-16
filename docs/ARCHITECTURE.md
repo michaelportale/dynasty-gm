@@ -134,7 +134,10 @@ A listed matchup is called confirmed only when the league is complete, or
 every roster in the league is present with results covering the whole regular
 season and the playoff start is a week from 2 to 18; a bracket listed earlier
 is declined. An opponent the bracket lists in two games of the round is not
-confirmed. Output always shows the roster number, with the team name beside it
+confirmed. Earlier losses are checked for both sides, and a slot Sleeper fills
+from the loser of an earlier game counts as a loss: two sides that have lost
+make a consolation game, and a pairing of one that has with one that has not
+is declined. Output always shows the roster number, with the team name beside it
 when there is one. The game for first place is the championship; other placement games
 are declined, not confirmed.
 
