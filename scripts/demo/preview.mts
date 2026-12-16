@@ -26,16 +26,16 @@ const league = {
   },
   roster_positions: ["QB"],
 };
-// Wins and points for, by roster.
+// Wins and points for, by roster, after 13 weeks: 52 games, 52 wins.
 const standings = [
-  [12, 1550],
-  [11, 1500],
-  [9, 1460],
-  [8, 1420],
-  [8, 1330],
-  [7, 1310],
-  [7, 1410],
-  [6, 1300],
+  [10, 1550],
+  [9, 1500],
+  [7, 1460],
+  [6, 1420],
+  [6, 1330],
+  [5, 1310],
+  [5, 1410],
+  [4, 1300],
 ] as const;
 const rosters = standings.map(([wins, fpts], i) => ({
   roster_id: i + 1,

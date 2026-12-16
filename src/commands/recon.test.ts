@@ -34,14 +34,14 @@ const LEAGUE: SleeperLeague = {
 const MATCHUP = [1, 2, 3, 4, 4, 2, 3, 1];
 type Row = readonly [wins: number, ties: number, pointsFor: number];
 const STANDINGS: readonly Row[] = [
-  [12, 0, 1550],
-  [11, 0, 1500],
-  [9, 0, 1460],
-  [8, 0, 1420],
-  [8, 0, 1330],
-  [7, 0, 1310],
-  [7, 0, 1410],
-  [6, 0, 1300],
+  [10, 0, 1550],
+  [9, 0, 1500],
+  [7, 0, 1460],
+  [6, 0, 1420],
+  [6, 0, 1330],
+  [5, 0, 1310],
+  [5, 0, 1410],
+  [4, 0, 1300],
 ];
 const SCORES = [120, 97.2, 115, 110, 105, 100, 90, 101];
 
@@ -73,6 +73,15 @@ const withScore = (roster: number, points: number) =>
   SCORES.map((score, i) => (i === roster - 1 ? points : score));
 
 describe("what flips a projected seed", () => {
+  it("starts from standings a real season can produce", () => {
+    // 13 weeks of four games: as many wins as losses, 52 of each.
+    const wins = STANDINGS.reduce(
+      (sum, [won, ties]) => sum + won + ties / 2,
+      0,
+    );
+    assert.equal(wins, (13 * STANDINGS.length) / 2);
+  });
+
   it("names the losing side's winning score", () => {
     assert.match(
       flip(SCORES),
@@ -91,7 +100,7 @@ describe("what flips a projected seed", () => {
     // The Owls lead the Ravens by 40, so the Ravens finish level with the
     // Comets on record and 1.00 behind on points for.
     const standings = STANDINGS.map((row, i): Row =>
-      i === 5 ? [7, 0, 1399] : row,
+      i === 5 ? [5, 0, 1399] : row,
     );
     assert.match(
       flip(withScore(2, 140), standings),
@@ -100,10 +109,10 @@ describe("what flips a projected seed", () => {
   });
 
   it("finds a flip that needs only a tie", () => {
-    // The Ants are 6-6-1 with more points for than the Comets. A tie with the
+    // The Ants are 4-8-1 with more points for than the Comets. A tie with the
     // Foxes, 19 away, puts them level on record and ahead.
     const standings = STANDINGS.map((row, i): Row =>
-      i === 7 ? [6, 1, 1450] : row,
+      i === 7 ? [4, 1, 1450] : row,
     );
     assert.match(
       flip(withScore(2, 60), standings),
