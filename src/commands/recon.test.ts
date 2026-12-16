@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 
 import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
 import { UNREADABLE_MATCH } from "../sleeper/public.ts";
+import type { Row } from "../testing/recon-standings.ts";
+import { STANDINGS } from "../testing/recon-standings.ts";
 import { renderRecon } from "./recon.ts";
 
 // SYNTHETIC: an invented eight-team league in its final regular-season week.
@@ -32,17 +34,6 @@ const LEAGUE: SleeperLeague = {
 };
 // Foxes v Ants, Owls v Ravens, Bears v Comets, Lions v Hounds.
 const MATCHUP = [1, 2, 3, 4, 4, 2, 3, 1];
-type Row = readonly [wins: number, ties: number, pointsFor: number];
-const STANDINGS: readonly Row[] = [
-  [10, 0, 1550],
-  [9, 0, 1500],
-  [7, 0, 1460],
-  [6, 0, 1420],
-  [6, 0, 1330],
-  [5, 0, 1310],
-  [5, 0, 1410],
-  [4, 0, 1300],
-];
 const SCORES = [120, 97.2, 115, 110, 105, 100, 90, 101];
 
 /** The "what flips it" line for the Comets (roster 7), who are losing to the Bears. */
@@ -74,6 +65,7 @@ const withScore = (roster: number, points: number) =>
 
 describe("what flips a projected seed", () => {
   it("starts from standings a real season can produce", () => {
+    // The demo page starts from these same rows.
     // 13 weeks of four games: as many wins as losses, 52 of each.
     const wins = STANDINGS.reduce(
       (sum, [won, ties]) => sum + won + ties / 2,

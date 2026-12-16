@@ -25,6 +25,9 @@ it("generates a self-contained demo page and refuses to overwrite one", () => {
     assert.doesNotMatch(page, /ENGINE_DATA/);
     assert.doesNotMatch(page, /https?:\/\//);
     assert.match(page, /"Projected · No\. 7 vs No\. 2 roster 2 \(Owls\)"/);
+    // The Comets' record comes from the shared standings: 5 wins of 13, then
+    // a loss this week. A league with more wins than games would read 7–7.
+    assert.match(page, /"5–9; 1500\.00 PF\."/);
     // The official bracket shows the confirmed matchup, not a decline.
     assert.match(
       page,

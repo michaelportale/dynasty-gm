@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderRecon } from "../../src/commands/recon.ts";
 import { runOffline } from "../../src/offline.ts";
+import { STANDINGS } from "../../src/testing/recon-standings.ts";
 const labels = new Map([
   [1, "Foxes"],
   [2, "Owls"],
@@ -26,18 +27,8 @@ const league = {
   },
   roster_positions: ["QB"],
 };
-// Wins and points for, by roster, after 13 weeks: 52 games, 52 wins.
-const standings = [
-  [10, 1550],
-  [9, 1500],
-  [7, 1460],
-  [6, 1420],
-  [6, 1330],
-  [5, 1310],
-  [5, 1410],
-  [4, 1300],
-] as const;
-const rosters = standings.map(([wins, fpts], i) => ({
+// Wins, ties and points for, by roster, after 13 weeks.
+const rosters = STANDINGS.map(([wins, , fpts], i) => ({
   roster_id: i + 1,
   settings: { wins, losses: 13 - wins, ties: 0, fpts, fpts_decimal: 0 },
 }));
@@ -71,7 +62,7 @@ const projected = Array.from({ length: 61 }, (_, i) => {
 // The same league once that week has been played as scored above: the
 // bracket is confirmed only when every roster has all 14 results.
 const finished = week.map(([points, matchup], i) => {
-  const [wins, fpts] = standings[i] ?? [0, 0];
+  const [wins, , fpts] = STANDINGS[i] ?? [0, 0, 0];
   const won = week.some(
     ([other, m], k) => k !== i && m === matchup && other < points,
   );
