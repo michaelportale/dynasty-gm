@@ -935,7 +935,10 @@ describe("playoff recon", () => {
     );
     const result = await run(["recon", "--round", "2"], { fetch });
     assert.equal(result.code, 0);
-    assert.match(result.text, /Confirmed · Example Cats · round 2/);
+    assert.match(
+      result.text,
+      /Confirmed · roster 3 \(Example Cats\) · round 2/,
+    );
     assert.doesNotMatch(result.text, /Projected/);
   });
 
@@ -957,7 +960,10 @@ describe("playoff recon", () => {
     // The escape and the direction override go; "[31mCats" is 8 of the 80.
     assert.match(
       named.text,
-      new RegExp(`^Confirmed · \\[31mCats${"🏈".repeat(72)} · round 1$`, "mu"),
+      new RegExp(
+        `^Confirmed · roster 3 \\(\\[31mCats${"🏈".repeat(72)}\\) · round 1$`,
+        "mu",
+      ),
     );
     const withoutUsers = Object.fromEntries(
       Object.entries(base).filter(([url]) => !url.endsWith("/users")),
@@ -976,14 +982,20 @@ describe("playoff recon", () => {
     });
     assert.equal(lost.code, 0);
     assert.doesNotMatch(lost.text, /Confirmed/);
-    assert.match(lost.text, /^Consolation game · Example Cats · round 2$/m);
+    assert.match(
+      lost.text,
+      /^Consolation game · roster 3 \(Example Cats\) · round 2$/m,
+    );
     assert.match(lost.text, /lost in round 1/);
     const won = await run(["recon", "--round", "2"], {
       fetch: fakeFetch(
         reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 6, l: 2 }, later]),
       ),
     });
-    assert.match(won.text, /^Confirmed · Example Cats · round 2$/m);
+    assert.match(
+      won.text,
+      /^Confirmed · roster 3 \(Example Cats\) · round 2$/m,
+    );
   });
 
   it("never confirms a later game when an earlier loss is unclear", async () => {
@@ -994,7 +1006,10 @@ describe("playoff recon", () => {
         reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 2, l: null }, later]),
       ),
     });
-    assert.match(winnerOnly.text, /^Consolation game · Example Cats/m);
+    assert.match(
+      winnerOnly.text,
+      /^Consolation game · roster 3 \(Example Cats\)/m,
+    );
     // The lost game's round cannot be read: decline.
     for (const r of ["1", null]) {
       const result = await run(["recon", "--round", "2"], {
@@ -1012,7 +1027,10 @@ describe("playoff recon", () => {
     const fetch = fakeFetch(reconRoutes([], { type: 0 })); // PPR redraft; no value or draft data.
     const result = await run(["recon"], { fetch });
     assert.equal(result.code, 0);
-    assert.match(result.text, /Projected · No. 6 vs No. 3 Example Cats/);
+    assert.match(
+      result.text,
+      /Projected · No. 6 vs No. 3 roster 3 \(Example Cats\)/,
+    );
     assert.match(result.text, /7–7; 1.00 PF ahead of roster 7/);
     assert.deepEqual(
       new Set(fetch.calls),
@@ -1091,7 +1109,10 @@ describe("playoff recon", () => {
     });
     const result = await run(["recon"], { fetch: live });
     assert.equal(result.code, 0);
-    assert.match(result.text, /Projected · No. 6 vs No. 3 Example Cats/);
+    assert.match(
+      result.text,
+      /Projected · No. 6 vs No. 3 roster 3 \(Example Cats\)/,
+    );
     assert.match(result.text, /Final regular-season week, as scored now/);
     assert.match(
       result.text,

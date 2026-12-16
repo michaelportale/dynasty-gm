@@ -149,9 +149,7 @@ export function getLiveWeek(
     round !== 1 ||
     bracket.length ||
     league.status !== "in_season" ||
-    start === undefined ||
-    start < 2 ||
-    start > 18 ||
+    !validStart(start) ||
     settings?.playoff_teams !== 8 ||
     (settings.divisions ?? 0) !== 0 ||
     settings.playoff_type !== 0 ||
@@ -176,11 +174,16 @@ export function getLiveWeek(
   return complete ? start - 1 : undefined;
 }
 
+/** A playoff start the regular-season arithmetic can be trusted with. */
+const validStart = (start: number | undefined): start is number =>
+  start !== undefined && start >= 2 && start <= 18;
+
 /**
  * Whether the regular season is established as finished. Sleeper may list a
- * bracket before then, and a matchup listed early is not final. A league
- * that also plays the median records two results a week; when that setting
- * cannot be read, neither can the count, so the answer is no.
+ * bracket before then, and a matchup listed early is not final. Every roster
+ * in the league must be present with a full set of results. A league that
+ * also plays the median records two results a week; when that setting cannot
+ * be read, neither can the count, so the answer is no.
  */
 function regularSeasonOver(
   league: SleeperLeague,
@@ -191,8 +194,9 @@ function regularSeasonOver(
   const median = league.settings?.league_average_match;
   if (
     league.status !== "in_season" ||
-    start === undefined ||
-    median === undefined
+    !validStart(start) ||
+    median === undefined ||
+    rosters.length !== league.total_rosters
   )
     return false;
   const results = (start - 1) * (median === 0 ? 1 : 2);
@@ -213,7 +217,12 @@ export function renderRecon(
   weekly?: readonly SleeperWeeklyScore[],
 ): string[] {
   const missing = (reason: string) => [`Opponent unavailable · ${reason}`];
-  const label = (id: number) => labels.get(id) ?? `roster ${String(id)}`;
+  // The roster number always shows: a team name is free text, and two teams
+  // can share one or borrow another's number.
+  const label = (id: number) => {
+    const name = labels.get(id);
+    return `roster ${String(id)}${name === undefined ? "" : ` (${name})`}`;
+  };
   const ids = new Set(rosters.map((r) => r.roster_id));
   if (ids.size !== rosters.length || !ids.has(mine))
     return missing("Invalid roster list.");
@@ -234,8 +243,10 @@ export function renderRecon(
       opponent != null &&
       opponent !== mine &&
       ids.has(opponent) &&
-      roundGames.filter((g) => g.t1 === opponent || g.t2 === opponent)
-        .length === 1 &&
+      // Counted over the whole round, placement games included: an opponent
+      // listed in two games is not a matchup to confirm.
+      inRound.filter((g) => g.t1 === opponent || g.t2 === opponent).length ===
+        1 &&
       (game.m == null || roundGames.filter((g) => g.m === game.m).length === 1)
     ) {
       if (!regularSeasonOver(league, rosters))
@@ -274,7 +285,7 @@ export function renderRecon(
   if (
     league.status !== "in_season" ||
     config?.playoff_teams !== 8 ||
-    config.playoff_week_start === undefined ||
+    !validStart(config.playoff_week_start) ||
     (config.divisions ?? 0) !== 0 ||
     config.league_average_match !== 0 ||
     config.playoff_type !== 0 ||

@@ -24,9 +24,14 @@ it("generates a self-contained demo page and refuses to overwrite one", () => {
     const page = readFileSync(target, "utf8");
     assert.doesNotMatch(page, /ENGINE_DATA/);
     assert.doesNotMatch(page, /https?:\/\//);
-    assert.match(page, /"Projected · No\. 7 vs No\. 2 Owls"/);
+    assert.match(page, /"Projected · No\. 7 vs No\. 2 roster 2 \(Owls\)"/);
+    // The official bracket shows the confirmed matchup, not a decline.
+    assert.match(
+      page,
+      /"official":\["Confirmed · roster 2 \(Owls\) · round 1"/,
+    );
     // At a tied score the smallest flip is one cent, not the Comets' own game.
-    assert.match(page, /for Owls rises by 0\.01 points/);
+    assert.match(page, /for roster 2 \(Owls\) rises by 0\.01 points/);
     assert.match(page, /Full-PPR lineup · 66\.70 → 75\.40/);
     assert.match(page, /Candidate minus baseline: too few paired calls to say/);
     const second = spawnSync(process.execPath, [script, target], {

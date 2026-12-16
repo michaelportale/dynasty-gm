@@ -68,9 +68,28 @@ const projected = Array.from({ length: 61 }, (_, i) => {
     })),
   );
 });
+// The same league once that week has been played as scored above: the
+// bracket is confirmed only when every roster has all 14 results.
+const finished = week.map(([points, matchup], i) => {
+  const [wins, fpts] = standings[i] ?? [0, 0];
+  const won = week.some(
+    ([other, m], k) => k !== i && m === matchup && other < points,
+  );
+  const cents = fpts * 100 + Math.round(points * 100);
+  return {
+    roster_id: i + 1,
+    settings: {
+      wins: wins + Number(won),
+      losses: 13 - wins + Number(!won),
+      ties: 0,
+      fpts: Math.floor(cents / 100),
+      fpts_decimal: cents % 100,
+    },
+  };
+});
 const official = renderRecon(
   league,
-  rosters,
+  finished,
   [{ r: 1, m: 2, t1: 2, t2: 7 }],
   7,
   1,

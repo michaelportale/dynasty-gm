@@ -75,14 +75,14 @@ describe("what flips a projected seed", () => {
   it("names the losing side's winning score", () => {
     assert.match(
       flip(SCORES),
-      /for Owls rises by 2\.81 points .* you project as No\. 6 vs Bears\.$/,
+      /for roster 2 \(Owls\) rises by 2\.81 points .* you project as No\. 6 vs roster 3 \(Bears\)\.$/,
     );
   });
 
   it("finds the flip in a game that is tied right now", () => {
     assert.match(
       flip(withScore(2, 100)),
-      /for Owls rises by 0\.01 points .* you project as No\. 6 vs Bears\.$/,
+      /for roster 2 \(Owls\) rises by 0\.01 points .* you project as No\. 6 vs roster 3 \(Bears\)\.$/,
     );
   });
 
@@ -94,7 +94,7 @@ describe("what flips a projected seed", () => {
     );
     assert.match(
       flip(withScore(2, 140), standings),
-      /for Ravens rises by 1\.01 points .* you project as No\. 7 vs Owls\.$/,
+      /for roster 6 \(Ravens\) rises by 1\.01 points .* you project as No\. 7 vs roster 2 \(Owls\)\.$/,
     );
   });
 
@@ -106,7 +106,7 @@ describe("what flips a projected seed", () => {
     );
     assert.match(
       flip(withScore(2, 60), standings),
-      /for Ants rises by 19\.00 points .* you project as No\. 8 vs Foxes\.$/,
+      /for roster 8 \(Ants\) rises by 19\.00 points .* you project as No\. 8 vs roster 1 \(Foxes\)\.$/,
     );
   });
 });
@@ -128,7 +128,10 @@ describe("a matchup listed in the winners bracket", () => {
     renderRecon(league, rosters, FIRST_ROUND, 1, 1, LABELS)[0];
 
   it("is confirmed only once the regular season is finished", () => {
-    assert.equal(first(LEAGUE, played(14)), "Confirmed · Ants · round 1");
+    assert.equal(
+      first(LEAGUE, played(14)),
+      "Confirmed · roster 8 (Ants) · round 1",
+    );
     // Week 6 of 14: Sleeper listing a bracket does not make it final.
     assert.match(
       first(LEAGUE, played(5)) ?? "",
@@ -141,7 +144,7 @@ describe("a matchup listed in the winners bracket", () => {
     // A finished league is finished whatever its standings rows say.
     assert.equal(
       first({ ...LEAGUE, status: "complete" }, played(5)),
-      "Confirmed · Ants · round 1",
+      "Confirmed · roster 8 (Ants) · round 1",
     );
   });
 
@@ -152,7 +155,10 @@ describe("a matchup listed in the winners bracket", () => {
     };
     // 14 results is only week 7 of 14 here.
     assert.match(first(median, played(7, 2)) ?? "", /^Opponent unavailable/);
-    assert.equal(first(median, played(14, 2)), "Confirmed · Ants · round 1");
+    assert.equal(
+      first(median, played(14, 2)),
+      "Confirmed · roster 8 (Ants) · round 1",
+    );
   });
 
   it("does not confirm when it cannot tell whether the season is finished", () => {
@@ -176,11 +182,63 @@ describe("a matchup listed in the winners bracket", () => {
     ];
     assert.equal(
       renderRecon(LEAGUE, played(14), bracket, 1, 3, LABELS)[0],
-      "Confirmed · Owls · round 3",
+      "Confirmed · roster 2 (Owls) · round 3",
     );
     // The third-place game is never a title-bracket matchup.
     const third = renderRecon(LEAGUE, played(14), bracket, 3, 3, LABELS);
     assert.match(third[0] ?? "", /^Opponent unavailable · .*placement game/);
     assert.doesNotMatch(third.join("\n"), /Confirmed/);
+  });
+
+  it("needs every roster in the league, and a readable playoff start", () => {
+    // Only the two teams in the matchup came back: six are unaccounted for.
+    assert.match(
+      first(LEAGUE, played(14).slice(0, 1).concat(played(14).slice(7))) ?? "",
+      /^Opponent unavailable/,
+    );
+    // A playoff start of week 0 or 1 would need no results at all.
+    for (const playoff_week_start of [0, 1, 19]) {
+      const odd: SleeperLeague = {
+        ...LEAGUE,
+        settings: { ...LEAGUE.settings, playoff_week_start },
+      };
+      assert.match(first(odd, played(0)) ?? "", /^Opponent unavailable/);
+      assert.match(first(odd, played(18)) ?? "", /^Opponent unavailable/);
+      // Nor is there a regular season to project from.
+      assert.match(
+        renderRecon(
+          odd,
+          played(Math.max(0, playoff_week_start - 1)),
+          [],
+          1,
+          1,
+        )[0] ?? "",
+        /^Opponent unavailable/,
+      );
+    }
+  });
+
+  it("does not confirm an opponent the bracket puts in two games this round", () => {
+    const bracket = [
+      { r: 3, m: 7, t1: 1, t2: 8, p: 1 },
+      { r: 3, m: 8, t1: 8, t2: 3, p: 3 },
+    ];
+    for (const roster of [1, 8, 3])
+      assert.match(
+        renderRecon(LEAGUE, played(14), bracket, roster, 3, LABELS)[0] ?? "",
+        /^Opponent unavailable/,
+      );
+  });
+
+  it("always shows the roster number, so a team name cannot pass for another roster", () => {
+    const misleading = new Map([[8, "roster 4"]]);
+    assert.equal(
+      renderRecon(LEAGUE, played(14), FIRST_ROUND, 1, 1, misleading)[0],
+      "Confirmed · roster 8 (roster 4) · round 1",
+    );
+    assert.equal(
+      renderRecon(LEAGUE, played(14), FIRST_ROUND, 1, 1)[0],
+      "Confirmed · roster 8 · round 1",
+    );
   });
 });
