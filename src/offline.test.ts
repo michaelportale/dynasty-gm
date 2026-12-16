@@ -90,6 +90,31 @@ test("the conclusion comes from the bounds themselves, not their rounded print",
   assert.match(pairedComparisonLines(5, 0, 1000)[1] ?? "", /includes 50%/);
   assert.match(pairedComparisonLines(6, 0, 1000)[1] ?? "", /entirely above/);
 });
+test("the observed difference keeps its sign when it rounds to nothing", () => {
+  // One call in 2,000 is 0.05 points either way. Rounding the signed value
+  // sends the loss to +0.0 and the gain to +0.1.
+  assert.match(pairedComparisonLines(0, 1, 2000)[0] ?? "", /: -0\.1 percent/);
+  assert.match(pairedComparisonLines(1, 0, 2000)[0] ?? "", /: \+0\.1 percent/);
+  assert.match(pairedComparisonLines(0, 1, 9000)[0] ?? "", /: -0\.0 percent/);
+  assert.match(pairedComparisonLines(5, 5, 40)[0] ?? "", /: 0\.0 percent/);
+});
+test("a bound that rounds to 50.0% shows which side of 50% it is on", () => {
+  // 87 gained, 62 lost: the lower bound is 50.04%, so the conclusion is
+  // "above" and the print must not read as touching 50%.
+  assert.match(
+    pairedComparisonLines(87, 62, 200)[1] ?? "",
+    /\(95% exact interval >50\.0% to 66\.4%\)\. The interval is entirely above 50%/,
+  );
+  assert.match(
+    pairedComparisonLines(62, 87, 200)[1] ?? "",
+    /\(95% exact interval 33\.6% to <50\.0%\)\. The interval is entirely below 50%/,
+  );
+  // An even split is exactly 50.0% and stays unmarked.
+  assert.match(
+    pairedComparisonLines(5, 5, 40)[1] ?? "",
+    /got right: 50\.0% \(/,
+  );
+});
 test("no changed call is nothing to compare, not a zero-width interval", () => {
   const lines = pairedComparisonLines(0, 0, 40);
   assert.equal(lines.length, 1);

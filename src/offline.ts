@@ -219,8 +219,19 @@ export function pairedComparisonLines(
       `Candidate minus baseline: no call changed across ${String(paired)} paired calls, so there is nothing to compare.`,
     ];
   const tenths = (fraction: number) => Math.round(fraction * 1000) / 10;
-  const difference = tenths((gained - lost) / paired);
+  // The sign comes from the counts and the size is rounded on its own:
+  // rounding a signed half goes toward zero, which printed a loss as +0.0.
+  const size = tenths(Math.abs(gained - lost) / paired).toFixed(1);
+  const sign = gained > lost ? "+" : gained < lost ? "-" : "";
   const percent = (fraction: number) => `${tenths(fraction).toFixed(1)}%`;
+  // A bound that is not 50% but prints as 50.0% says which side it is on,
+  // so the numbers shown agree with the conclusion drawn from them.
+  const bound = (fraction: number) =>
+    (fraction !== 0.5 && tenths(fraction) === 50
+      ? fraction > 0.5
+        ? ">"
+        : "<"
+      : "") + percent(fraction);
   const [low, high] = exactShare(gained, changed);
   const conclusion =
     low > 0.5
@@ -229,8 +240,8 @@ export function pairedComparisonLines(
         ? "is entirely below 50%: the candidate did worse on these calls."
         : "includes 50%: these calls do not show a difference.";
   return [
-    `Candidate minus baseline hit rate: ${difference < 0 ? "-" : "+"}${Math.abs(difference).toFixed(1)} percentage points observed on ${String(paired)} paired calls.`,
-    `Share of the ${String(changed)} changed ${changed === 1 ? "call" : "calls"} the candidate got right: ${percent(gained / changed)} (95% exact interval ${percent(low)} to ${percent(high)}). The interval ${conclusion}`,
+    `Candidate minus baseline hit rate: ${sign}${size} percentage points observed on ${String(paired)} paired calls.`,
+    `Share of the ${String(changed)} changed ${changed === 1 ? "call" : "calls"} the candidate got right: ${percent(gained / changed)} (95% exact interval ${bound(low)} to ${bound(high)}). The interval ${conclusion}`,
   ];
 }
 
