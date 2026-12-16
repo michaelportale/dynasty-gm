@@ -1,0 +1,39 @@
+// The demo page is generated from the real commands and SYNTHETIC inputs.
+// This runs the generator so it cannot rot unnoticed.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const script = fileURLToPath(
+  new URL("../scripts/demo/preview.mts", import.meta.url),
+);
+
+it("generates a self-contained demo page and refuses to overwrite one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dynasty-gm-demo-"));
+  try {
+    const target = join(dir, "preview.html");
+    const first = spawnSync(process.execPath, [script, target], {
+      encoding: "utf8",
+    });
+    assert.equal(first.status, 0, first.stderr);
+    const page = readFileSync(target, "utf8");
+    assert.doesNotMatch(page, /ENGINE_DATA/);
+    assert.doesNotMatch(page, /https?:\/\//);
+    assert.match(page, /"Projected · No\. 7 vs No\. 2 Owls"/);
+    // At a tied score the smallest flip is one cent, not the Comets' own game.
+    assert.match(page, /for Owls rises by 0\.01 points/);
+    assert.match(page, /Full-PPR lineup · 66\.70 → 75\.40/);
+    assert.match(page, /Candidate minus baseline: -92\.4 to \+92\.4 points/);
+    const second = spawnSync(process.execPath, [script, target], {
+      encoding: "utf8",
+    });
+    assert.notEqual(second.status, 0);
+    assert.equal(readFileSync(target, "utf8"), page);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});

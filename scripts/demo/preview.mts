@@ -26,20 +26,32 @@ const league = {
   },
   roster_positions: ["QB"],
 };
-const records = [12, 11, 9, 8, 8, 7, 7, 6];
-const seedPoints = [1550, 1500, 1460, 1420, 1330, 1310, 1410, 1300];
-const rosters = records.map((wins, i) => ({
+// Wins and points for, by roster.
+const standings = [
+  [12, 1550],
+  [11, 1500],
+  [9, 1460],
+  [8, 1420],
+  [8, 1330],
+  [7, 1310],
+  [7, 1410],
+  [6, 1300],
+] as const;
+const rosters = standings.map(([wins, fpts], i) => ({
   roster_id: i + 1,
-  settings: {
-    wins,
-    losses: 13 - wins,
-    ties: 0,
-    fpts: seedPoints[i]!,
-    fpts_decimal: 0,
-  },
+  settings: { wins, losses: 13 - wins, ties: 0, fpts, fpts_decimal: 0 },
 }));
-const scores = [120, 97.2, 115, 110, 105, 100, 90, 101];
-const ids = [1, 2, 3, 4, 4, 2, 3, 1];
+// This week's score and matchup, by roster.
+const week = [
+  [120, 1],
+  [97.2, 2],
+  [115, 3],
+  [110, 4],
+  [105, 4],
+  [100, 2],
+  [90, 3],
+  [101, 1],
+] as const;
 const projected = Array.from({ length: 61 }, (_, i) => {
   const add = i / 10;
   return renderRecon(
@@ -49,9 +61,9 @@ const projected = Array.from({ length: 61 }, (_, i) => {
     7,
     1,
     labels,
-    scores.map((points, k) => ({
+    week.map(([points, matchup_id], k) => ({
       roster_id: k + 1,
-      matchup_id: ids[k]!,
+      matchup_id,
       points: points + (k === 1 ? add : 0),
     })),
   );

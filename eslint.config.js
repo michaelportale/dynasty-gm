@@ -6,7 +6,7 @@ export default defineConfig(
   { ignores: ["node_modules/", "coverage/", ".local/"] },
   js.configs.recommended,
   {
-    files: ["**/*.ts"],
+    files: ["**/*.ts", "**/*.mts"],
     extends: [
       tseslint.configs.strictTypeChecked,
       tseslint.configs.stylisticTypeChecked,
