@@ -221,7 +221,11 @@ export function pairedComparisonLines(
   const tenths = (fraction: number) => Math.round(fraction * 1000) / 10;
   // The sign comes from the counts and the size is rounded on its own:
   // rounding a signed half goes toward zero, which printed a loss as +0.0.
-  const size = tenths(Math.abs(gained - lost) / paired).toFixed(1);
+  // A count over a count is scaled before it is divided, so an exact half
+  // rounds up: 203 / 400 * 1000 is a hair under 507.5.
+  const share = (count: number, of: number) =>
+    (Math.round((count * 1000) / of) / 10).toFixed(1);
+  const size = share(Math.abs(gained - lost), paired);
   const sign = gained > lost ? "+" : gained < lost ? "-" : "";
   const percent = (fraction: number) => `${tenths(fraction).toFixed(1)}%`;
   // A bound that is not 50% but prints as 50.0% says which side it is on,
@@ -241,7 +245,7 @@ export function pairedComparisonLines(
         : "includes 50%: these calls do not show a difference.";
   return [
     `Candidate minus baseline hit rate: ${sign}${size} percentage points observed on ${String(paired)} paired calls.`,
-    `Share of the ${String(changed)} changed ${changed === 1 ? "call" : "calls"} the candidate got right: ${percent(gained / changed)} (95% exact interval ${bound(low)} to ${bound(high)}). The interval ${conclusion}`,
+    `Share of the ${String(changed)} changed ${changed === 1 ? "call" : "calls"} the candidate got right: ${share(gained, changed)}% (95% exact interval ${bound(low)} to ${bound(high)}). The interval ${conclusion}`,
   ];
 }
 

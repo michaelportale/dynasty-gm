@@ -98,6 +98,19 @@ test("the observed difference keeps its sign when it rounds to nothing", () => {
   assert.match(pairedComparisonLines(0, 1, 9000)[0] ?? "", /: -0\.0 percent/);
   assert.match(pairedComparisonLines(5, 5, 40)[0] ?? "", /: 0\.0 percent/);
 });
+test("an exact half rounds up, whatever the division does to it", () => {
+  // 203 of 400 is 50.75 points; 203 / 400 * 1000 is 507.49999999999994.
+  assert.match(
+    pairedComparisonLines(203, 0, 400)[0] ?? "",
+    /: \+50\.8 percent/,
+  );
+  assert.match(pairedComparisonLines(0, 203, 400)[0] ?? "", /: -50\.8 percent/);
+  // The same share of changed calls: 203 right of 400 changed.
+  assert.match(
+    pairedComparisonLines(203, 197, 400)[1] ?? "",
+    /got right: 50\.8% \(/,
+  );
+});
 test("a bound that rounds to 50.0% shows which side of 50% it is on", () => {
   // 87 gained, 62 lost: the lower bound is 50.04%, so the conclusion is
   // "above" and the print must not read as touching 50%.
