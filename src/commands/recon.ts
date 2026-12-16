@@ -176,6 +176,33 @@ export function getLiveWeek(
   return complete ? start - 1 : undefined;
 }
 
+/**
+ * Whether the regular season is established as finished. Sleeper may list a
+ * bracket before then, and a matchup listed early is not final. A league
+ * that also plays the median records two results a week; when that setting
+ * cannot be read, neither can the count, so the answer is no.
+ */
+function regularSeasonOver(
+  league: SleeperLeague,
+  rosters: readonly SleeperRoster[],
+): boolean {
+  if (league.status === "complete") return true;
+  const start = league.settings?.playoff_week_start;
+  const median = league.settings?.league_average_match;
+  if (
+    league.status !== "in_season" ||
+    start === undefined ||
+    median === undefined
+  )
+    return false;
+  const results = (start - 1) * (median === 0 ? 1 : 2);
+  return rosters.every(({ settings: s }) => {
+    if (s?.wins === undefined || s.losses === undefined || s.ties === undefined)
+      return false;
+    return s.wins + s.losses + s.ties >= results;
+  });
+}
+
 export function renderRecon(
   league: SleeperLeague,
   rosters: readonly SleeperRoster[],
@@ -190,8 +217,16 @@ export function renderRecon(
   const ids = new Set(rosters.map((r) => r.roster_id));
   if (ids.size !== rosters.length || !ids.has(mine))
     return missing("Invalid roster list.");
-  const roundGames = bracket.filter((g) => g.r === round && g.p == null);
-  const games = roundGames.filter((g) => g.t1 === mine || g.t2 === mine);
+  const inRound = bracket.filter((g) => g.r === round);
+  const plays = (g: SleeperBracketGame) => g.t1 === mine || g.t2 === mine;
+  // A game for first place is the championship. Any other placement game
+  // (third, fifth) is never a title-bracket matchup.
+  if (inRound.some((g) => g.p != null && g.p !== 1 && plays(g)))
+    return missing(
+      "This roster's game in this round is a placement game, not a title-bracket matchup.",
+    );
+  const roundGames = inRound.filter((g) => g.p == null || g.p === 1);
+  const games = roundGames.filter(plays);
   if (games.length === 1 && games[0]) {
     const game = games[0];
     const opponent = game.t1 === mine ? game.t2 : game.t1;
@@ -203,6 +238,10 @@ export function renderRecon(
         .length === 1 &&
       (game.m == null || roundGames.filter((g) => g.m === game.m).length === 1)
     ) {
+      if (!regularSeasonOver(league, rosters))
+        return missing(
+          "Sleeper lists a bracket matchup, but the regular season is not established as finished.",
+        );
       const source =
         "Source: Sleeper winners bracket (the matchup row does not report seeds).";
       // The winners bracket also lists the games losers go on to play. A

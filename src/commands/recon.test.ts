@@ -110,3 +110,77 @@ describe("what flips a projected seed", () => {
     );
   });
 });
+
+describe("a matchup listed in the winners bracket", () => {
+  const played = (games: number, perGame = 1): SleeperRoster[] =>
+    STANDINGS.map(([, , fpts], i) => ({
+      roster_id: i + 1,
+      settings: {
+        wins: i < 4 ? games * perGame : 0,
+        losses: i < 4 ? 0 : games * perGame,
+        ties: 0,
+        fpts,
+        fpts_decimal: 0,
+      },
+    }));
+  const FIRST_ROUND = [{ r: 1, m: 1, t1: 1, t2: 8 }];
+  const first = (league: SleeperLeague, rosters: SleeperRoster[]) =>
+    renderRecon(league, rosters, FIRST_ROUND, 1, 1, LABELS)[0];
+
+  it("is confirmed only once the regular season is finished", () => {
+    assert.equal(first(LEAGUE, played(14)), "Confirmed · Ants · round 1");
+    // Week 6 of 14: Sleeper listing a bracket does not make it final.
+    assert.match(
+      first(LEAGUE, played(5)) ?? "",
+      /^Opponent unavailable · .*regular season/,
+    );
+    assert.match(
+      first({ ...LEAGUE, status: "pre_draft" }, played(14)) ?? "",
+      /^Opponent unavailable/,
+    );
+    // A finished league is finished whatever its standings rows say.
+    assert.equal(
+      first({ ...LEAGUE, status: "complete" }, played(5)),
+      "Confirmed · Ants · round 1",
+    );
+  });
+
+  it("counts two results a week in a league that also plays the median", () => {
+    const median: SleeperLeague = {
+      ...LEAGUE,
+      settings: { ...LEAGUE.settings, league_average_match: 1 },
+    };
+    // 14 results is only week 7 of 14 here.
+    assert.match(first(median, played(7, 2)) ?? "", /^Opponent unavailable/);
+    assert.equal(first(median, played(14, 2)), "Confirmed · Ants · round 1");
+  });
+
+  it("does not confirm when it cannot tell whether the season is finished", () => {
+    const unreadable: SleeperLeague = {
+      ...LEAGUE,
+      settings: { playoff_teams: 8 },
+    };
+    assert.match(first(unreadable, played(14)) ?? "", /^Opponent unavailable/);
+    const [one, ...rest] = played(14);
+    assert.ok(one);
+    assert.match(
+      first(LEAGUE, [{ roster_id: one.roster_id }, ...rest]) ?? "",
+      /^Opponent unavailable/,
+    );
+  });
+
+  it("shows the championship game, which Sleeper marks as playing for first place", () => {
+    const bracket = [
+      { r: 3, m: 7, t1: 1, t2: 2, p: 1 },
+      { r: 3, m: 8, t1: 3, t2: 4, p: 3 },
+    ];
+    assert.equal(
+      renderRecon(LEAGUE, played(14), bracket, 1, 3, LABELS)[0],
+      "Confirmed · Owls · round 3",
+    );
+    // The third-place game is never a title-bracket matchup.
+    const third = renderRecon(LEAGUE, played(14), bracket, 3, 3, LABELS);
+    assert.match(third[0] ?? "", /^Opponent unavailable · .*placement game/);
+    assert.doesNotMatch(third.join("\n"), /Confirmed/);
+  });
+});
