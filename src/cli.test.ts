@@ -1013,6 +1013,22 @@ describe("playoff recon", () => {
       ),
     });
     assert.doesNotMatch(drawn.text, /Confirmed/);
+    // Two recorded winners, with sources that are not match numbers: an odd
+    // field type is not proof that either was eliminated.
+    for (const source of [{ l: false }, { l: {} }, "pending"]) {
+      const odd = await run(["recon", "--round", "2"], {
+        fetch: fakeFetch(
+          reconRoutes([
+            { r: 1, m: 1, t1: 6, t2: 2, w: 6, l: 2 },
+            { ...other, w: 3, l: 4 },
+            { ...later, t1_from: source, t2_from: source },
+          ]),
+        ),
+      });
+      assert.equal(odd.code, 0);
+      assert.match(odd.text, /^Opponent unavailable/);
+      assert.doesNotMatch(odd.text, /Confirmed|Consolation/);
+    }
     assert.match(drawn.text, /^Consolation game · roster 3 \(Example Cats\)/m);
   });
 

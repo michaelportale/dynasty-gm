@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { fakeFetch } from "../testing/fixtures.ts";
-import { SleeperPublic } from "./public.ts";
+import { SleeperPublic, UNREADABLE_MATCH } from "./public.ts";
 
 // SYNTHETIC: an invented league ID and invented rows.
 const LEAGUE = "100000000000000001";
@@ -31,6 +31,39 @@ describe("fields only playoff recon reads never fail a shared read", () => {
       [undefined, 3, 3, 4],
     );
     assert.deepEqual([final?.r, final?.m, final?.p], [undefined, undefined, 1]);
+  });
+
+  it("reads where a slot is filled from, and marks a source it cannot read", async () => {
+    const row = (t1_from: unknown) => ({ r: 2, m: 5, t1: 1, t2: 4, t1_from });
+    const api = new SleeperPublic(
+      fakeFetch({
+        [`${ROOT}/winners_bracket`]: [
+          row({ l: 2 }),
+          row({ w: 2 }),
+          row(null),
+          { r: 2, m: 5, t1: 1, t2: 4 },
+          row({ l: false }),
+          row({ l: 0 }),
+          row({ l: "2" }),
+          row({ l: {} }),
+          row("pending"),
+        ],
+      }),
+    );
+    const sources = (await api.winnersBracket(LEAGUE)).map(
+      (game) => game.t1_from?.l,
+    );
+    assert.deepEqual(sources, [
+      2,
+      undefined,
+      undefined,
+      undefined,
+      UNREADABLE_MATCH,
+      UNREADABLE_MATCH,
+      UNREADABLE_MATCH,
+      UNREADABLE_MATCH,
+      UNREADABLE_MATCH,
+    ]);
   });
 
   it("reads rosters whose standings are missing, null, fractional or not an object", async () => {

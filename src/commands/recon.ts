@@ -1,3 +1,4 @@
+import { UNREADABLE_MATCH } from "../sleeper/public.ts";
 import type {
   SleeperLeague,
   SleeperRoster,
@@ -265,18 +266,35 @@ export function renderRecon(
         );
       const sides = [mine, opponent].map((id) => {
         const losses = lossesOf(id);
+        // Every game the roster entered up to this round, with where Sleeper
+        // says its slot was filled from. A slot filled from the loser of an
+        // earlier game is a loss whether or not that game's result is
+        // recorded, and it stays one after the roster wins a later game.
+        const entries = bracket.flatMap((g) => {
+          const from =
+            g.t1 === id ? g.t1_from : g.t2 === id ? g.t2_from : undefined;
+          return from?.l == null || (g.r !== undefined && g.r > round)
+            ? []
+            : [
+                {
+                  placed: g.r !== undefined,
+                  readable: from.l !== UNREADABLE_MATCH,
+                },
+              ];
+        });
         return {
-          unreadable: losses.some((g) => g.r === undefined),
+          unreadable:
+            losses.some((g) => g.r === undefined) ||
+            entries.some((entry) => !entry.placed || !entry.readable),
           lostIn: losses.find((g) => g.r !== undefined && g.r < round)?.r,
-          // Sleeper says the slot is filled from the loser of an earlier
-          // game, whether or not that game's result is recorded.
-          drawn: (game.t1 === id ? game.t1_from : game.t2_from)?.l != null,
+          drawn: entries.length > 0,
         };
       });
-      // A loss whose round cannot be read may be an earlier one: do not guess.
+      // A loss or a slot source that cannot be read or placed in a round
+      // may be an earlier elimination: do not guess.
       if (sides.some((side) => side.unreadable))
         return missing(
-          "A winners-bracket game one of these rosters lost has no readable round.",
+          "An earlier winners-bracket result for one of these rosters cannot be read.",
         );
       const out = sides.map((side) => side.lostIn !== undefined || side.drawn);
       if (out.every((lost) => !lost))
@@ -294,7 +312,7 @@ export function renderRecon(
       return [
         `Consolation game · ${label(opponent)} · round ${String(round)}`,
         lostIn === undefined
-          ? "Sleeper fills this game from earlier losses, so this is not a title-bracket matchup."
+          ? "Sleeper filled these slots from earlier losses, so this is not a title-bracket matchup."
           : `You lost in round ${String(lostIn)}, so this is not a title-bracket matchup.`,
         source,
       ];

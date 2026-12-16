@@ -119,11 +119,20 @@ const TradeTransaction = z.object({
   waiver_budget: z.array(z.unknown()).nullish(),
 });
 
+/** Stands in for a slot source recon could not read. It can only decline on one. */
+export const UNREADABLE_MATCH = -1;
+
 /**
  * Where a bracket slot is filled from. Only a reference to the loser of an
- * earlier game is kept: it marks the slot as outside the title bracket.
+ * earlier game is kept: `l` is that game's match number, and marks the slot
+ * as outside the title bracket. A source that is present but is not that
+ * shape reads as `UNREADABLE_MATCH`, never as proof of a loss and never as a
+ * failed read.
  */
-const BracketSource = reconOnly(z.object({ l: z.unknown().optional() }));
+const BracketSource = z
+  .object({ l: z.number().int().positive().nullish() })
+  .nullish()
+  .catch({ l: UNREADABLE_MATCH });
 
 /** One playoff game. `p` marks a placement game: its winner finished in place `p`. */
 const BracketGame = z.object({

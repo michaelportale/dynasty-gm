@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
+import { UNREADABLE_MATCH } from "../sleeper/public.ts";
 import { renderRecon } from "./recon.ts";
 
 // SYNTHETIC: an invented eight-team league in its final regular-season week.
@@ -297,5 +298,55 @@ describe("a matchup listed in the winners bracket", () => {
         renderRecon(LEAGUE, played(14), oneLost, roster, 2)[0] ?? "",
         /^Opponent unavailable/,
       );
+  });
+
+  it("remembers a loss when the roster then wins a consolation game", () => {
+    // Round-one results are blank. Round two is filled from their losers,
+    // and 8 and 7 win those games. An unmarked round-three row pairing them
+    // is still not a title game.
+    const bracket = [
+      { r: 1, m: 1, t1: 1, t2: 8 },
+      { r: 1, m: 2, t1: 4, t2: 5 },
+      { r: 1, m: 3, t1: 2, t2: 7 },
+      { r: 1, m: 4, t1: 3, t2: 6 },
+      { r: 2, m: 7, t1: 8, t2: 5, t1_from: { l: 1 }, t2_from: { l: 2 }, w: 8 },
+      { r: 2, m: 8, t1: 7, t2: 6, t1_from: { l: 3 }, t2_from: { l: 4 }, w: 7 },
+      { r: 3, m: 11, t1: 8, t2: 7 },
+    ];
+    for (const roster of [8, 7]) {
+      const lines = renderRecon(LEAGUE, played(14), bracket, roster, 3);
+      assert.match(lines[0] ?? "", /^Consolation game · /);
+      assert.doesNotMatch(lines.join("\n"), /Confirmed/);
+    }
+    // A loser slot in a later round says nothing about this one.
+    const early = renderRecon(LEAGUE, played(14), bracket, 8, 1);
+    assert.equal(early[0], "Confirmed · roster 1 · round 1");
+  });
+
+  it("declines on a slot source it cannot read, and on one it cannot place", () => {
+    const winners = [
+      { r: 1, m: 1, t1: 1, t2: 8, w: 1, l: 8 },
+      { r: 1, m: 2, t1: 4, t2: 5, w: 4, l: 5 },
+    ];
+    const unreadable = { l: UNREADABLE_MATCH };
+    const malformed = [
+      ...winners,
+      { r: 2, m: 5, t1: 1, t2: 4, t1_from: unreadable, t2_from: unreadable },
+    ];
+    for (const roster of [1, 4]) {
+      const lines = renderRecon(LEAGUE, played(14), malformed, roster, 2);
+      assert.match(lines[0] ?? "", /^Opponent unavailable/);
+      assert.doesNotMatch(lines.join("\n"), /Confirmed|Consolation/);
+    }
+    // Entered through a loser slot, in a game whose round cannot be read.
+    const unplaced = [
+      ...winners,
+      { m: 9, t1: 1, t2: 5, t1_from: { l: 1 } },
+      { r: 2, m: 5, t1: 1, t2: 4 },
+    ];
+    assert.match(
+      renderRecon(LEAGUE, played(14), unplaced, 1, 2)[0] ?? "",
+      /^Opponent unavailable/,
+    );
   });
 });
