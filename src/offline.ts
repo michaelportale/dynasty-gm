@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { z } from "zod";
+import { pairedDifference } from "./analysis/backtest.ts";
 import { solveRedraftLineup } from "./analysis/redraft-lineup.ts";
 import { reviewDecisions } from "./analysis/decision-review.ts";
 
@@ -173,6 +174,18 @@ export function runOffline(
     out(
       `Changed calls: ${String(r.gained)} improved, ${String(r.lost)} worsened.`,
     );
+    if (r.paired > 0) {
+      const points = (fraction: number) =>
+        `${fraction >= 0 ? "+" : "-"}${Math.abs(fraction * 100).toFixed(1)}`;
+      const [low, high] = pairedDifference(r.gained, r.lost, r.paired);
+      out(
+        `Candidate minus baseline: ${points(low)} to ${points(high)} points (95% interval, ${String(r.paired)} paired calls). The candidate is better only if this interval is entirely above zero.`,
+      );
+    }
+    if (data.cohort === "dynasty-market")
+      out(
+        "A hit is agreement with the later market direction, not fantasy points or wins.",
+      );
     out(
       `Not graded as wins: ${String(r.immature)} immature, ${String(r.unknown)} unknown, ${String(r.ties)} tied; baseline abstentions ${String(r.baselineAbstentions)}, candidate abstentions ${String(r.candidateAbstentions)}.`,
     );

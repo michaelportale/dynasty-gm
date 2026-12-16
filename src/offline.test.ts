@@ -26,6 +26,18 @@ test("learning CLI reports paired comparisons and preserves missing outcomes", (
   assert.match(r.output, /1 unknown/);
   assert.match(r.output, /No rule revised or promoted/);
 });
+test("learning CLI gives the difference its interval and says what a hit is", () => {
+  const r = run("learn", "decision-review.example.json");
+  // One gained and one lost on three paired calls: 0 +/- 1.96 * sqrt(2) / 3.
+  assert.match(
+    r.output,
+    /^Candidate minus baseline: -92\.4 to \+92\.4 points \(95% interval, 3 paired calls\)\. The candidate is better only if this interval is entirely above zero\.$/m,
+  );
+  assert.match(
+    r.output,
+    /^A hit is agreement with the later market direction, not fantasy points or wins\.$/m,
+  );
+});
 test("rejects a fixture supplied to the wrong mode", () => {
   const r = run("redraft", "decision-review.example.json");
   assert.equal(r.code, 1);
