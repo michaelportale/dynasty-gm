@@ -18,6 +18,7 @@ it("generates a self-contained demo page and refuses to overwrite one", () => {
     const target = join(dir, "preview.html");
     const first = spawnSync(process.execPath, [script, target], {
       encoding: "utf8",
+      timeout: 60_000,
     });
     assert.equal(first.status, 0, first.stderr);
     const page = readFileSync(target, "utf8");
@@ -27,9 +28,10 @@ it("generates a self-contained demo page and refuses to overwrite one", () => {
     // At a tied score the smallest flip is one cent, not the Comets' own game.
     assert.match(page, /for Owls rises by 0\.01 points/);
     assert.match(page, /Full-PPR lineup · 66\.70 → 75\.40/);
-    assert.match(page, /Candidate minus baseline: -92\.4 to \+92\.4 points/);
+    assert.match(page, /Candidate minus baseline: too few paired calls to say/);
     const second = spawnSync(process.execPath, [script, target], {
       encoding: "utf8",
+      timeout: 60_000,
     });
     assert.notEqual(second.status, 0);
     assert.equal(readFileSync(target, "utf8"), page);

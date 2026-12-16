@@ -174,14 +174,7 @@ export function runOffline(
     out(
       `Changed calls: ${String(r.gained)} improved, ${String(r.lost)} worsened.`,
     );
-    if (r.paired > 0) {
-      const points = (fraction: number) =>
-        `${fraction >= 0 ? "+" : "-"}${Math.abs(fraction * 100).toFixed(1)}`;
-      const [low, high] = pairedDifference(r.gained, r.lost, r.paired);
-      out(
-        `Candidate minus baseline: ${points(low)} to ${points(high)} points (95% interval, ${String(r.paired)} paired calls). The candidate is better only if this interval is entirely above zero.`,
-      );
-    }
+    out(pairedDifferenceLine(r.gained, r.lost, r.paired));
     if (data.cohort === "dynasty-market")
       out(
         "A hit is agreement with the later market direction, not fantasy points or wins.",
@@ -195,6 +188,29 @@ export function runOffline(
     out(e instanceof Error ? e.message : "Decision review failed.");
     return 1;
   }
+}
+
+/** Fewer paired calls than this cannot support a comparison. Fixed, not tuned. */
+const MIN_PAIRED_CALLS = 30;
+
+/**
+ * Candidate hit rate minus baseline hit rate on the same calls, as a 95%
+ * interval. The interval is a normal approximation that collapses on a
+ * handful of calls, so below the floor it is withheld.
+ */
+export function pairedDifferenceLine(
+  gained: number,
+  lost: number,
+  paired: number,
+): string {
+  if (paired < MIN_PAIRED_CALLS)
+    return `Candidate minus baseline: too few paired calls to say (${String(paired)} of the ${String(MIN_PAIRED_CALLS)} needed).`;
+  const points = (fraction: number) => {
+    const value = Math.round(fraction * 1000) / 10;
+    return `${value < 0 ? "-" : "+"}${Math.abs(value).toFixed(1)}`;
+  };
+  const [low, high] = pairedDifference(gained, lost, paired);
+  return `Candidate minus baseline hit rate: ${points(low)} to ${points(high)} percentage points (95% interval, ${String(paired)} paired calls). The candidate is better only if this interval is entirely above zero.`;
 }
 
 if (import.meta.main) process.exitCode = runOffline(process.argv.slice(2));
