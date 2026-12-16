@@ -165,6 +165,12 @@ export function solveRedraftLineup(
   }
   const best = states.get((1 << slots.length) - 1);
   if (!best) return missing("There is no complete legal lineup.");
+  // Every slot must be filled here, but the current lineup may leave one
+  // empty. Filling it with a negative projection is not an improvement.
+  if (best.points < currentPoints - 1e-9)
+    return missing(
+      "The best complete lineup projects below the current one, which leaves a slot empty.",
+    );
   const optimal = slots.flatMap((slot, i) => {
     const id = best.ids[i];
     return id === undefined ? [] : [{ slotId: slot.id, playerId: id }];

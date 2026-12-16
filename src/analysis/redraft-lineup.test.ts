@@ -107,3 +107,20 @@ test("keeps current slot assignments when projected totals tie", () => {
     { slotId: "rb", playerId: "runner" },
   ]);
 });
+
+test("does not present a complete lineup that projects below the current one", () => {
+  // The only defence projects negative, and its slot is empty now.
+  const result = solveRedraftLineup({
+    ...input,
+    slots: [
+      { id: "rb", positions: ["RB"], currentPlayerId: "runner" },
+      { id: "def", positions: ["DEF"], currentPlayerId: null },
+    ],
+    players: [player("runner", ["RB"], 22), player("wall", ["DEF"], -3)],
+  });
+  assert.deepEqual(result, {
+    status: "unavailable",
+    reason:
+      "The best complete lineup projects below the current one, which leaves a slot empty.",
+  });
+});
