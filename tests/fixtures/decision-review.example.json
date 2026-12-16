@@ -1,0 +1,105 @@
+{
+  "cohort": "dynasty-market",
+  "reviewedAt": "2026-04-01T00:00:00Z",
+  "decisions": [
+    {
+      "decisionId": "decision-gain",
+      "eventId": "gain",
+      "cohort": "dynasty-market",
+      "cutoff": "2026-01-01T00:00:00Z",
+      "observedAt": "2026-01-01T00:00:00Z",
+      "publishedAt": "2026-01-01T00:00:00Z",
+      "frozenAt": "2026-01-01T00:00:00Z",
+      "baselineVersion": "market-v1",
+      "candidateVersion": "roster-context-v1",
+      "baseline": "give",
+      "candidate": "get"
+    },
+    {
+      "decisionId": "decision-loss",
+      "eventId": "loss",
+      "cohort": "dynasty-market",
+      "cutoff": "2026-01-01T00:00:00Z",
+      "observedAt": "2026-01-01T00:00:00Z",
+      "publishedAt": "2026-01-01T00:00:00Z",
+      "frozenAt": "2026-01-01T00:00:00Z",
+      "baselineVersion": "market-v1",
+      "candidateVersion": "roster-context-v1",
+      "baseline": "get",
+      "candidate": "give"
+    },
+    {
+      "decisionId": "decision-agree",
+      "eventId": "agree",
+      "cohort": "dynasty-market",
+      "cutoff": "2026-01-01T00:00:00Z",
+      "observedAt": "2026-01-01T00:00:00Z",
+      "publishedAt": "2026-01-01T00:00:00Z",
+      "frozenAt": "2026-01-01T00:00:00Z",
+      "baselineVersion": "market-v1",
+      "candidateVersion": "roster-context-v1",
+      "baseline": "get",
+      "candidate": "get"
+    },
+    {
+      "decisionId": "decision-abstain",
+      "eventId": "abstain",
+      "cohort": "dynasty-market",
+      "cutoff": "2026-01-01T00:00:00Z",
+      "observedAt": "2026-01-01T00:00:00Z",
+      "publishedAt": "2026-01-01T00:00:00Z",
+      "frozenAt": "2026-01-01T00:00:00Z",
+      "baselineVersion": "market-v1",
+      "candidateVersion": "roster-context-v1",
+      "baseline": "get",
+      "candidate": null
+    },
+    {
+      "decisionId": "decision-unresolved",
+      "eventId": "unresolved",
+      "cohort": "dynasty-market",
+      "cutoff": "2026-01-01T00:00:00Z",
+      "observedAt": "2026-01-01T00:00:00Z",
+      "publishedAt": "2026-01-01T00:00:00Z",
+      "frozenAt": "2026-01-01T00:00:00Z",
+      "baselineVersion": "market-v1",
+      "candidateVersion": "roster-context-v1",
+      "baseline": "give",
+      "candidate": "get"
+    }
+  ],
+  "outcomes": [
+    {
+      "eventId": "gain",
+      "cohort": "dynasty-market",
+      "horizonEnd": "2026-04-01T00:00:00Z",
+      "publishedAt": "2026-04-01T00:00:00Z",
+      "evidenceId": "synthetic-gain",
+      "label": "get"
+    },
+    {
+      "eventId": "loss",
+      "cohort": "dynasty-market",
+      "horizonEnd": "2026-04-01T00:00:00Z",
+      "publishedAt": "2026-04-01T00:00:00Z",
+      "evidenceId": "synthetic-loss",
+      "label": "get"
+    },
+    {
+      "eventId": "agree",
+      "cohort": "dynasty-market",
+      "horizonEnd": "2026-04-01T00:00:00Z",
+      "publishedAt": "2026-04-01T00:00:00Z",
+      "evidenceId": "synthetic-agree",
+      "label": "get"
+    },
+    {
+      "eventId": "abstain",
+      "cohort": "dynasty-market",
+      "horizonEnd": "2026-04-01T00:00:00Z",
+      "publishedAt": "2026-04-01T00:00:00Z",
+      "evidenceId": "synthetic-abstain",
+      "label": "get"
+    }
+  ]
+}

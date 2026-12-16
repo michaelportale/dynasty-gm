@@ -2,6 +2,22 @@
 
 Newest first.
 
+## 2026-12-16 — Playoff recon, full-PPR lineup, paired decision review
+
+- Added `npm run recon` to read the native Sleeper winners bracket and distinguish confirmed matchups from supported standard eight-team projections. A game a roster plays after losing is reported as a consolation game, not a confirmed playoff matchup; when the round of a lost game cannot be read, recon declines. A listed matchup is confirmed only once the league is complete, or every roster in the league is present with results covering the whole regular season and the playoff start is a week from 2 to 18. An opponent listed in two games of a round is not confirmed. Earlier losses are checked for both sides, including a slot Sleeper filled from the loser of an earlier game in any round up to the one asked about, so winning a consolation game does not undo a loss: a pairing of a roster that has lost with one that has not is declined. A slot source that is not a match number is declined, not read as a loss. The game for first place is shown as the championship; other placement games are declined. Output always shows the roster number, with the team name beside it.
+- The network allowlist gains three unauthenticated Sleeper reads for recon: league users, one week's matchups, and the NFL week. League users was blocked before. It is read only to label rosters with team names in recon's terminal output; names are never written to disk.
+- Recon's extra roster, league and bracket fields are read leniently, so a value recon cannot use never fails the shared reads behind `evaluate`, `review` and `backtest`; recon declines instead.
+- "What flips it" names the smallest single-score rise that changes the projected seed or opponent, including a rise that only ties and one that only changes the order on points for.
+- Added an offline full-PPR lineup optimizer with explicit eligibility and locks,
+  plus fixed-horizon paired decision reviews that separate dynasty market from redraft.
+  Neither command requests provider access or changes the model or league.
+  The optimizer fills every slot or declines; it also declines when the best
+  complete lineup projects below the current one.
+- The decision review compares candidate and baseline only on 30 or more paired calls. It reports the observed difference in hit rate, and separately the share of changed calls the candidate got right with an exact 95% interval compared against an even split (a few changed calls, all one way, are not proof). The interval is on that share, not on the difference. The difference keeps its sign when it rounds to nothing, an exact half rounds up, and a bound that prints as 50.0% without being 50% is marked with the side it falls on. It says that a dynasty-market hit is agreement with the later market direction, not fantasy points or wins, and refuses timestamps finer than a millisecond.
+- Commands no longer rely on `import.meta.main`, which Node 24.0 and 24.1 lack: on those versions every command exited 0 having done nothing. The reviewer confirmed the fix on Node 24.0.0 and 24.1.0; the tests now run each command as a script and check its output.
+- Added a synthetic interactive demo generated from the three workflows; its generator is type-checked, linted and run by the tests.
+- Not verified against a live league: the bracket shape, the playoff settings fields and the final-week gating are from Sleeper's public documentation and synthetic fixtures.
+
 ## 2026-12-01 — Public release preparation
 - Reader guide no longer explains how to obtain a session; it describes the optional, off-by-default authenticated reader factually (own session, Keychain, read-only, undocumented endpoint, users review Sleeper's terms). README aligned. No code changes.
 - CI private-identity scan skips with a logged notice on fork pull requests when the denylist secret is unavailable; pushes and same-repo PRs stay fail-closed.

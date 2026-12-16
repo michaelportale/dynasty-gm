@@ -1,0 +1,66 @@
+{
+  "format": "redraft_full_ppr",
+  "asOfMs": 1000,
+  "slots": [
+    { "id": "QB", "positions": ["QB"], "currentPlayerId": "Pocket QB" },
+    { "id": "RB", "positions": ["RB"], "currentPlayerId": "Lead RB" },
+    { "id": "WR", "positions": ["WR"], "currentPlayerId": "Slot WR" },
+    { "id": "TE", "positions": ["TE"], "currentPlayerId": "Locked TE" },
+    {
+      "id": "FLEX",
+      "positions": ["RB", "WR", "TE"],
+      "currentPlayerId": "Backup RB"
+    }
+  ],
+  "players": [
+    {
+      "id": "Pocket QB",
+      "positions": ["QB"],
+      "availability": "available",
+      "lock": "open",
+      "projection": { "points": 19.5, "observedAtMs": 900 }
+    },
+    {
+      "id": "Lead RB",
+      "positions": ["RB"],
+      "availability": "available",
+      "lock": "open",
+      "projection": { "points": 17.2, "observedAtMs": 900 }
+    },
+    {
+      "id": "Slot WR",
+      "positions": ["WR"],
+      "availability": "available",
+      "lock": "open",
+      "projection": { "points": 15.7, "observedAtMs": 900 }
+    },
+    {
+      "id": "Locked TE",
+      "positions": ["TE"],
+      "availability": "available",
+      "lock": "locked",
+      "projection": { "points": 8.2, "observedAtMs": 900 }
+    },
+    {
+      "id": "Backup RB",
+      "positions": ["RB"],
+      "availability": "available",
+      "lock": "open",
+      "projection": { "points": 6.1, "observedAtMs": 900 }
+    },
+    {
+      "id": "Target Hog WR",
+      "positions": ["WR"],
+      "availability": "available",
+      "lock": "open",
+      "projection": { "points": 14.8, "observedAtMs": 900 }
+    },
+    {
+      "id": "Locked Bench TE",
+      "positions": ["TE"],
+      "availability": "available",
+      "lock": "locked",
+      "projection": { "points": 19.9, "observedAtMs": 900 }
+    }
+  ]
+}

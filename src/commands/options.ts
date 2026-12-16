@@ -7,6 +7,7 @@ export const USAGE = `Usage:
   npm run evaluate -- --offer <ID> [--cut "Player C, Player D"]
   npm run evaluate -- --offers --record <ID> --decision accept|pass|hold --reason "..."
   npm run review -- --days 30 [--roster <ID>]      review journaled decisions at the same horizon
+  npm run recon -- [--round <number>]            read-only playoff opponent and seeding
   npm run backtest -- --pick-history              separate traded picks from rookie outcomes
 
 Assets are comma-separated. Use player:<Sleeper ID> for an unlisted player.
@@ -37,6 +38,7 @@ export function parseCommand(
       reason: { type: "string" },
       days: { type: "string" },
       roster: { type: "string" },
+      round: { type: "string" },
     },
   });
   if (flags.help) {
@@ -47,7 +49,8 @@ export function parseCommand(
   if (
     command !== "evaluate" &&
     command !== "backtest" &&
-    command !== "review"
+    command !== "review" &&
+    command !== "recon"
   ) {
     out(USAGE);
     return { exit: command === undefined ? 0 : 2 } as const;
@@ -57,6 +60,7 @@ export function parseCommand(
     throw new CliError("Supply one command and named options only.");
   let allowed: readonly string[];
   if (command === "review") allowed = ["days", "roster"];
+  else if (command === "recon") allowed = ["round"];
   else if (command === "backtest") allowed = ["pick-history"];
   else if (flags.offers || flags.offer !== undefined)
     allowed = ["offers", "offer", "record", "reason", "decision", "cut"];
@@ -98,7 +102,10 @@ export function parseCommand(
     (!Number.isSafeInteger(Number(flags.roster)) || Number(flags.roster) <= 0)
   )
     throw new CliError("The review roster must be a positive integer.");
-  return { command, flags, recording, days } as const;
+  const round = Number(flags.round ?? 1);
+  if (!Number.isSafeInteger(round) || round < 1 || round > 6)
+    throw new CliError("Round must be a whole number from 1 to 6.");
+  return { command, flags, recording, days, round } as const;
 }
 export type ParsedCommand = Extract<
   ReturnType<typeof parseCommand>,
