@@ -939,6 +939,25 @@ describe("playoff recon", () => {
     assert.doesNotMatch(result.text, /Projected/);
   });
 
+  it("calls a later game a consolation game once the roster has lost", async () => {
+    const later = { r: 2, m: 7, t1: 3, t2: 6 };
+    const lost = await run(["recon", "--round", "2"], {
+      fetch: fakeFetch(
+        reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 2, l: 6 }, later]),
+      ),
+    });
+    assert.equal(lost.code, 0);
+    assert.doesNotMatch(lost.text, /Confirmed/);
+    assert.match(lost.text, /^Consolation game · Example Cats · round 2$/m);
+    assert.match(lost.text, /lost in round 1/);
+    const won = await run(["recon", "--round", "2"], {
+      fetch: fakeFetch(
+        reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 6, l: 2 }, later]),
+      ),
+    });
+    assert.match(won.text, /^Confirmed · Example Cats · round 2$/m);
+  });
+
   it("projects standard seeding once complete, exposes the PF margin, and makes no matchups or market reads", async () => {
     const fetch = fakeFetch(reconRoutes([], { type: 0 })); // PPR redraft; no value or draft data.
     const result = await run(["recon"], { fetch });

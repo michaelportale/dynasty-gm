@@ -148,11 +148,21 @@ export function renderRecon(
       roundGames.filter((g) => g.t1 === opponent || g.t2 === opponent)
         .length === 1 &&
       (game.m == null || roundGames.filter((g) => g.m === game.m).length === 1)
-    )
-      return [
-        `Confirmed · ${label(opponent)} · round ${String(round)}`,
-        "Source: Sleeper winners bracket (the matchup row does not report seeds).",
-      ];
+    ) {
+      const source =
+        "Source: Sleeper winners bracket (the matchup row does not report seeds).";
+      // The winners bracket also lists the games losers go on to play.
+      const lostIn = bracket.find(
+        (g) => g.l === mine && g.r !== undefined && g.r < round,
+      )?.r;
+      return lostIn === undefined
+        ? [`Confirmed · ${label(opponent)} · round ${String(round)}`, source]
+        : [
+            `Consolation game · ${label(opponent)} · round ${String(round)}`,
+            `You lost in round ${String(lostIn)}, so this is not a title-bracket matchup.`,
+            source,
+          ];
+    }
   }
   if (bracket.length > 0 || round !== 1)
     return missing(
