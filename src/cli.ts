@@ -78,8 +78,13 @@ export async function main(
           teamName === "" || teamName === undefined
             ? owner?.display_name?.trim()
             : teamName;
-        // Cut by code point, so a long name never ends on half an emoji.
-        const safeLabel = Array.from(label?.replace(/\p{C}/gu, "") ?? "")
+        // Cut by grapheme, so a long name never ends on half an emoji or flag.
+        const safeLabel = Array.from(
+          new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
+            label?.replace(/\p{C}/gu, "") ?? "",
+          ),
+          ({ segment }) => segment,
+        )
           .slice(0, 80)
           .join("")
           .trim();

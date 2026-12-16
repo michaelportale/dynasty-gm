@@ -205,10 +205,19 @@ export function renderRecon(
     ) {
       const source =
         "Source: Sleeper winners bracket (the matchup row does not report seeds).";
-      // The winners bracket also lists the games losers go on to play.
-      const lostIn = bracket.find(
-        (g) => g.l === mine && g.r !== undefined && g.r < round,
-      )?.r;
+      // The winners bracket also lists the games losers go on to play. A
+      // loss counts whether the row names the loser or only another winner.
+      const losses = bracket.filter(
+        (g) =>
+          g.l === mine ||
+          (g.w != null && g.w !== mine && (g.t1 === mine || g.t2 === mine)),
+      );
+      // A loss whose round cannot be read may be an earlier one: do not guess.
+      if (losses.some((g) => g.r === undefined))
+        return missing(
+          "A winners-bracket game this roster lost has no readable round.",
+        );
+      const lostIn = losses.find((g) => g.r !== undefined && g.r < round)?.r;
       return lostIn === undefined
         ? [`Confirmed · ${label(opponent)} · round ${String(round)}`, source]
         : [

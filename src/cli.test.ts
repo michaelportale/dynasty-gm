@@ -939,7 +939,7 @@ describe("playoff recon", () => {
     assert.doesNotMatch(result.text, /Projected/);
   });
 
-  it("strips control characters from a team name, cuts it by code point, and works without names", async () => {
+  it("strips control characters from a team name, cuts it by grapheme, and works without names", async () => {
     const bracket = [{ r: 1, m: 1, t1: 6, t2: 3 }];
     const base = reconRoutes(bracket);
     const named = await run(["recon"], {
@@ -984,6 +984,28 @@ describe("playoff recon", () => {
       ),
     });
     assert.match(won.text, /^Confirmed · Example Cats · round 2$/m);
+  });
+
+  it("never confirms a later game when an earlier loss is unclear", async () => {
+    const later = { r: 2, m: 7, t1: 3, t2: 6 };
+    // Only the winner is recorded: still a loss for roster 6.
+    const winnerOnly = await run(["recon", "--round", "2"], {
+      fetch: fakeFetch(
+        reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 2, l: null }, later]),
+      ),
+    });
+    assert.match(winnerOnly.text, /^Consolation game · Example Cats/m);
+    // The lost game's round cannot be read: decline.
+    for (const r of ["1", null]) {
+      const result = await run(["recon", "--round", "2"], {
+        fetch: fakeFetch(
+          reconRoutes([{ r, m: 1, t1: 6, t2: 2, w: 2, l: 6 }, later]),
+        ),
+      });
+      assert.equal(result.code, 0);
+      assert.match(result.text, /^Opponent unavailable/);
+      assert.doesNotMatch(result.text, /Confirmed|Consolation/);
+    }
   });
 
   it("projects standard seeding once complete, exposes the PF margin, and makes no matchups or market reads", async () => {
