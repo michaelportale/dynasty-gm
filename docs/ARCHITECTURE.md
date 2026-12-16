@@ -130,6 +130,10 @@ the final regular-season week, every roster is one result short, and every
 roster appears once in complete two-team matchups. It declines unresolved
 ties and unsupported league settings. The native
 bracket overrides a projection and does not independently establish seeds.
+A listed matchup is called confirmed only when the league is complete or every
+roster's results cover the whole regular season; a bracket listed earlier is
+declined. The game for first place is the championship; other placement games
+are declined, not confirmed.
 
 ### Offline full-PPR lineup and evidence review
 
@@ -141,7 +145,9 @@ bracket overrides a projection and does not independently establish seeds.
   live scores. There is no ESPN or projection-source connector in this command.
 - The optimizer selects a complete legal assignment by slot-mask dynamic programming
   (at most 12 slots and 64 candidates). It holds locked starters in place, cannot
-  start a player twice, and withholds its call when a material input is unknown.
+  start a player twice, and withholds its call when a material input is unknown,
+  when a slot cannot be filled, or when the best complete lineup projects below
+  a current lineup that leaves a slot empty.
   It recommends a lineup and never writes one.
 - `npm run learn -- <review.json>` evaluates a fixed baseline/candidate pair
   against the same matured observation for each distinct event. Dynasty market

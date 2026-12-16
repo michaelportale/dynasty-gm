@@ -4,14 +4,16 @@ Newest first.
 
 ## 2026-12-16 — Playoff recon, full-PPR lineup, paired decision review
 
-- Added `npm run recon` to read the native Sleeper winners bracket and distinguish confirmed matchups from supported standard eight-team projections. A game a roster plays after losing is reported as a consolation game, not a confirmed playoff matchup; when the round of a lost game cannot be read, recon declines.
+- Added `npm run recon` to read the native Sleeper winners bracket and distinguish confirmed matchups from supported standard eight-team projections. A game a roster plays after losing is reported as a consolation game, not a confirmed playoff matchup; when the round of a lost game cannot be read, recon declines. A listed matchup is confirmed only once the league is complete or every roster's results cover the whole regular season. The game for first place is shown as the championship; other placement games are declined.
 - The network allowlist gains three unauthenticated Sleeper reads for recon: league users, one week's matchups, and the NFL week. League users was blocked before. It is read only to label rosters with team names in recon's terminal output; names are never written to disk.
 - Recon's extra roster, league and bracket fields are read leniently, so a value recon cannot use never fails the shared reads behind `evaluate`, `review` and `backtest`; recon declines instead.
 - "What flips it" names the smallest single-score rise that changes the projected seed or opponent, including a rise that only ties and one that only changes the order on points for.
 - Added an offline full-PPR lineup optimizer with explicit eligibility and locks,
   plus fixed-horizon paired decision reviews that separate dynasty market from redraft.
   Neither command requests provider access or changes the model or league.
-- The decision review compares candidate and baseline hit rates only on 30 or more paired calls, with a 95% interval in percentage points, and says that a dynasty-market hit is agreement with the later market direction, not fantasy points or wins.
+  The optimizer fills every slot or declines; it also declines when the best
+  complete lineup projects below a current lineup that leaves a slot empty.
+- The decision review compares candidate and baseline hit rates only on 30 or more paired calls, with an exact 95% interval built from the calls that changed (a few changed calls, all one way, are not proof), and says that a dynasty-market hit is agreement with the later market direction, not fantasy points or wins.
 - Added a synthetic interactive demo generated from the three workflows; its generator is type-checked, linted and run by the tests.
 - Not verified against a live league: the bracket shape, the playoff settings fields and the final-week gating are from Sleeper's public documentation and synthetic fixtures.
 
