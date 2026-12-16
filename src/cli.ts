@@ -78,7 +78,11 @@ export async function main(
           teamName === "" || teamName === undefined
             ? owner?.display_name?.trim()
             : teamName;
-        const safeLabel = label?.replace(/\p{C}/gu, "").slice(0, 80).trim();
+        // Cut by code point, so a long name never ends on half an emoji.
+        const safeLabel = Array.from(label?.replace(/\p{C}/gu, "") ?? "")
+          .slice(0, 80)
+          .join("")
+          .trim();
         if (safeLabel) labels.set(roster.roster_id, safeLabel);
       }
       const liveWeek = getLiveWeek(league, rosters, bracket, round);

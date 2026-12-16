@@ -939,6 +939,34 @@ describe("playoff recon", () => {
     assert.doesNotMatch(result.text, /Projected/);
   });
 
+  it("strips control characters from a team name, cuts it by code point, and works without names", async () => {
+    const bracket = [{ r: 1, m: 1, t1: 6, t2: 3 }];
+    const base = reconRoutes(bracket);
+    const named = await run(["recon"], {
+      fetch: fakeFetch({
+        ...base,
+        [`${SLEEPER}/users`]: [
+          {
+            user_id: "3",
+            display_name: "Manager",
+            metadata: { team_name: `\u001b[31mCats\u202e${"🏈".repeat(90)}` },
+          },
+        ],
+      }),
+    });
+    // The escape and the direction override go; "[31mCats" is 8 of the 80.
+    assert.match(
+      named.text,
+      new RegExp(`^Confirmed · \\[31mCats${"🏈".repeat(72)} · round 1$`, "mu"),
+    );
+    const withoutUsers = Object.fromEntries(
+      Object.entries(base).filter(([url]) => !url.endsWith("/users")),
+    );
+    const unnamed = await run(["recon"], { fetch: fakeFetch(withoutUsers) });
+    assert.equal(unnamed.code, 0);
+    assert.match(unnamed.text, /^Confirmed · roster 3 · round 1$/m);
+  });
+
   it("calls a later game a consolation game once the roster has lost", async () => {
     const later = { r: 2, m: 7, t1: 3, t2: 6 };
     const lost = await run(["recon", "--round", "2"], {
