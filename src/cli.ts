@@ -14,6 +14,7 @@ import {
 import { reviewDecisions, renderDecisionReview } from "./analysis/journal.ts";
 import { OfferReadError } from "./offer-review.ts";
 import { ConfigError, configPath, requireLeagueConfig } from "./config.ts";
+import { isEntry } from "./entry.ts";
 import type { Asset, Trade } from "./domain/types.ts";
 import { NetworkError, type Fetch } from "./net.ts";
 import { TradeDataError } from "./sleeper/history.ts";
@@ -299,6 +300,6 @@ export async function main(
   }
 }
 
-if (import.meta.main) {
+if (isEntry(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { z } from "zod";
 import { solveRedraftLineup } from "./analysis/redraft-lineup.ts";
+import { isEntry } from "./entry.ts";
 import { exactShare, reviewDecisions } from "./analysis/decision-review.ts";
 
 const safeId = z
@@ -233,4 +234,5 @@ export function pairedComparisonLines(
   ];
 }
 
-if (import.meta.main) process.exitCode = runOffline(process.argv.slice(2));
+if (isEntry(import.meta.url))
+  process.exitCode = runOffline(process.argv.slice(2));
