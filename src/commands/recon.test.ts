@@ -241,4 +241,61 @@ describe("a matchup listed in the winners bracket", () => {
       "Confirmed · roster 8 · round 1",
     );
   });
+
+  it("does not confirm a game against an opponent who has already lost", () => {
+    // Round one: 1 beat 8, 4 beat 5. A round-two row then pairs a winner
+    // with a loser. Whichever side asks, that is not a matchup to report.
+    const bracket = [
+      { r: 1, m: 1, t1: 1, t2: 8, w: 1, l: 8 },
+      { r: 1, m: 2, t1: 4, t2: 5, w: 4, l: 5 },
+      { r: 2, m: 5, t1: 1, t2: 5 },
+    ];
+    for (const roster of [1, 5]) {
+      const lines = renderRecon(LEAGUE, played(14), bracket, roster, 2, LABELS);
+      assert.match(lines[0] ?? "", /^Opponent unavailable/);
+      assert.doesNotMatch(lines.join("\n"), /Confirmed|Consolation/);
+    }
+    // Two winners is a bracket game; two losers is a consolation game.
+    const winners = [...bracket.slice(0, 2), { r: 2, m: 5, t1: 1, t2: 4 }];
+    assert.equal(
+      renderRecon(LEAGUE, played(14), winners, 1, 2, LABELS)[0],
+      "Confirmed · roster 4 (Lions) · round 2",
+    );
+    const losers = [...bracket.slice(0, 2), { r: 2, m: 6, t1: 8, t2: 5 }];
+    for (const [roster, other] of [
+      [8, "roster 5 (Hounds)"],
+      [5, "roster 8 (Ants)"],
+    ] as const)
+      assert.equal(
+        renderRecon(LEAGUE, played(14), losers, roster, 2, LABELS)[0],
+        `Consolation game · ${other} · round 2`,
+      );
+  });
+
+  it("does not confirm a game Sleeper fills from an earlier loss", () => {
+    // The earlier results are blank, but the row says where its sides come from.
+    const blank = [
+      { r: 1, m: 1, t1: 1, t2: 8 },
+      { r: 1, m: 2, t1: 4, t2: 5 },
+    ];
+    const bothLost = [
+      ...blank,
+      { r: 2, m: 6, t1: 8, t2: 5, t1_from: { l: 1 }, t2_from: { l: 2 } },
+    ];
+    for (const roster of [8, 5]) {
+      const lines = renderRecon(LEAGUE, played(14), bothLost, roster, 2);
+      assert.match(lines[0] ?? "", /^Consolation game · /);
+      assert.match(lines[1] ?? "", /not a title-bracket matchup/);
+    }
+    // A winner reference is read as an empty source: only a loss is kept.
+    const oneLost = [
+      ...blank,
+      { r: 2, m: 5, t1: 1, t2: 5, t1_from: {}, t2_from: { l: 2 } },
+    ];
+    for (const roster of [1, 5])
+      assert.match(
+        renderRecon(LEAGUE, played(14), oneLost, roster, 2)[0] ?? "",
+        /^Opponent unavailable/,
+      );
+  });
 });

@@ -975,9 +975,11 @@ describe("playoff recon", () => {
 
   it("calls a later game a consolation game once the roster has lost", async () => {
     const later = { r: 2, m: 7, t1: 3, t2: 6 };
+    // Roster 3, the opponent, lost its own first game too.
+    const other = { r: 1, m: 2, t1: 3, t2: 4, w: 4, l: 3 };
     const lost = await run(["recon", "--round", "2"], {
       fetch: fakeFetch(
-        reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 2, l: 6 }, later]),
+        reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 2, l: 6 }, other, later]),
       ),
     });
     assert.equal(lost.code, 0);
@@ -989,21 +991,41 @@ describe("playoff recon", () => {
     assert.match(lost.text, /lost in round 1/);
     const won = await run(["recon", "--round", "2"], {
       fetch: fakeFetch(
-        reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 6, l: 2 }, later]),
+        reconRoutes([
+          { r: 1, m: 1, t1: 6, t2: 2, w: 6, l: 2 },
+          { ...other, w: 3, l: 4 },
+          later,
+        ]),
       ),
     });
     assert.match(
       won.text,
       /^Confirmed · roster 3 \(Example Cats\) · round 2$/m,
     );
+    // Results still blank, but Sleeper says both sides come from a loss.
+    const drawn = await run(["recon", "--round", "2"], {
+      fetch: fakeFetch(
+        reconRoutes([
+          { r: 1, m: 1, t1: 6, t2: 2 },
+          { r: 1, m: 2, t1: 3, t2: 4 },
+          { ...later, t1_from: { l: 2 }, t2_from: { l: 1 } },
+        ]),
+      ),
+    });
+    assert.doesNotMatch(drawn.text, /Confirmed/);
+    assert.match(drawn.text, /^Consolation game · roster 3 \(Example Cats\)/m);
   });
 
   it("never confirms a later game when an earlier loss is unclear", async () => {
     const later = { r: 2, m: 7, t1: 3, t2: 6 };
-    // Only the winner is recorded: still a loss for roster 6.
+    // Only the winner is recorded: still a loss for roster 6, and for 3.
     const winnerOnly = await run(["recon", "--round", "2"], {
       fetch: fakeFetch(
-        reconRoutes([{ r: 1, m: 1, t1: 6, t2: 2, w: 2, l: null }, later]),
+        reconRoutes([
+          { r: 1, m: 1, t1: 6, t2: 2, w: 2, l: null },
+          { r: 1, m: 2, t1: 3, t2: 4, w: 4, l: null },
+          later,
+        ]),
       ),
     });
     assert.match(

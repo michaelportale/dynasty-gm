@@ -119,6 +119,12 @@ const TradeTransaction = z.object({
   waiver_budget: z.array(z.unknown()).nullish(),
 });
 
+/**
+ * Where a bracket slot is filled from. Only a reference to the loser of an
+ * earlier game is kept: it marks the slot as outside the title bracket.
+ */
+const BracketSource = reconOnly(z.object({ l: z.unknown().optional() }));
+
 /** One playoff game. `p` marks a placement game: its winner finished in place `p`. */
 const BracketGame = z.object({
   // Round, match and the two rosters. A slot still waiting on an earlier game
@@ -127,6 +133,8 @@ const BracketGame = z.object({
   m: reconOnly(RosterId),
   t1: reconOnly(RosterId),
   t2: reconOnly(RosterId),
+  t1_from: BracketSource,
+  t2_from: BracketSource,
   w: RosterId.nullish(),
   l: RosterId.nullish(),
   p: z.number().int().positive().nullish(),

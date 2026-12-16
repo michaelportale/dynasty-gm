@@ -257,24 +257,47 @@ export function renderRecon(
         "Source: Sleeper winners bracket (the matchup row does not report seeds).";
       // The winners bracket also lists the games losers go on to play. A
       // loss counts whether the row names the loser or only another winner.
-      const losses = bracket.filter(
-        (g) =>
-          g.l === mine ||
-          (g.w != null && g.w !== mine && (g.t1 === mine || g.t2 === mine)),
-      );
-      // A loss whose round cannot be read may be an earlier one: do not guess.
-      if (losses.some((g) => g.r === undefined))
-        return missing(
-          "A winners-bracket game this roster lost has no readable round.",
+      const lossesOf = (id: number) =>
+        bracket.filter(
+          (g) =>
+            g.l === id ||
+            (g.w != null && g.w !== id && (g.t1 === id || g.t2 === id)),
         );
-      const lostIn = losses.find((g) => g.r !== undefined && g.r < round)?.r;
-      return lostIn === undefined
-        ? [`Confirmed · ${label(opponent)} · round ${String(round)}`, source]
-        : [
-            `Consolation game · ${label(opponent)} · round ${String(round)}`,
-            `You lost in round ${String(lostIn)}, so this is not a title-bracket matchup.`,
-            source,
-          ];
+      const sides = [mine, opponent].map((id) => {
+        const losses = lossesOf(id);
+        return {
+          unreadable: losses.some((g) => g.r === undefined),
+          lostIn: losses.find((g) => g.r !== undefined && g.r < round)?.r,
+          // Sleeper says the slot is filled from the loser of an earlier
+          // game, whether or not that game's result is recorded.
+          drawn: (game.t1 === id ? game.t1_from : game.t2_from)?.l != null,
+        };
+      });
+      // A loss whose round cannot be read may be an earlier one: do not guess.
+      if (sides.some((side) => side.unreadable))
+        return missing(
+          "A winners-bracket game one of these rosters lost has no readable round.",
+        );
+      const out = sides.map((side) => side.lostIn !== undefined || side.drawn);
+      if (out.every((lost) => !lost))
+        return [
+          `Confirmed · ${label(opponent)} · round ${String(round)}`,
+          source,
+        ];
+      // One side has lost and the other has not: not a matchup to report
+      // from either side.
+      if (!out.every((lost) => lost))
+        return missing(
+          "The bracket pairs a roster that has lost with one that has not.",
+        );
+      const lostIn = sides[0]?.lostIn;
+      return [
+        `Consolation game · ${label(opponent)} · round ${String(round)}`,
+        lostIn === undefined
+          ? "Sleeper fills this game from earlier losses, so this is not a title-bracket matchup."
+          : `You lost in round ${String(lostIn)}, so this is not a title-bracket matchup.`,
+        source,
+      ];
     }
   }
   if (bracket.length > 0 || round !== 1)
