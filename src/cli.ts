@@ -111,6 +111,7 @@ export async function main(
         values,
         nowTime,
         flags["pick-history"] ?? false,
+        join(dirname(path), "track-record.json"),
         out,
       );
       return 0;

@@ -5,13 +5,16 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { loadTrackRecord, trackRecordScope } from "./analysis/track-record.ts";
 import { CliError, main, parseAssets } from "./cli.ts";
+import { trackRecordTable } from "./commands/backtest.ts";
 import {
   fakeFetch,
   IDS_CSV,
@@ -442,6 +445,109 @@ describe("backtest", () => {
     assert.match(text, /6 to 18 months ago +0 of 1/);
     assert.match(text, /under 6 months ago +0 of 0\s*$/m);
     assert.ok(text.endsWith(ATTRIBUTION));
+  });
+
+  it("lines up the columns under the longest row name", async () => {
+    const { text } = await run(["backtest"]);
+    const lines = text.split("\n");
+    const at = (start: RegExp) =>
+      lines.find((line) => start.test(line))?.indexOf(" of ");
+    const market = at(/^Market value alone /);
+    assert.ok(market !== undefined && market > 0);
+    assert.equal(at(/^Evaluator: market value \+ settled pick tiers /), market);
+    assert.equal(at(/^\+ age curve and pick tiers /), market);
+    const heading = lines.find((line) => line.includes("calls (margin 7%+)"));
+    assert.equal(heading?.indexOf("calls (margin 7%+)"), market - 4);
+  });
+
+  it("prints the track record by margin band and saves it for verdicts", async () => {
+    const { dir, env } = workspace();
+    const { code, text } = await run(["backtest"], { env });
+    assert.equal(code, 0);
+    const block = text.slice(
+      text.indexOf("Track record shown beside verdicts"),
+    );
+    assert.match(
+      block,
+      /^Track record shown beside verdicts: the evaluator's calls by margin at trade time\.\n {2}margin +18 or more months old +any age\n {2}under 7% +too few trades +too few trades\n {2}7% to 20% +too few trades +too few trades\n {2}20% or more +too few trades +too few trades\nCells with fewer than 30 trades are not reported\.\nSaved the track record for verdicts to the local data folder\.\n/,
+    );
+    const saved = readFileSync(join(dir, "track-record.json"), "utf8");
+    const summary = JSON.parse(saved) as Record<string, unknown>;
+    assert.equal(summary.version, 1);
+    assert.match(String(summary.scope), /^[a-f0-9]{64}$/);
+    assert.equal(summary.format, "1qb");
+    assert.equal(summary.valuesAsOf, "2026-11-13");
+    assert.equal(summary.producedAt, "2026-11-19T12:00:00.000Z");
+    // The one synthetic trade is a 17% call that is 10 months old.
+    assert.deepEqual(summary.bands, [
+      {
+        band: "close",
+        longHorizon: { calls: 0, hits: 0 },
+        anyAge: { calls: 0, hits: 0 },
+      },
+      {
+        band: "lean",
+        longHorizon: { calls: 0, hits: 0 },
+        anyAge: { calls: 1, hits: 0 },
+      },
+      {
+        band: "strong",
+        longHorizon: { calls: 0, hits: 0 },
+        anyAge: { calls: 0, hits: 0 },
+      },
+    ]);
+    assert.equal(saved.includes(LEAGUE), false);
+    assert.equal(saved.includes(USER), false);
+    assert.equal(statSync(join(dir, "track-record.json")).mode & 0o777, 0o600);
+    // The evaluate command will look it up by this league and value format.
+    assert.equal(
+      loadTrackRecord(
+        join(dir, "track-record.json"),
+        { scope: trackRecordScope(LEAGUE), format: "1qb" },
+        new Date("2026-11-19T12:00:00Z"),
+      ).status,
+      "ok",
+    );
+  });
+
+  it("reports a rate with its interval only for a cell with 30 trades", () => {
+    const empty = { calls: 0, hits: 0 };
+    const lines = trackRecordTable([
+      { band: "close", longHorizon: { calls: 29, hits: 20 }, anyAge: empty },
+      {
+        band: "lean",
+        longHorizon: { calls: 30, hits: 18 },
+        anyAge: { calls: 45, hits: 30 },
+      },
+      { band: "strong", longHorizon: empty, anyAge: { calls: 31, hits: 31 } },
+    ]);
+    assert.deepEqual(lines.slice(2, 5), [
+      "  under 7%      too few trades                 too few trades",
+      "  7% to 20%       18 of 30   60% (42% to 75%)    30 of 45   67% (52% to 79%)",
+      "  20% or more   too few trades                   31 of 31  100% (89% to 100%)",
+    ]);
+  });
+
+  it("finishes the report when the track record cannot be saved", async () => {
+    const { dir, env } = workspace();
+    // A directory where the file should go: the rename fails.
+    mkdirSync(join(dir, "track-record.json"));
+    const { code, text } = await run(["backtest", "--pick-history"], { env });
+    assert.equal(code, 0);
+    assert.match(
+      text,
+      /^Could not save the track record to the local data folder \(E[A-Z]+\)\. Verdicts will show none until a backtest saves one\.$/m,
+    );
+    assert.doesNotMatch(text, /Saved the track record/);
+    assert.match(text, /It is not\nfantasy points or wins/);
+    assert.match(text, /Draft-right and rookie attribution/);
+    assert.ok(text.endsWith(ATTRIBUTION));
+    assert.equal(text.includes(dir), false);
+    assert.deepEqual(readdirSync(dir).sort(), [
+      "league.json",
+      "track-record.json",
+      "values",
+    ]);
   });
 });
 
