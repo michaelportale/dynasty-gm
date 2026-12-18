@@ -11,6 +11,7 @@ import {
   type ProposalInventory,
 } from "./analysis/validity.ts";
 import { reviewDecisions, renderDecisionReview } from "./analysis/journal.ts";
+import { loadTrackRecord, trackRecordScope } from "./analysis/track-record.ts";
 import { OfferReadError } from "./offer-review.ts";
 import { ConfigError, configPath, requireLeagueConfig } from "./config.ts";
 import type { Asset, Trade } from "./domain/types.ts";
@@ -142,11 +143,18 @@ export async function main(
         return Promise.resolve(playersOnly);
       return (inventoryPromise ??= loadProposalInventory(api, league, rosters));
     };
+    // Read once: the record `npm run backtest` last saved for this league.
+    const trackRecord = loadTrackRecord(
+      join(dirname(path), "track-record.json"),
+      { scope: trackRecordScope(config.leagueId), format: valueFormat },
+      now(),
+    );
     const applyProposal = proposalEvaluator(
       rosters,
       league,
       values,
       myRosterId,
+      trackRecord,
     );
     if (flags.offers || flags.offer) {
       await observedOffers({

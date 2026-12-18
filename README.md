@@ -101,16 +101,26 @@ players):
 ```text
 Proposed trade
 Package: verified.
-You give                                 market   to you
-  Bravo Catcher (WR, 25.0)                6,000    6,000  surplus -10% (not counted)
+You give                                 market
+  Bravo Catcher (WR, 25.0)                6,000  surplus -10% (not counted)
 You get
-  Alpha Runner (RB, 23.4)                 8,000    8,000  need +10% (not counted)
-  2027 Mid 1st                            2,027    2,027
+  Alpha Runner (RB, 23.4)                 8,000  need +10% (not counted)
+  2027 Mid 1st                            2,027
 
-Verdict: Strong accept (+40% margin, high confidence)
+Shape:
+  You give 1 asset: picks 0% of value, average player age 25.0, largest asset 100% of the side.
+  You get 2 assets: picks 20% of value, average player age 23.4, largest asset 80% of the side.
+
+Verdict: Strong accept (+40% at market value)
+Track record: none yet. Run `npm run backtest` to produce one.
 The displayed margin and strength use the baseline pick prices.
 Why:
   - Value: you get 10,027 and give 6,000 at market (+4,027).
+Not counted (unproven):
+  - Need: your RB starters rank 4 of 6; a need adjustment would count RB 10% more. Never tested.
+  - Surplus: your WR starters rank 1 of 6; a need adjustment would count WR 10% less. Never tested.
+  - With these counted the margin would be +50% (Strong accept).
+Check the news first: these values are 6 days old and carry no injury or news input.
 Assumptions:
   - Values are market consensus as of 2026-11-13 (1QB), not a projection.
   - 2027 1st: draft slot unknown, valued as a mid-round pick.

@@ -12,7 +12,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import { loadTrackRecord, trackRecordScope } from "./analysis/track-record.ts";
+import { LONG_HORIZON_DAYS, MIN_TOTAL_VALUE } from "./analysis/backtest.ts";
+import { LEAN_MARGIN, STRONG_MARGIN } from "./analysis/evaluator.ts";
+import {
+  loadTrackRecord,
+  saveTrackRecord,
+  trackRecordScope,
+  type TrackRecordSummary,
+} from "./analysis/track-record.ts";
 import { CliError, main, parseAssets } from "./cli.ts";
 import { trackRecordTable } from "./commands/backtest.ts";
 import {
@@ -127,6 +134,37 @@ function workspace(): { dir: string; env: NodeJS.ProcessEnv } {
   return { dir, env: { DYNASTY_GM_CONFIG: path } };
 }
 
+/** A saved track record for the synthetic league. SYNTHETIC tallies. */
+function saveRecord(dir: string, over: Partial<TrackRecordSummary> = {}): void {
+  const empty = { calls: 0, hits: 0 };
+  saveTrackRecord(join(dir, "track-record.json"), {
+    version: 1,
+    // One day before the test clock.
+    producedAt: "2026-11-18T12:00:00.000Z",
+    scope: trackRecordScope(LEAGUE),
+    format: "1qb",
+    valuesAsOf: "2026-11-13",
+    leanMargin: LEAN_MARGIN,
+    strongMargin: STRONG_MARGIN,
+    longHorizonDays: LONG_HORIZON_DAYS,
+    minTotalValue: MIN_TOTAL_VALUE,
+    bands: [
+      { band: "close", longHorizon: empty, anyAge: empty },
+      {
+        band: "lean",
+        longHorizon: { calls: 80, hits: 44 },
+        anyAge: { calls: 130, hits: 81 },
+      },
+      {
+        band: "strong",
+        longHorizon: { calls: 85, hits: 60 },
+        anyAge: { calls: 120, hits: 90 },
+      },
+    ],
+    ...over,
+  });
+}
+
 async function run(
   args: readonly string[],
   options: {
@@ -186,22 +224,139 @@ describe("evaluate", () => {
     assert.equal(code, 0);
     assert.match(
       text,
-      /Bravo Catcher \(WR, 25\.0\) +6,000 +6,000 {2}surplus -10% \(not counted\)/,
+      /Bravo Catcher \(WR, 25\.0\) +6,000 {2}surplus -10% \(not counted\)$/m,
     );
     assert.match(
       text,
-      /Alpha Runner \(RB, 23\.4\) +8,000 +8,000 {2}need \+10% \(not counted\)/,
+      /Alpha Runner \(RB, 23\.4\) +8,000 {2}need \+10% \(not counted\)$/m,
     );
-    assert.match(text, /2027 Mid 1st +2,027 +2,027/);
+    assert.match(text, /2027 Mid 1st +2,027$/m);
     assert.match(
       text,
-      /Verdict: Strong accept \(\+40% margin, high confidence\)/,
+      /^Verdict: Strong accept \(\+40% at market value\)\nTrack record: none yet\. Run `npm run backtest` to produce one\.$/m,
     );
+    assert.match(
+      text,
+      /^ {2}You get 2 assets: picks 20% of value, average player age 23\.4, largest asset 80% of the side\.$/m,
+    );
+    assert.match(text, /Not counted \(unproven\):/);
+    assert.match(text, /Need: your RB starters rank 4 of 6/);
+    assert.match(
+      text,
+      /With these counted the margin would be \+50% \(Strong accept\)\.\n/,
+    );
+    // The values are from 13 November and the clock reads 19 November.
+    assert.match(
+      text,
+      /^Check the news first: these values are 6 days old and carry no injury or news input\.$/m,
+    );
+    assert.doesNotMatch(text, /confidence|to you/);
     assert.match(
       text,
       /2027 1st: draft slot unknown, valued as a mid-round pick\./,
     );
     assert.ok(text.endsWith(ATTRIBUTION));
+  });
+
+  it("shows the saved track record under a verdict", async () => {
+    const { dir, env } = workspace();
+    const record = (over: Partial<TrackRecordSummary> = {}) => {
+      saveRecord(dir, over);
+    };
+    const args = [
+      "evaluate",
+      "--give",
+      "Bravo Catcher",
+      "--get",
+      "alpha runner, 2027 1st",
+    ];
+    record();
+    const { text } = await run(args, { env });
+    assert.match(
+      text,
+      /^Verdict: Strong accept \(\+40% at market value\)\nTrack record: completed trades in this league at a 20% or more margin, judged 18 or more months later, matched the later market 71% of the time \(60% to 79%\)\.\n {2}Judged at any age: 75% \(67% to 82%\)\.\n {2}This is agreement with the same price source later, not fantasy points, and it comes from trades both managers accepted, not from offers\.\nThe displayed margin/m,
+    );
+    assert.doesNotMatch(text, /coin flip|rerun/);
+
+    // A record for another league, or for superflex values, is not this one.
+    for (const other of [
+      { scope: trackRecordScope("100000000000000002") },
+      { format: "2qb" as const },
+    ]) {
+      record(other);
+      assert.match(
+        (await run(args, { env })).text,
+        /^Track record: none yet\. Run `npm run backtest` to produce one\.$/m,
+      );
+    }
+
+    // Older than 30 days: still shown, with its date.
+    record({ producedAt: "2026-10-01T00:00:00.000Z" });
+    assert.match(
+      (await run(args, { env })).text,
+      /matched the later market 71% of the time[^]*\n {2}Produced 2026-10-01; rerun `npm run backtest` to refresh\.\nThe displayed margin/,
+    );
+  });
+
+  it("shows the lean record, and no news prompt, under a lean verdict", async () => {
+    const { dir, env } = workspace();
+    saveRecord(dir);
+    // Bravo 6,000 for Delta 4,000 and Echo 2,500.
+    const { text } = await run(
+      [
+        "evaluate",
+        "--give",
+        "Bravo Catcher",
+        "--get",
+        "Delta Thrower, Echo Tight",
+      ],
+      { env },
+    );
+    assert.match(
+      text,
+      /^Verdict: Lean accept \(\+8% at market value\)\nTrack record: completed trades in this league at a 7% to 20% margin, judged 18 or more months later, matched the later market 55% of the time \(44% to 65%\)\.\n {2}Judged at any age: 62% \(54% to 70%\)\.\n {2}At that horizon this is not distinguishable from a coin flip\.\n {2}This is agreement with the same price source later, not fantasy points/m,
+    );
+    assert.doesNotMatch(text, /Check the news|20% or more margin/);
+  });
+
+  it("shows the weaker band when an unsettled pick spans two", async () => {
+    const { dir, env } = workspace();
+    saveRecord(dir);
+    // Charlie 3,000 and Echo 2,500 with a 2027 1st: 6,501 with a late pick
+    // (+8%, lean), 7,527 with a mid one (+20%, strong), against Bravo 6,000.
+    const all = routes();
+    const { text } = await run(
+      [
+        "evaluate",
+        "--give",
+        "Bravo Catcher",
+        "--get",
+        "Charlie Veteran, Echo Tight, 2027 1st",
+      ],
+      {
+        env,
+        fetch: fakeFetch({
+          ...all,
+          [`${SLEEPER}/rosters`]: [
+            { roster_id: 1, owner_id: "700000000000000001", players: ["107"] },
+            { roster_id: 2, owner_id: "700000000000000002", players: ["101"] },
+            {
+              roster_id: 3,
+              owner_id: "700000000000000006",
+              players: ["103", "105"],
+            },
+            { roster_id: 4, owner_id: "700000000000000004", players: ["104"] },
+            { roster_id: 5, owner_id: "700000000000000005", players: ["106"] },
+            { roster_id: 6, owner_id: USER, players: ["102"] },
+          ],
+        }),
+      },
+    );
+    assert.match(
+      text,
+      /^Verdict: Strong accept \(\+20% at market value\)\nTrack record: unsettled picks put this margin in more than one band; the weaker band's record is shown\.\n {2}Completed trades in this league at a 7% to 20% margin, judged 18 or more months later, matched the later market 55% of the time \(44% to 65%\)\.\n/m,
+    );
+    assert.doesNotMatch(text, /20% or more margin/);
   });
 
   it("matches the example in the README", async () => {
@@ -322,9 +477,15 @@ describe("evaluate", () => {
     );
     assert.match(text, /\[INCOMING\] Manager A/);
     assert.match(text, /Juliet Kicker: unpriced/);
-    assert.match(text, /2028 2nd +193 +193/);
+    assert.match(text, /2028 2nd +193$/m);
     assert.match(text, /Verdict withheld/);
     assert.doesNotMatch(text, /Verdict: (Strong|Lean)/);
+    // A withheld verdict still describes the trade and claims nothing more.
+    assert.match(text, /^Shape:$/m);
+    assert.doesNotMatch(
+      text,
+      /Track record:|Not counted \(unproven\)|Check the news/,
+    );
     assert.match(text, /Unresolved FAAB/);
     assert.match(
       text,
