@@ -393,3 +393,117 @@ test("pick-only horizons check the pick scrape independently of the player file"
     assert.equal(result?.status, status);
   }
 });
+
+/** The review text for whatever is saved in `o`, with no later prices. */
+async function reviewText(o: ReturnType<typeof sandbox>): Promise<string> {
+  const rows = await reviewDecisions(
+    scope,
+    7,
+    {
+      asOf: () => Promise.resolve(undefined),
+      table: () => Promise.resolve(table()),
+    },
+    o,
+  );
+  assert.equal(rows.length, 1);
+  return renderDecisionReview(rows).join("\n");
+}
+
+test("a baseline saved now is labelled market value only", async (t) => {
+  const o = sandbox(t);
+  assert.equal(input.baseline.basis, "market");
+  saveDecision(scope, input, o);
+  assert.match(
+    await reviewText(o),
+    /Initial baseline \(market value only\): strong_accept; market receive 8000, give 6000\. /,
+  );
+});
+
+test("a baseline saved before the change is labelled as including age and need", async (t) => {
+  // An entry from before the change has no `basis`; anything that is not
+  // exactly "market" must never be read as market value only.
+  const without = Object.fromEntries(
+    Object.entries(input.baseline).filter(([key]) => key !== "basis"),
+  );
+  for (const baseline of [
+    without,
+    { ...without, basis: null },
+    { ...without, basis: "MARKET" },
+  ]) {
+    const o = sandbox(t);
+    saveDecision(
+      scope,
+      { ...input, baseline: baseline as unknown as typeof input.baseline },
+      o,
+    );
+    const [saved] = readDecisions(scope, o);
+    assert.notEqual(saved?.baseline.basis, "market");
+    const text = await reviewText(o);
+    assert.match(
+      text,
+      /Initial baseline \(included the old age and need adjustments\): strong_accept; /,
+    );
+    assert.doesNotMatch(text, /market value only/);
+  }
+});
+
+test("a baseline that counted age and need is never labelled market value only", async (t) => {
+  const o = sandbox(t);
+  const counted = scoreTrade(trade, {
+    rosterId: 1,
+    evaluationTime: decidedAt,
+    values: table(),
+    countUnproven: true,
+  });
+  assert.equal(counted.basis, "market_with_unproven");
+  saveDecision(scope, { ...input, baseline: counted }, o);
+  const text = await reviewText(o);
+  assert.match(
+    text,
+    /Initial baseline \(included the old age and need adjustments\): /,
+  );
+  assert.doesNotMatch(text, /market value only/);
+});
+
+test("a baseline with picks and unknown ages saves and reads back", async (t) => {
+  const o = sandbox(t);
+  const offer: Trade = {
+    ...trade,
+    sides: [
+      {
+        rosterId: 1,
+        sends: [
+          {
+            asset: {
+              kind: "draft_pick",
+              season: 2027,
+              round: 1,
+              originalRosterId: 1,
+            },
+            toRosterId: 2,
+          },
+        ],
+      },
+      {
+        rosterId: 2,
+        sends: [{ asset: { kind: "player", playerId: "107" }, toRosterId: 1 }],
+      },
+    ],
+  };
+  const baseline = scoreTrade(offer, {
+    rosterId: 1,
+    evaluationTime: decidedAt,
+    values: table(),
+  });
+  assert.equal(baseline.shape.get.averageAge, null);
+  assert.equal(baseline.shape.give.averageAge, null);
+  const assessment = {
+    status: "supported" as const,
+    cuts: [],
+    picksAsOf: "2026-11-13",
+  };
+  saveDecision(scope, { ...input, trade: offer, baseline, assessment }, o);
+  const [saved] = readDecisions(scope, o);
+  assert.deepEqual(saved?.baseline, baseline);
+  assert.match(await reviewText(o), /Initial baseline \(market value only\): /);
+});

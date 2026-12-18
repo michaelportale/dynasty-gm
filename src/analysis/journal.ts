@@ -425,7 +425,13 @@ function initialBaseline(r: Entry): string {
     (evidence.data?.priceStatus && evidence.data.priceStatus !== "stable")
   )
     return "Initial baseline withheld because the recorded evidence did not support a complete directional assessment.";
-  return `Initial baseline: ${r.baseline.direction}; market receive ${String(r.baseline.marketGet)}, give ${String(r.baseline.marketGive)}. ${r.baseline.summary}`;
+  // Entries saved before the verdict followed market value alone carry no
+  // `basis`; their totals included the age and need adjustments.
+  const basis =
+    r.baseline.basis === "market"
+      ? "market value only"
+      : "included the old age and need adjustments";
+  return `Initial baseline (${basis}): ${r.baseline.direction}; market receive ${String(r.baseline.marketGet)}, give ${String(r.baseline.marketGive)}. ${r.baseline.summary}`;
 }
 export function renderDecisionReview(rows: readonly ReviewRow[]): string[] {
   if (!rows.length)
