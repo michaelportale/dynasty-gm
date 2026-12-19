@@ -33,3 +33,4 @@ docs/*
 !docs/sleeper-reader.md
 !docs/adr/
 !docs/product/
+!docs/plans/
