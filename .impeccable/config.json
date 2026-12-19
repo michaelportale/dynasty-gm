@@ -1,0 +1,20 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-10-22T21:16:44.264Z",
+        "reason": "diagram-design skill default skin; user chose 'Keep default' style on 2026-10-22"
+      },
+      {
+        "rule": "overused-font",
+        "value": "instrument serif",
+        "createdAt": "2026-10-22T21:16:44.298Z",
+        "reason": "diagram-design skill default skin; user chose 'Keep default' style on 2026-10-22"
+      }
+    ]
+  }
+}
