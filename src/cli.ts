@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { getLiveWeek, renderRecon } from "./commands/recon.ts";
 import { backtest } from "./commands/backtest.ts";
 import { parseCommand, USAGE } from "./commands/options.ts";
 import { CliError, journalError, parseAssets } from "./commands/input.ts";
@@ -14,6 +15,7 @@ import { reviewDecisions, renderDecisionReview } from "./analysis/journal.ts";
 import { loadTrackRecord, trackRecordScope } from "./analysis/track-record.ts";
 import { OfferReadError } from "./offer-review.ts";
 import { ConfigError, configPath, requireLeagueConfig } from "./config.ts";
+import { isEntry } from "./entry.ts";
 import type { Asset, Trade } from "./domain/types.ts";
 import { NetworkError, type Fetch } from "./net.ts";
 import { TradeDataError } from "./sleeper/history.ts";
@@ -54,11 +56,71 @@ export async function main(
   try {
     const parsed = parseCommand(argv, out);
     if (parsed.exit !== undefined) return parsed.exit;
-    const { command, flags, recording, days } = parsed;
+    const { command, flags, recording, days, round } = parsed;
     const now = deps.now ?? (() => new Date());
     const path = configPath(deps.env);
     const config = requireLeagueConfig(path);
     const api = new SleeperPublic(deps.fetch);
+    if (command === "recon") {
+      const [league, rosters, bracket, users] = await Promise.all([
+        api.league(config.leagueId),
+        api.rosters(config.leagueId),
+        api.winnersBracket(config.leagueId),
+        api.users(config.leagueId).catch((e: unknown) => {
+          if (!(e instanceof NetworkError)) throw e;
+          return [];
+        }),
+      ]);
+      const labels = new Map<number, string>();
+      for (const roster of rosters) {
+        const owners = users.filter((user) => user.user_id === roster.owner_id);
+        const owner = owners.length === 1 ? owners[0] : undefined;
+        const teamName = owner?.metadata?.team_name?.trim();
+        const label =
+          teamName === "" || teamName === undefined
+            ? owner?.display_name?.trim()
+            : teamName;
+        // Cut by grapheme, so a long name never ends on half an emoji or flag.
+        const safeLabel = Array.from(
+          new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
+            label?.replace(/\p{C}/gu, "") ?? "",
+          ),
+          ({ segment }) => segment,
+        )
+          .slice(0, 80)
+          .join("")
+          .trim();
+        if (safeLabel) labels.set(roster.roster_id, safeLabel);
+      }
+      const liveWeek = getLiveWeek(league, rosters, bracket, round);
+      let weekly;
+      if (liveWeek !== undefined) {
+        try {
+          const state = await api.regularWeekState();
+          if (
+            state.season === league.season &&
+            state.season_type === "regular" &&
+            state.week === liveWeek &&
+            state.leg === liveWeek
+          ) {
+            weekly = await api.weekScores(config.leagueId, liveWeek);
+          }
+        } catch (e) {
+          if (!(e instanceof NetworkError)) throw e;
+        }
+      }
+      renderRecon(
+        league,
+        rosters,
+        bracket,
+        accountRoster(rosters, config.userId),
+        round,
+        labels,
+        weekly,
+      ).forEach(out);
+      out(`Retrieved ${now().toISOString()}`);
+      return 0;
+    }
     const source = new ValueSource({
       cacheDir: join(dirname(path), "values"),
       now,
@@ -247,6 +309,6 @@ export async function main(
   }
 }
 
-if (import.meta.main) {
+if (isEntry(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

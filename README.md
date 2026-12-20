@@ -97,6 +97,10 @@ Run the Python reader to refresh pending proposals, then use these commands. Rep
 | Where does a speculative offer flip? | `npm run evaluate -- --hypothetical --with 4 --give "Player A" --get "2027 1st from roster 2"` |
 | How do I record my own decision? | `npm run evaluate -- --offers --record 42 --decision pass --reason "Keep my WR depth"` |
 | What happened after the same 30 days for each decision? | `npm run review -- --days 30` |
+| Who is my playoff opponent? | `npm run recon` (round 1; pass `-- --round 2` for a later round) |
+| What is the strongest legal redraft lineup in this full-PPR snapshot? | `npm run redraft -- tests/fixtures/redraft-ppr.example.json` |
+| Did a candidate improve on the same frozen decisions as the baseline? | `npm run learn -- tests/fixtures/decision-review.example.json` |
+| Try all three workflows without provider accounts | `mkdir -p .local && npm run demo -- .local/preview.html` (choose a new filename, then open it locally; `.local/` is ignored by git and the format check) |
 | How did trading for a pick work out, separately from selecting the rookie? | `npm run backtest -- --pick-history` |
 
 For an unranked player, enter `player:<Sleeper ID>`. With a known counterparty, a pick written without an origin denotes that team's original pick. Include `from roster <ID>` for an acquired right. Multiple active cuts can be supplied as a comma-separated list. The report includes their foregone market value and shows the projected roster membership. Slot coverage uses market-listed positions and assumes incoming players are active. An over-limit trade can go through, but lineup edits and free-agent adds can be locked until the roster fits. [Sleeper’s roster rules](https://support.sleeper.com/en/articles/3956140-can-a-team-go-over-the-roster-limit)

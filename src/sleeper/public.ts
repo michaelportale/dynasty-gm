@@ -12,6 +12,22 @@ const ROOT = "https://api.sleeper.app/v1";
 const RosterId = z.number().int().positive();
 const NumericId = z.string().regex(/^\d{1,24}$/);
 
+/**
+ * Playoff recon reads a few fields no other command needs. These schemas are
+ * shared, so a value recon cannot use must never fail the read for everyone
+ * else: it reads as absent, and recon declines to project.
+ */
+const reconOnly = <T extends z.ZodType>(schema: T) =>
+  schema.optional().catch(undefined);
+/** Stands in for a division value that was present but unreadable: never "no divisions". */
+const UNREADABLE_DIVISION = -1;
+const reconDivision = z
+  .number()
+  .int()
+  .nonnegative()
+  .nullish()
+  .catch(UNREADABLE_DIVISION);
+
 const League = z.object({
   league_id: NumericId,
   season: z.string().regex(/^\d{4}$/),
@@ -20,6 +36,11 @@ const League = z.object({
   total_rosters: z.number().int().positive(),
   settings: z
     .object({
+      playoff_teams: reconOnly(z.number().int().nonnegative()),
+      playoff_week_start: reconOnly(z.number().int().nonnegative()),
+      divisions: reconDivision,
+      league_average_match: reconOnly(z.number().int()),
+      playoff_type: reconOnly(z.number().int()),
       type: z.number().int().optional(),
       draft_rounds: z.number().int().nonnegative().optional(),
       pick_trading: z.number().int().optional(),
@@ -32,10 +53,40 @@ const League = z.object({
 
 const Roster = z.object({
   roster_id: RosterId,
+  settings: reconOnly(
+    z.object({
+      wins: reconOnly(z.number().int().nonnegative()),
+      losses: reconOnly(z.number().int().nonnegative()),
+      ties: reconOnly(z.number().int().nonnegative()),
+      fpts: reconOnly(z.number().int()),
+      fpts_decimal: reconOnly(z.number().int().min(0).max(99)),
+      division: reconDivision,
+    }),
+  ),
   owner_id: z.string().nullish(),
   reserve: z.array(z.string()).nullish(),
   taxi: z.array(z.string()).nullish(),
   players: z.array(z.string()).nullish(),
+});
+
+const NflState = z.object({
+  week: z.number().int().nonnegative(),
+  leg: z.number().int().nonnegative(),
+  season_type: z.string(),
+  season: z.string().regex(/^\d{4}$/),
+});
+const WeeklyScore = z.object({
+  matchup_id: RosterId.nullish(),
+  roster_id: RosterId,
+  points: z.number().nullish(),
+  custom_points: z.number().nullish(),
+});
+export type SleeperWeeklyScore = z.infer<typeof WeeklyScore>;
+
+const LeagueUser = z.object({
+  user_id: NumericId,
+  display_name: z.string().nullish(),
+  metadata: z.object({ team_name: z.string().nullish() }).nullish(),
 });
 
 const TradedPick = z.object({
@@ -68,8 +119,31 @@ const TradeTransaction = z.object({
   waiver_budget: z.array(z.unknown()).nullish(),
 });
 
+/** Stands in for a slot source recon could not read. It can only decline on one. */
+export const UNREADABLE_MATCH = -1;
+
+/**
+ * Where a bracket slot is filled from. Only a reference to the loser of an
+ * earlier game is kept: `l` is that game's match number, and marks the slot
+ * as outside the title bracket. A source that is present but is not that
+ * shape reads as `UNREADABLE_MATCH`, never as proof of a loss and never as a
+ * failed read.
+ */
+const BracketSource = z
+  .object({ l: z.number().int().positive().nullish() })
+  .nullish()
+  .catch({ l: UNREADABLE_MATCH });
+
 /** One playoff game. `p` marks a placement game: its winner finished in place `p`. */
 const BracketGame = z.object({
+  // Round, match and the two rosters. A slot still waiting on an earlier game
+  // is null or a reference such as `{ w: 1 }`; both read as absent.
+  r: reconOnly(RosterId),
+  m: reconOnly(RosterId),
+  t1: reconOnly(RosterId),
+  t2: reconOnly(RosterId),
+  t1_from: BracketSource,
+  t2_from: BracketSource,
   w: RosterId.nullish(),
   l: RosterId.nullish(),
   p: z.number().int().positive().nullish(),
@@ -131,6 +205,26 @@ export class SleeperPublic {
     return getJson(
       `${ROOT}/league/${leagueId}/rosters`,
       z.array(Roster),
+      this.#fetch,
+    );
+  }
+
+  regularWeekState(): Promise<z.infer<typeof NflState>> {
+    return getJson(`${ROOT}/state/nfl`, NflState, this.#fetch);
+  }
+
+  weekScores(leagueId: string, week: number): Promise<SleeperWeeklyScore[]> {
+    return getJson(
+      `${ROOT}/league/${leagueId}/matchups/${String(week)}`,
+      z.array(WeeklyScore),
+      this.#fetch,
+    );
+  }
+
+  users(leagueId: string): Promise<z.infer<typeof LeagueUser>[]> {
+    return getJson(
+      `${ROOT}/league/${leagueId}/users`,
+      z.array(LeagueUser),
       this.#fetch,
     );
   }

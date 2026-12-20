@@ -133,3 +133,60 @@ python3 -m unittest discover -s tests/sleeper -t tests/sleeper
 npm ci && npm run check && npm audit --audit-level=high
 npm run evaluate -- --help                     # also: npm run review, npm run backtest
 ```
+
+### Playoff recon
+
+The recon CLI reads the public winners bracket, league settings, and rosters
+through the same constrained, unauthenticated client. Public league users
+provide optional roster labels. Generic weekly matchup data does not establish
+a playoff opponent. If the bracket is empty, the CLI projects the standard
+eight-team first round using record and points for. Live scoring applies only when NFL state confirms
+the final regular-season week, every roster is one result short, and every
+roster appears once in complete two-team matchups. It declines unresolved
+ties and unsupported league settings. The native
+bracket overrides a projection and does not independently establish seeds.
+A listed matchup is called confirmed only when the league is complete, or
+every roster in the league is present with results covering the whole regular
+season and the playoff start is a week from 2 to 18; a bracket listed earlier
+is declined. An opponent the bracket lists in two games of the round is not
+confirmed. Earlier losses are checked for both sides, and a slot Sleeper filled
+from the loser of an earlier game, in any game up to the requested round,
+counts as a loss that a later win does not undo: two sides that have lost
+make a consolation game, and a pairing of one that has with one that has not
+is declined. A slot source that is not a match number, or sits in a game with
+no readable round, is declined, never read as a loss. Output always shows the roster number, with the team name beside it
+when there is one. The game for first place is the championship; other placement games
+are declined, not confirmed.
+
+### Offline full-PPR lineup and evidence review
+
+- `npm run redraft -- <snapshot.json>` is independent of the dynasty trade engine.
+  Its explicit snapshot specifies full PPR, the week's already league-scored
+  projections, their publication/observation cutoff as applicable, per-player eligibility,
+  and open/locked status. It does not transform a half-PPR, TE-premium, or custom
+  projection into full PPR. Do not combine frozen pregame estimates with partial
+  live scores. There is no ESPN or projection-source connector in this command.
+- The optimizer selects a complete legal assignment by slot-mask dynamic programming
+  (at most 12 slots and 64 candidates). It holds locked starters in place, cannot
+  start a player twice, and withholds its call when a material input is unknown,
+  when a slot cannot be filled, or when the best complete lineup projects below
+  the current one.
+  It recommends a lineup and never writes one.
+- `npm run learn -- <review.json>` evaluates a fixed baseline/candidate pair
+  against the same matured observation for each distinct event. Dynasty market
+  and redraft PPR use separate 90- and 28-day review horizons. Market direction
+  is not fantasy production and neither horizon is a claim about actual traded
+  roster outcomes. Unknown, immature, ties, and abstentions stay visible;
+  reports retain the common-cases denominator and count improvements and regressions.
+  On 30 or more paired calls the report gives two separate quantities: the
+  observed difference in hit rate, with no interval, and the share of changed
+  calls the candidate got right, with an exact 95% interval compared against an
+  even split. The conclusion is drawn from the unrounded bounds. Timestamps
+  finer than a millisecond are refused, since cutting them could move evidence
+  back across a cutoff.
+  Run examples use synthetic data.
+- The reviewer is not a training, provenance, or storage service. The caller
+  must actually freeze decisions before outcomes, use independent evidence,
+  group inverse or duplicate events, and keep time-ordered held-out data separate.
+  Nothing is promoted automatically. Before revising a default, compare coverage
+  and performance on later data with a preregistered metric and review the change.

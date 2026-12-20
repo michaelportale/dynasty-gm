@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-20 — First track record run; one price for a settled pick
+- The README's by-band, by-age and signal tables carry the rates from the first run of the shipped evaluator (rates and intervals only). Judged on trades at least 18 months old, its calls match the later market 56% of the time (49% to 64%), which the report calls a coin flip. A bigger margin is not a surer call at that horizon.
+- A settled draft pick now has one price in the verdict, the price scenarios and the backtest: the league's own slots in its third of the round, looked up by overall pick number when the league has a different number of teams from the source's slot grid. Before, the verdict took thirds of the grid whatever the league's size, so the two could land in different margin bands. Leagues the size of the grid are priced as before when every slot is quoted.
+- The coin-flip warning stays on the 18-month rate only; the any-age rate is flattered by slow-moving prices. ADR 0003 says so.
+
 ## 2026-12-18 — Honest verdict: the verdict follows market value
 - The verdict, its margin and the journal baseline now use market value alone, with a draft pick priced at its slot once that slot is settled. Age and positional need no longer move any number behind the verdict. The report lists them under "Not counted (unproven)" with the margin they would have given.
 - The confidence word is no longer printed. Under a shown verdict the report prints the track record for that size of margin: how often completed trades in this league matched the later market, for trades 18 or more months old first and then for any age, each with a 95% interval. A cell with fewer than 30 trades prints no rate, an 18-month interval that reaches 50% is called a coin flip, and every record says it is agreement with the same price source later, not fantasy points.
@@ -11,6 +16,22 @@ Newest first.
 - Journal: a reviewed baseline is labelled as market value only, or as having included the old age and need adjustments. New entries carry an optional market-only marker; the record version and required fields are unchanged.
 - The README registers how the track record is measured before the breakdown is run on real trades. Its by-band and by-age tables read "pending first run"; the ablation table keeps the earlier run's rates because those rows are scored the same way.
 - Decision: [ADR 0003](adr/0003-verdict-follows-market-value.md).
+
+## 2026-12-16 — Playoff recon, full-PPR lineup, paired decision review
+
+- Added `npm run recon` to read the native Sleeper winners bracket and distinguish confirmed matchups from supported standard eight-team projections. A game a roster plays after losing is reported as a consolation game, not a confirmed playoff matchup; when the round of a lost game cannot be read, recon declines. A listed matchup is confirmed only once the league is complete, or every roster in the league is present with results covering the whole regular season and the playoff start is a week from 2 to 18. An opponent listed in two games of a round is not confirmed. Earlier losses are checked for both sides, including a slot Sleeper filled from the loser of an earlier game in any round up to the one asked about, so winning a consolation game does not undo a loss: a pairing of a roster that has lost with one that has not is declined. A slot source that is not a match number is declined, not read as a loss. The game for first place is shown as the championship; other placement games are declined. Output always shows the roster number, with the team name beside it.
+- The network allowlist gains three unauthenticated Sleeper reads for recon: league users, one week's matchups, and the NFL week. League users was blocked before. It is read only to label rosters with team names in recon's terminal output; names are never written to disk.
+- Recon's extra roster, league and bracket fields are read leniently, so a value recon cannot use never fails the shared reads behind `evaluate`, `review` and `backtest`; recon declines instead.
+- "What flips it" names the smallest single-score rise that changes the projected seed or opponent, including a rise that only ties and one that only changes the order on points for.
+- Added an offline full-PPR lineup optimizer with explicit eligibility and locks,
+  plus fixed-horizon paired decision reviews that separate dynasty market from redraft.
+  Neither command requests provider access or changes the model or league.
+  The optimizer fills every slot or declines; it also declines when the best
+  complete lineup projects below the current one.
+- The decision review compares candidate and baseline only on 30 or more paired calls. It reports the observed difference in hit rate, and separately the share of changed calls the candidate got right with an exact 95% interval compared against an even split (a few changed calls, all one way, are not proof). The interval is on that share, not on the difference. The difference keeps its sign when it rounds to nothing, an exact half rounds up, and a bound that prints as 50.0% without being 50% is marked with the side it falls on. It says that a dynasty-market hit is agreement with the later market direction, not fantasy points or wins, and refuses timestamps finer than a millisecond.
+- Commands no longer rely on `import.meta.main`, which Node 24.0 and 24.1 lack: on those versions every command exited 0 having done nothing. The reviewer confirmed the fix on Node 24.0.0 and 24.1.0; the tests now run each command as a script and check its output.
+- Added a synthetic interactive demo generated from the three workflows; its generator is type-checked, linted and run by the tests.
+- Not verified against a live league: the bracket shape, the playoff settings fields and the final-week gating are from Sleeper's public documentation and synthetic fixtures.
 
 ## 2026-12-01 — Public release preparation
 - Reader guide no longer explains how to obtain a session; it describes the optional, off-by-default authenticated reader factually (own session, Keychain, read-only, undocumented endpoint, users review Sleeper's terms). README aligned. No code changes.
