@@ -281,7 +281,8 @@ What else this does and does not show:
   Recent trades are easy because values barely move in a few months.
 - A bigger margin is not a surer call. At 18 months, calls at a 20% or more
   margin matched the later market about as often as calls at 7% to 20%, and
-  both intervals reach a coin flip. Under 7% is a coin flip at any age.
+  both intervals reach a coin flip. Under 7% has too few old trades to
+  judge.
 - Positional need is not in the backtest. Sleeper does not serve past rosters,
   and scoring old trades against today's rosters would leak the future.
 - About a quarter of trades were not scored: those worth under 500 in total

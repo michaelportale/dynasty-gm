@@ -181,11 +181,12 @@ export class ValueTable {
    * scenarios use it for each third, so the two never disagree.
    *
    * A class listed slot by slot is priced at the league's own slots in that
-   * third: the mean of those the source quotes. When the
+   * third, as their mean, when the source quotes every one of them. When the
    * league has as many teams as the source's grid, slot n of the league is
    * slot n of the grid; otherwise each slot is looked up by its overall pick
-   * number. `leagueSize` defaults to the size of the grid. Otherwise the
-   * source's own early, mid or late row for the class.
+   * number. `leagueSize` defaults to the size of the grid. When a slot is not
+   * quoted, the price is the quoted slots in that third of the source's own
+   * grid, and says so. Otherwise the source's own early, mid or late row.
    */
   pickScenario(
     season: number,
@@ -197,26 +198,47 @@ export class ValueTable {
     const ordinal = ORDINALS[round - 1];
     if (ordinal === undefined) return undefined;
     const label = `${String(season)} ${TIER_NAME[tier]} ${ordinal}`;
+    const index = TIERS.indexOf(tier);
+    const mean = (values: readonly number[]) =>
+      Math.round(values.reduce((a, b) => a + b, 0) / values.length);
+    /** The quoted values of this third's slots in a round of `size`. */
+    const quotes = (size: number, slot: (n: number) => number | undefined) => {
+      const found: number[] = [];
+      for (
+        let n = tierBoundary(size, index) + 1;
+        n <= tierBoundary(size, index + 1);
+        n++
+      ) {
+        const value = slot(n);
+        if (value !== undefined && value > 0) found.push(value);
+      }
+      return found;
+    };
 
     const grid = this.#slots.get(key);
-    const size = leagueSize ?? grid?.length;
-    if (grid && size !== undefined && Number.isSafeInteger(size) && size > 0) {
-      const index = TIERS.indexOf(tier);
-      const quoted: number[] = [];
-      for (
-        let slot = tierBoundary(size, index) + 1;
-        slot <= tierBoundary(size, index + 1);
-        slot++
-      ) {
-        const value =
-          size === grid.length
-            ? grid[slot - 1]
-            : this.pickSlot(season, round, slot, size)?.value;
-        if (value !== undefined && value > 0) quoted.push(value);
+    if (grid) {
+      const size = leagueSize ?? grid.length;
+      const own =
+        Number.isSafeInteger(size) && size > 0
+          ? {
+              wanted: tierBoundary(size, index + 1) - tierBoundary(size, index),
+              found: quotes(size, (n) =>
+                size === grid.length
+                  ? grid[n - 1]
+                  : this.pickSlot(season, round, n, size)?.value,
+              ),
+            }
+          : undefined;
+      if (own && own.wanted > 0 && own.found.length === own.wanted) {
+        return { label, value: mean(own.found) };
       }
-      if (quoted.length > 0) {
-        const total = quoted.reduce((a, b) => a + b, 0);
-        return { label, value: Math.round(total / quoted.length) };
+      const fallback = quotes(grid.length, (n) => grid[n - 1]);
+      if (fallback.length > 0) {
+        return {
+          label,
+          value: mean(fallback),
+          assumption: `${label}: not every slot of the league's ${tier} third is quoted; priced at the quoted slots in that third of the source's ${String(grid.length)}-slot grid.`,
+        };
       }
     }
     const listed = this.#tiers.get(key)?.get(tier);
@@ -226,7 +248,7 @@ export class ValueTable {
   /**
    * Value of a pick whose third of the round is settled: its `pickScenario`
    * price, or, when the source has none for that third, the price of a pick
-   * of unknown slot, with that assumption stated.
+   * of unknown slot, saying that the third had no quote.
    */
   settledPick(
     season: number,
@@ -234,10 +256,15 @@ export class ValueTable {
     tier: PickTier,
     leagueSize?: number,
   ): PickValue | undefined {
-    return (
-      this.pickScenario(season, round, tier, leagueSize) ??
-      this.pick(season, round)
-    );
+    const scenario = this.pickScenario(season, round, tier, leagueSize);
+    if (scenario !== undefined) return scenario;
+    const pick = this.pick(season, round);
+    if (pick?.assumption === undefined) return pick;
+    const name = `${String(season)} ${ORDINALS[round - 1] ?? ""}`;
+    return {
+      ...pick,
+      assumption: `${name}: no ${tier} quote, ${pick.assumption.slice(pick.assumption.indexOf("valued"))}`,
+    };
   }
 
   /**

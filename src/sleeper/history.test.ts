@@ -190,6 +190,17 @@ describe("tierRuleCheck", () => {
   });
 });
 
+it("puts a slot in the same third as the price does", () => {
+  // 10 teams: thirds of 3, 4 and 3 slots, as `pickTierForSlot` draws them.
+  // Slot 4 (seventh place among the playoff teams' slots) is mid.
+  const finish = {
+    rosters: 10,
+    playoffTeams: new Set([4]),
+    place: new Map([[4, 7]]),
+  };
+  assert.equal(tierFromFinish(finish, 4), "mid");
+});
+
 describe("tierAtTradeTime has no lookahead", () => {
   const history = {
     finishes: new Map([[2025, FINISH]]),

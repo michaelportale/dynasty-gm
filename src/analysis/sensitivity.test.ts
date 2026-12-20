@@ -149,7 +149,12 @@ it("assesses pick freshness using the pick file date", () => {
 it("distinguishes class quotes, missing tier rows and extrapolated prices", () => {
   // No 2026 first-round slot from 1.05 to 1.08 is quoted.
   assert.equal(context.values.pickScenario(2026, 1, "mid", 12), undefined);
-  assert.deepEqual(context.values.pickScenario(2026, 1, "late", 3), undefined);
+  // A 3-team league's late first is overall pick 3, which is not quoted:
+  // priced at the grid's own late third (1.12), and it says so.
+  assert.match(
+    context.values.pickScenario(2026, 1, "late", 3)?.assumption ?? "",
+    /not every slot of the league's late third is quoted/,
+  );
   assert.equal(context.values.pickClass(2028, 1)?.value, 1602);
   assert.equal(context.values.pickClass(2029, 1), undefined);
   const classOnly = analyzePriceSensitivity(
