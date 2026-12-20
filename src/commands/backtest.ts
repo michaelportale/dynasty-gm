@@ -3,11 +3,18 @@ import {
   pairedDifference,
   runBacktest,
   wilson,
+  type BandRecord,
   type Tally,
 } from "../analysis/backtest.ts";
 import { pickAttributionLines } from "../analysis/pick-attribution.ts";
 import {
+  MIN_TRADES_PER_CELL,
+  saveTrackRecord,
+  summarize,
+} from "../analysis/track-record.ts";
+import {
   draftedPlayer,
+  leagueSizeAtTradeTime,
   loadLeagueHistory,
   tierAtTradeTime,
   tierRuleCheck,
@@ -19,6 +26,44 @@ import {
   type ValueTable,
 } from "../values/dynastyprocess.ts";
 import type { ValueSource } from "../values/source.ts";
+/** "hits of calls", then the rate with its 95% interval when there are any calls. */
+function rate({ hits, calls }: Tally): string {
+  const tally = String(hits).padStart(4) + " of " + String(calls).padEnd(4);
+  if (!calls) return tally;
+  const [low, high] = wilson(hits, calls);
+  const percent = (fraction: number) => String(Math.round(fraction * 100));
+  return (
+    tally +
+    percent(hits / calls).padStart(3) +
+    "% (" +
+    percent(low) +
+    "% to " +
+    percent(high) +
+    "%)"
+  );
+}
+
+const BAND_LABEL = {
+  close: "under 7%",
+  lean: "7% to 20%",
+  strong: "20% or more",
+} as const;
+
+/** The shipped evaluator's record by margin band. A thin cell prints no rate. */
+export function trackRecordTable(bands: readonly BandRecord[]): string[] {
+  const cell = (tally: Tally) =>
+    tally.calls >= MIN_TRADES_PER_CELL ? rate(tally) : "too few trades";
+  return [
+    "Track record shown beside verdicts: the evaluator's calls by margin at trade time.",
+    `  ${"margin".padEnd(14)}${"18 or more months old".padEnd(31)}any age`,
+    ...bands.map(
+      ({ band, longHorizon, anyAge }) =>
+        `  ${BAND_LABEL[band].padEnd(14)}${cell(longHorizon).padEnd(31)}${cell(anyAge)}`,
+    ),
+    `Cells with fewer than ${String(MIN_TRADES_PER_CELL)} trades are not reported.`,
+  ];
+}
+
 export async function backtest(
   api: SleeperPublic,
   leagueId: string,
@@ -27,6 +72,8 @@ export async function backtest(
   values: ValueTable,
   nowTime: string,
   pickHistory: boolean,
+  /** Where the track record shown beside verdicts is saved. */
+  summaryPath: string,
   out: (line: string) => void,
 ) {
   const history = await loadLeagueHistory(api, leagueId);
@@ -45,25 +92,14 @@ export async function backtest(
     nowTime,
     draftedPlayer: (pick) => draftedPlayer(history, pick),
     pickTier: (trade, pick) => tierAtTradeTime(history, trade, pick),
+    leagueSize: (trade) => leagueSizeAtTradeTime(history, trade),
     valuesAt,
   });
-  const rate = ({ hits, calls }: Tally) => {
-    const tally = String(hits).padStart(4) + " of " + String(calls).padEnd(4);
-    if (!calls) return tally;
-    const [low, high] = wilson(hits, calls);
-    const percent = (fraction: number) => String(Math.round(fraction * 100));
-    return (
-      tally +
-      percent(hits / calls).padStart(3) +
-      "% (" +
-      percent(low) +
-      "% to " +
-      percent(high) +
-      "%)"
-    );
-  };
   const points = (fraction: number) =>
     `${fraction >= 0 ? "+" : "-"}${Math.abs(fraction * 100).toFixed(1)}`;
+  // Wide enough for the longest row name, so the columns line up.
+  const nameWidth =
+    Math.max(34, ...result.variants.map(({ name }) => name.length)) + 2;
   const { skipped, picks } = result;
   const rule = tierRuleCheck(history);
   [
@@ -77,14 +113,14 @@ export async function backtest(
     `Tier rule check: it names the tier actually drafted in for ${String(rule.matched)} of ${String(rule.checked)} roster slots in completed drafts`,
     "",
     "How often the favored side is the side ahead today, with 95% intervals.",
-    `${"".padEnd(36)}${"calls (margin 7%+)".padEnd(30)}${"all scored trades".padEnd(30)}vs market: gained/lost, difference in points`,
+    `${"".padEnd(nameWidth)}${"calls (margin 7%+)".padEnd(30)}${"all scored trades".padEnd(30)}vs market: gained/lost, difference in points`,
     ...result.variants.map((variant) => {
       const [low, high] = pairedDifference(
         variant.gained,
         variant.lost,
         result.scored,
       );
-      return `${variant.name.padEnd(36)}${rate(variant.calls).padEnd(30)}${rate(variant.all).padEnd(30)}${variant === result.variants[0] ? "baseline" : `${String(variant.gained)}/${String(variant.lost)}, ${points(low)} to ${points(high)}`}`;
+      return `${variant.name.padEnd(nameWidth)}${rate(variant.calls).padEnd(30)}${rate(variant.all).padEnd(30)}${variant === result.variants[0] ? "baseline" : `${String(variant.gained)}/${String(variant.lost)}, ${points(low)} to ${points(high)}`}`;
     }),
     "",
     "A signal beats market value only if its difference interval is entirely above zero.",
@@ -93,6 +129,32 @@ export async function backtest(
     ...result.byAge.map(
       ({ label, tally }) => `  ${label.padEnd(34)}${rate(tally)}`,
     ),
+    "",
+    ...trackRecordTable(result.trackRecord),
+  ].forEach(out);
+  let saved = "Saved the track record for verdicts to the local data folder.";
+  try {
+    saveTrackRecord(
+      summaryPath,
+      summarize(result, {
+        leagueId,
+        format: valueFormat,
+        valuesAsOf: values.asOf,
+        producedAt: nowTime,
+      }),
+    );
+  } catch (error) {
+    // The message names no path: the folder is private to this machine.
+    const code =
+      error instanceof Error &&
+      "code" in error &&
+      typeof error.code === "string"
+        ? ` (${error.code})`
+        : "";
+    saved = `Could not save the track record to the local data folder${code}. Verdicts will show none until a backtest saves one.`;
+  }
+  [
+    saved,
     "",
     "This compares market values then with market values now. It is not",
     "fantasy points or wins, and recent trades are easy because values persist.",

@@ -14,11 +14,12 @@ declining, countering, lineup changes, waivers, or messages
 | `tests/sleeper/`, `tests/parity/` | Reader unit tests (synthetic fixtures, fake HTTP and process boundaries, no network, no real Keychain) and Python/TypeScript parity fixtures. |
 | `src/config.ts` | TypeScript league-config loader (zod schema over `.local/league.json`). |
 | `src/domain/` | Framework-independent domain types. |
-| `src/analysis/` | Trade-recommendation contracts, the evaluator (market value x age curve x positional need, mapped to the V0 directions), the backtest, and decision review: transfer validity against current inventory, price sensitivity, competing offers, legal lineup coverage, draft-right vs selected-player attribution, and the private decision journal. |
+| `src/analysis/` | Trade-recommendation contracts, the evaluator (market value, with a pick priced at its slot once that slot is settled, mapped to the V0 directions; age and positional need are reported as not counted), the backtest (the same trades scored by each tested signal, and the shipped evaluator's record by margin band and by age of the trade), and decision review: transfer validity against current inventory, price sensitivity, competing offers, legal lineup coverage, draft-right vs selected-player attribution, and the private decision journal. |
+| `src/analysis/track-record.ts` | The track record shown under a verdict: saves and loads the backtest's summary by margin band, and renders the matching band's rate with its 95% interval. A cell under 30 trades prints no rate. Every record says it is agreement with the same price source later, not fantasy points. |
 | `src/values/` | DynastyProcess open data (GPL-3.0): CSV parsing, player-ID mapping, dated snapshots chosen from the repository's commit history. |
 | `src/sleeper/` | Unauthenticated public Sleeper reads (league, rosters, traded picks, drafts, transactions) and completed-trade history. |
 | `src/net.ts` | The only TypeScript module that opens a connection: GET only, fixed URL allowlist, no credentials or redirects, size cap, errors that never echo a path or body. |
-| `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest`. |
+| `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest` (which also saves the track record that `evaluate` prints). |
 | `scripts/dev/check_private.py` | Private-identity guard used by the pre-commit hook and CI. |
 
 Setup and credential handling for the reader: [sleeper-reader.md](sleeper-reader.md).
@@ -30,6 +31,8 @@ Sleeper API (fixed endpoint allowlist, no redirects, size and shape limits) ->
 client -> offer normalization (roster resolution by Sleeper user ID) ->
 sanitized, diffable snapshots in a private directory -> trade-evaluation inputs
 -> recommendation (direction + confidence, assumptions, citations, `asOf`).
+The printed report shows the direction at market value with its track record,
+not the confidence word.
 The session token lives in a dedicated macOS Keychain item and never appears in
 arguments, logs, errors, fixtures, or snapshots.
 
@@ -53,13 +56,25 @@ arguments, logs, errors, fixtures, or snapshots.
 - Value files are cached in git-ignored `.local/values/` (files at a commit
   forever, the commit index for a day; a download that fails to parse is not
   cached). They are never committed.
+- The track-record summary is saved by `npm run backtest` beside the league
+  config and the value cache (by default git-ignored
+  `.local/track-record.json`), with file mode 0600. It
+  stores a hash of the league ID (never the ID), the value format, the
+  thresholds it was measured with, and tallies by margin band. It holds
+  counts, so it is never committed. `evaluate` treats it as missing unless it
+  matches this league, this value format and today's thresholds, and as stale
+  after 30 days.
 - The decision journal is opt-in and owner-private: under
   `$XDG_STATE_HOME/dynasty-gm/journal/` (or `DYNASTY_GM_JOURNAL_DIR`, absolute
   only), outside any Git repository, directories 0700 and files 0600,
   symbolic links refused, one folder per league scope.
 - Verdicts are withheld when evidence is stale or incomplete: observed offers
   over 24 hours old, unverified ownership or pick rights, unpriced assets, or
-  unverified roster capacity.
+  unverified roster capacity. A withheld verdict prints no track record.
+- The verdict follows market value alone. An adjustment or forecast enters it
+  only if its paired interval against market value alone is entirely above
+  zero; none does. A settled pick slot identifies the asset and is outside
+  that rule ([ADR 0003](adr/0003-verdict-follows-market-value.md)).
 - The backtest scores each trade with the newest value snapshot published
   before it; pick tiers are used only where known at trade time. Published
   results are league-wide rates only, with no trade, manager, or exact count.

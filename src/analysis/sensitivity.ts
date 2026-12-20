@@ -4,13 +4,17 @@ import {
   DIRECTION_LABEL,
   LEAN_MARGIN,
   STALE_AFTER_DAYS,
+  bandFor,
   directionFor,
   format,
+  leagueSize,
   scoreTrade,
   type EvaluationContext,
+  type MarginBand,
 } from "./evaluator.ts";
 
 const TIERS = ["early", "mid", "late"] as const;
+const BANDS = ["close", "lean", "strong"] as const;
 const MAX_COMBINATIONS = 4_096;
 type Side = "get" | "give";
 type DirectionalSide = "accept" | "decline" | "fair";
@@ -48,6 +52,13 @@ export interface PriceSensitivity {
   readonly status: Status;
   readonly directionalSide: DirectionalSide | undefined;
   readonly supportsDirectionalVerdict: boolean;
+  /**
+   * The distinct margin bands across every evaluated tier combination, in
+   * order close, lean, strong. Empty when no combination was evaluated.
+   * A band has no direction and is filled even when prices are stale, so
+   * read it only when `status` is "stable".
+   */
+  readonly bands: readonly MarginBand[];
   readonly lines: readonly string[];
 }
 
@@ -56,16 +67,19 @@ export function analyzePriceSensitivity(
   context: EvaluationContext,
 ): PriceSensitivity {
   const { rosterId, values } = context;
-  const score = scoreTrade(trade, { ...context, packageDiscount: false });
+  // Priced at market value whatever the caller counts in its own verdict.
+  const score = scoreTrade(trade, {
+    ...context,
+    packageDiscount: false,
+    countUnproven: false,
+  });
   const priced = { get: 0, give: 0 };
   const unknown = { get: 0, give: 0 };
   const byRight = new Map<string, [PickFlow, ...PickFlow[]]>();
   const groups: ScenarioGroup[] = [];
   const missing: string[] = [];
   let hasPlayers = false;
-  const lines = [
-    "Price sensitivity uses the evaluator's adjusted points (age and roster need when enabled).",
-  ];
+  const lines = ["Price sensitivity uses market value."];
   const record = (side: Side, label: string, price: number | undefined) => {
     if (price !== undefined) priced[side] += price;
     else {
@@ -117,9 +131,9 @@ export function analyzePriceSensitivity(
       }),
     );
     const tier = settled.values().next().value;
-    const leagueSize = context.league?.rosters.size;
+    const size = leagueSize(context);
     const quote = (pick: DraftPickAsset, option: PickTier) =>
-      values.pickScenario(pick.season, pick.round, option, leagueSize)?.value;
+      values.pickScenario(pick.season, pick.round, option, size)?.value;
 
     if (settled.size > 1) {
       for (const { side } of parts) unknown[side]++;
@@ -127,8 +141,14 @@ export function analyzePriceSensitivity(
       continue;
     }
     if (tier !== undefined) {
+      // The verdict's own price for a settled pick, so both land in the
+      // same margin band.
       for (const { pick, side } of parts) {
-        record(side, `${groupLabel} has no ${tier} quote`, quote(pick, tier));
+        record(
+          side,
+          `${groupLabel} has no ${tier} quote`,
+          values.settledPick(pick.season, pick.round, tier, size)?.value,
+        );
       }
       continue;
     }
@@ -165,7 +185,7 @@ export function analyzePriceSensitivity(
 
   const parityUnknownNet = priced.give - priced.get;
   lines.push(
-    `Known adjusted points received ${format(priced.get)}, sent ${format(priced.give)}.`,
+    `Known market points received ${format(priced.get)}, sent ${format(priced.give)}.`,
   );
   const caveats = context.caveats ?? [];
   if (missing.length || caveats.length) {
@@ -186,11 +206,11 @@ export function analyzePriceSensitivity(
       const deficit = opposite - own;
       if (deficit > 0) {
         lines.push(
-          `Break-even: the uncertain assets need ${format(deficit)} adjusted points ${flow} to tie.`,
+          `Break-even: the uncertain assets need ${format(deficit)} market points ${flow} to tie.`,
         );
       } else if (deficit < 0) {
         lines.push(
-          `Known ${flow} value leads by ${format(-deficit)} adjusted points. The uncertain assets are also ${flow}, so the sides cannot tie at a nonnegative price.`,
+          `Known ${flow} value leads by ${format(-deficit)} market points. The uncertain assets are also ${flow}, so the sides cannot tie at a nonnegative price.`,
         );
       } else {
         lines.push(
@@ -264,6 +284,7 @@ export function analyzePriceSensitivity(
   let evaluatedCombinations = 0;
   let gapRange: [number, number] | undefined;
   const directions = new Set<DirectionalSide>();
+  const reached = new Set<MarginBand>();
   if (!incomplete) {
     const evaluate = (index: number, get: number, give: number) => {
       const group = completeGroups[index];
@@ -274,12 +295,14 @@ export function analyzePriceSensitivity(
         return;
       }
       const gap = get - give;
-      const direction = directionFor(gap / (Math.max(get, give) || 1));
+      const margin = gap / (Math.max(get, give) || 1);
+      const direction = directionFor(margin);
+      reached.add(bandFor(margin));
       if (index === 1) {
         const tier = groups[0]?.options[evaluatedCombinations]?.tier;
         if (tier !== undefined) {
           lines.push(
-            `With a quoted ${tier} tier, adjusted totals are ${format(get)} received and ${format(give)} sent (${DIRECTION_LABEL[direction]}).`,
+            `With a quoted ${tier} tier, market totals are ${format(get)} received and ${format(give)} sent (${DIRECTION_LABEL[direction]}).`,
           );
         }
       }
@@ -299,7 +322,7 @@ export function analyzePriceSensitivity(
   }
   if (gapRange !== undefined && groups.length > 0) {
     lines.push(
-      `Across ${format(evaluatedCombinations)} quoted tier combinations, the adjusted received-minus-sent gap ranges from ${format(gapRange[0])} to ${format(gapRange[1])}.`,
+      `Across ${format(evaluatedCombinations)} quoted tier combinations, the market received-minus-sent gap ranges from ${format(gapRange[0])} to ${format(gapRange[1])}.`,
     );
   }
 
@@ -333,6 +356,7 @@ export function analyzePriceSensitivity(
     directionalSide,
     supportsDirectionalVerdict:
       directionalSide === "accept" || directionalSide === "decline",
+    bands: BANDS.filter((band) => reached.has(band)),
     lines,
   };
 }

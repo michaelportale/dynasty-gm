@@ -2,6 +2,21 @@
 
 Newest first.
 
+## 2026-12-20 — First track record run; one price for a settled pick
+- The README's by-band, by-age and signal tables carry the rates from the first run of the shipped evaluator (rates and intervals only). Judged on trades at least 18 months old, its calls match the later market 56% of the time (49% to 64%), which the report calls a coin flip. A bigger margin is not a surer call at that horizon.
+- A settled draft pick now has one price in the verdict, the price scenarios and the backtest: the league's own slots in its third of the round, looked up by overall pick number when the league has a different number of teams from the source's slot grid. Before, the verdict took thirds of the grid whatever the league's size, so the two could land in different margin bands. Leagues the size of the grid are priced as before when every slot is quoted.
+- The coin-flip warning stays on the 18-month rate only; the any-age rate is flattered by slow-moving prices. ADR 0003 says so.
+
+## 2026-12-18 — Honest verdict: the verdict follows market value
+- The verdict, its margin and the journal baseline now use market value alone, with a draft pick priced at its slot once that slot is settled. Age and positional need no longer move any number behind the verdict. The report lists them under "Not counted (unproven)" with the margin they would have given.
+- The confidence word is no longer printed. Under a shown verdict the report prints the track record for that size of margin: how often completed trades in this league matched the later market, for trades 18 or more months old first and then for any age, each with a 95% interval. A cell with fewer than 30 trades prints no rate, an 18-month interval that reaches 50% is called a coin flip, and every record says it is agreement with the same price source later, not fantasy points.
+- `npm run backtest` prints the shipped evaluator's record by margin band and saves it to git-ignored `.local/track-record.json` (league named only by a hash, file mode 0600). `npm run evaluate` reads it; a record for another league, value format or set of thresholds counts as missing, and one over 30 days old is shown with its date.
+- The report adds a Shape block of plain facts about each side, and on a strong accept a prompt to check the news because the values carry no injury or news input. A withheld verdict shows the Shape block, and no track record, uncounted block or news prompt.
+- Backtest table: the shipped evaluator's row is market value with settled pick tiers; the age curve is a tested-and-not-used row. The by-age table follows the shipped row.
+- Journal: a reviewed baseline is labelled as market value only, or as having included the old age and need adjustments. New entries carry an optional market-only marker; the record version and required fields are unchanged.
+- The README registers how the track record is measured before the breakdown is run on real trades. Its by-band and by-age tables read "pending first run"; the ablation table keeps the earlier run's rates because those rows are scored the same way.
+- Decision: [ADR 0003](adr/0003-verdict-follows-market-value.md).
+
 ## 2026-12-16 — Playoff recon, full-PPR lineup, paired decision review
 
 - Added `npm run recon` to read the native Sleeper winners bracket and distinguish confirmed matchups from supported standard eight-team projections. A game a roster plays after losing is reported as a consolation game, not a confirmed playoff matchup; when the round of a lost game cannot be read, recon declines. A listed matchup is confirmed only once the league is complete, or every roster in the league is present with results covering the whole regular season and the playoff start is a week from 2 to 18. An opponent listed in two games of a round is not confirmed. Earlier losses are checked for both sides, including a slot Sleeper filled from the loser of an earlier game in any round up to the one asked about, so winning a consolation game does not undo a loss: a pairing of a roster that has lost with one that has not is declined. A slot source that is not a match number is declined, not read as a loss. The game for first place is shown as the championship; other placement games are declined. Output always shows the roster number, with the team name beside it.

@@ -175,7 +175,19 @@ export class ValueTable {
     return { label: `${String(season)} ${ordinal}`, value };
   }
 
-  /** A same-season tier quote or a mean of every quoted slot in that tier. */
+  /**
+   * The one price of a pick in a known third of its round. The verdict uses
+   * it for a pick whose slot is settled (see `settledPick`) and the price
+   * scenarios use it for each third, so the two never disagree.
+   *
+   * A class listed slot by slot is priced at the league's own slots in that
+   * third, as their mean, when the source quotes every one of them. When the
+   * league has as many teams as the source's grid, slot n of the league is
+   * slot n of the grid; otherwise each slot is looked up by its overall pick
+   * number. `leagueSize` defaults to the size of the grid. When a slot is not
+   * quoted, the price is the quoted slots in that third of the source's own
+   * grid, and says so. Otherwise the source's own early, mid or late row.
+   */
   pickScenario(
     season: number,
     round: number,
@@ -186,69 +198,102 @@ export class ValueTable {
     const ordinal = ORDINALS[round - 1];
     if (ordinal === undefined) return undefined;
     const label = `${String(season)} ${TIER_NAME[tier]} ${ordinal}`;
-    const listed = this.#tiers.get(key)?.get(tier);
-    if (listed !== undefined) return { label, value: listed };
-
-    const slots = this.#slots.get(key);
-    if (!slots || leagueSize === undefined || slots.length > leagueSize) {
-      return undefined;
-    }
     const index = TIERS.indexOf(tier);
-    const start = tierBoundary(leagueSize, index);
-    const end = tierBoundary(leagueSize, index + 1);
-    if (start === end) return undefined;
-    let total = 0;
-    for (let i = start; i < end; i++) {
-      const value = this.pickSlot(season, round, i + 1, leagueSize)?.value;
-      if (value === undefined) return undefined;
-      total += value;
+    const mean = (values: readonly number[]) =>
+      Math.round(values.reduce((a, b) => a + b, 0) / values.length);
+    /** The quoted values of this third's slots in a round of `size`. */
+    const quotes = (size: number, slot: (n: number) => number | undefined) => {
+      const found: number[] = [];
+      for (
+        let n = tierBoundary(size, index) + 1;
+        n <= tierBoundary(size, index + 1);
+        n++
+      ) {
+        const value = slot(n);
+        if (value !== undefined && value > 0) found.push(value);
+      }
+      return found;
+    };
+
+    const grid = this.#slots.get(key);
+    if (grid) {
+      const size = leagueSize ?? grid.length;
+      const own =
+        Number.isSafeInteger(size) && size > 0
+          ? {
+              wanted: tierBoundary(size, index + 1) - tierBoundary(size, index),
+              found: quotes(size, (n) =>
+                size === grid.length
+                  ? grid[n - 1]
+                  : this.pickSlot(season, round, n, size)?.value,
+              ),
+            }
+          : undefined;
+      if (own && own.wanted > 0 && own.found.length === own.wanted) {
+        return { label, value: mean(own.found) };
+      }
+      const fallback = quotes(grid.length, (n) => grid[n - 1]);
+      if (fallback.length > 0) {
+        return {
+          label,
+          value: mean(fallback),
+          assumption: `${label}: not every slot of the league's ${tier} third is quoted; priced at the quoted slots in that third of the source's ${String(grid.length)}-slot grid.`,
+        };
+      }
     }
-    return { label, value: Math.round(total / (end - start)) };
+    const listed = this.#tiers.get(key)?.get(tier);
+    return listed === undefined ? undefined : { label, value: listed };
   }
 
   /**
-   * Value of a draft pick. `tier` is the third of the round it falls in,
-   * when that is known; the exact slot is never used. Without a tier, a class
-   * listed slot by slot is valued at the round average and a class listed
-   * early/mid/late as a mid-round pick. Returns undefined for a class the
-   * source no longer lists and for rounds it does not value.
+   * Value of a pick whose third of the round is settled: its `pickScenario`
+   * price, or, when the source has none for that third, the price of a pick
+   * of unknown slot, saying that the third had no quote.
    */
-  pick(season: number, round: number, tier?: PickTier): PickValue | undefined {
+  settledPick(
+    season: number,
+    round: number,
+    tier: PickTier,
+    leagueSize?: number,
+  ): PickValue | undefined {
+    const scenario = this.pickScenario(season, round, tier, leagueSize);
+    if (scenario !== undefined) return scenario;
+    const pick = this.pick(season, round);
+    if (pick?.assumption === undefined) return pick;
+    const name = `${String(season)} ${ORDINALS[round - 1] ?? ""}`;
+    return {
+      ...pick,
+      assumption: `${name}: no ${tier} quote, ${pick.assumption.slice(pick.assumption.indexOf("valued"))}`,
+    };
+  }
+
+  /**
+   * Value of a draft pick whose slot is not settled. A class listed slot by
+   * slot is valued at the round average and a class listed early/mid/late as
+   * a mid-round pick. Returns undefined for a class the source no longer lists
+   * and for rounds it does not value. A pick in a settled third is priced by
+   * `settledPick`.
+   */
+  pick(season: number, round: number): PickValue | undefined {
     const ordinal = ORDINALS[round - 1];
     if (ordinal === undefined) return undefined;
     const key = `${String(season)}-${String(round)}`;
     const name = `${String(season)} ${ordinal}`;
-    const average = (values: readonly number[]) =>
-      Math.round(values.reduce((a, b) => a + b, 0) / values.length);
 
     const slots = this.#slots.get(key)?.filter((value) => value > 0);
     if (slots && slots.length > 0) {
-      const index = tier === undefined ? -1 : TIERS.indexOf(tier);
-      const inTier = slots.slice(
-        tierBoundary(slots.length, index),
-        tierBoundary(slots.length, index + 1),
-      );
-      if (tier !== undefined && inTier.length > 0) {
-        return {
-          label: `${String(season)} ${TIER_NAME[tier]} ${ordinal}`,
-          value: average(inTier),
-        };
-      }
       return {
         label: name,
-        value: average(slots),
+        value: Math.round(slots.reduce((a, b) => a + b, 0) / slots.length),
         assumption: `${name}: draft slot unknown, valued at the round average.`,
       };
     }
-    const tiers = this.#tiers.get(key);
-    const tierValue = tiers?.get(tier ?? "mid");
+    const tierValue = this.#tiers.get(key)?.get("mid");
     if (tierValue !== undefined) {
       return {
-        label: `${String(season)} ${TIER_NAME[tier ?? "mid"]} ${ordinal}`,
+        label: `${String(season)} Mid ${ordinal}`,
         value: tierValue,
-        ...(tier === undefined && {
-          assumption: `${name}: draft slot unknown, valued as a mid-round pick.`,
-        }),
+        assumption: `${name}: draft slot unknown, valued as a mid-round pick.`,
       };
     }
     const listed = this.#years.get(key);

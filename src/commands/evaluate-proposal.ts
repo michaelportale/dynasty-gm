@@ -1,5 +1,6 @@
 import { format, type EvaluationContext } from "../analysis/evaluator.ts";
 import { compareLineups } from "../analysis/lineup.ts";
+import type { LoadedTrackRecord } from "../analysis/track-record.ts";
 import {
   currentPickTier,
   type ProposalInventory,
@@ -14,6 +15,7 @@ export function proposalEvaluator(
   league: SleeperLeague,
   values: ValueTable,
   myRosterId: number,
+  trackRecord: LoadedTrackRecord,
 ) {
   return (
     trade: Trade,
@@ -66,6 +68,7 @@ export function proposalEvaluator(
       adjusted,
       holds,
       rosterVerdict,
+      trackRecord,
     );
     const cost = cuts.map((a) => values.player(a.playerId)?.value);
     const costLine = cost.length

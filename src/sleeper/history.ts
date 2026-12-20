@@ -9,7 +9,7 @@ import type {
   RosterId,
   Trade,
 } from "../domain/types.ts";
-import type { PickTier } from "../values/dynastyprocess.ts";
+import { pickTierForSlot, type PickTier } from "../values/dynastyprocess.ts";
 import type {
   SleeperBracketGame,
   SleeperPublic,
@@ -87,8 +87,6 @@ export function seasonFinish(
   return { rosters, playoffTeams, place };
 }
 
-const TIERS: readonly PickTier[] = ["early", "mid", "late"];
-
 /**
  * The third of each round a roster picks in, given how last season ended.
  * Rookie drafts here go in reverse order of finish: teams that missed the
@@ -101,8 +99,8 @@ export function tierFromFinish(
   finish: SeasonFinish,
   rosterId: RosterId,
 ): PickTier | undefined {
-  const tierOf = (slot: number) =>
-    TIERS[Math.min(2, Math.floor(((slot - 1) * 3) / finish.rosters))];
+  // The same thirds the price uses (`pickTierForSlot`).
+  const tierOf = (slot: number) => pickTierForSlot(slot, finish.rosters);
   if (!finish.playoffTeams.has(rosterId)) {
     const last = finish.rosters - finish.playoffTeams.size;
     return last >= 1 && tierOf(1) === tierOf(last) ? tierOf(1) : undefined;
@@ -128,8 +126,7 @@ export function tierRuleCheck(
       const predicted = tierFromFinish(finish, rosterId);
       if (predicted === undefined) continue;
       checked++;
-      const actual =
-        TIERS[Math.min(2, Math.floor(((slot - 1) * 3) / finish.rosters))];
+      const actual = pickTierForSlot(slot, finish.rosters);
       if (predicted === actual) matched++;
     }
   }
@@ -154,6 +151,20 @@ export function tierAtTradeTime(
   if (season === undefined || pick.season !== season) return undefined;
   const finish = history.finishes.get(season - 1);
   return finish && tierFromFinish(finish, pick.originalRosterId);
+}
+
+/**
+ * Teams in the league from the finish that settles tiers at trade time (see
+ * `tierAtTradeTime`), when it is on record.
+ */
+export function leagueSizeAtTradeTime(
+  history: Pick<LeagueHistory, "finishes" | "seasonByLeague">,
+  trade: Trade,
+): number | undefined {
+  const season = history.seasonByLeague.get(trade.leagueId);
+  return season === undefined
+    ? undefined
+    : history.finishes.get(season - 1)?.rosters;
 }
 
 /**

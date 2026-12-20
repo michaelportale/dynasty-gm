@@ -103,6 +103,38 @@ describe("ValueTable picks", () => {
     });
   });
 
+  it("prices a league's own third, or says it used the source's grid instead", () => {
+    // Round one listed by its 12 slots with no overall pick numbers.
+    const grid = new ValueTable({
+      playersCsv: PLAYERS_CSV,
+      picksCsv: picksCsv(
+        "2026-11-13",
+        Array.from({ length: 12 }, (_, index) => [
+          `2026 Pick 1.${String(index + 1).padStart(2, "0")}`,
+          (index + 1) * 10,
+        ]),
+      ),
+      sleeperIdByFpId: parsePlayerIds(IDS_CSV),
+      format: "1qb",
+    });
+    const mean = (ecrs: number[]) =>
+      Math.round(
+        ecrs.map(valueFromEcr).reduce((a, b) => a + b, 0) / ecrs.length,
+      );
+    // 14 teams: the early third is overall 1 to 5, all quoted.
+    assert.deepEqual(grid.pickScenario(2026, 1, "early", 14), {
+      label: "2026 Early 1st",
+      value: mean([10, 20, 30, 40, 50]),
+    });
+    // The late third is overall 10 to 14, and 13 and 14 are not quoted: the
+    // grid's own late third, with the assumption stated.
+    const late = grid.pickScenario(2026, 1, "late", 14);
+    assert.equal(late?.value, mean([90, 100, 110, 120]));
+    assert.match(late.assumption ?? "", /12-slot grid/);
+    // The verdict's price is the same.
+    assert.deepEqual(grid.settledPick(2026, 1, "late", 14), late);
+  });
+
   it("values a known tier as the average of that third of the round", () => {
     const slots = Array.from({ length: 12 }, (_, index) => index + 1);
     const full = new ValueTable({
@@ -119,26 +151,41 @@ describe("ValueTable picks", () => {
     });
     const mean = (ecrs: number[]) =>
       Math.round(ecrs.map(valueFromEcr).reduce((a, b) => a + b, 0) / 4);
-    assert.deepEqual(full.pick(2026, 1, "early"), {
+    assert.deepEqual(full.settledPick(2026, 1, "early"), {
       label: "2026 Early 1st",
       value: mean([10, 20, 30, 40]),
     });
-    assert.equal(full.pick(2026, 1, "mid")?.value, mean([50, 60, 70, 80]));
-    assert.equal(full.pick(2026, 1, "late")?.value, mean([90, 100, 110, 120]));
+    assert.equal(
+      full.settledPick(2026, 1, "mid")?.value,
+      mean([50, 60, 70, 80]),
+    );
+    assert.equal(
+      full.settledPick(2026, 1, "late")?.value,
+      mean([90, 100, 110, 120]),
+    );
   });
 
   it("uses the source's own early, mid, and late rows for next year's class", () => {
-    assert.deepEqual(values.pick(2027, 1, "early"), {
+    assert.deepEqual(values.settledPick(2027, 1, "early"), {
       label: "2027 Early 1st",
       value: valueFromEcr(35),
     });
-    assert.equal(values.pick(2027, 1, "late")?.value, valueFromEcr(100));
-    // Only a mid row exists for the 2027 second round.
-    assert.equal(values.pick(2027, 2, "early"), undefined);
+    assert.equal(values.settledPick(2027, 1, "late")?.value, valueFromEcr(100));
+    // Only a mid row exists for the 2027 second round: no early price, so a
+    // settled early pick falls back to the unknown-slot price and says so.
+    assert.equal(values.pickScenario(2027, 2, "early"), undefined);
+    assert.deepEqual(values.settledPick(2027, 2, "early"), {
+      label: "2027 Mid 2nd",
+      value: valueFromEcr(160),
+      assumption: "2027 2nd: no early quote, valued as a mid-round pick.",
+    });
   });
 
   it("ignores a tier for a class listed by year alone", () => {
-    assert.deepEqual(values.pick(2028, 1, "early"), values.pick(2028, 1));
+    assert.deepEqual(
+      values.settledPick(2028, 1, "early"),
+      values.pick(2028, 1),
+    );
   });
 
   it("values a class listed by year alone", () => {

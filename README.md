@@ -7,8 +7,9 @@
 A read-only trade evaluator for a [Sleeper](https://sleeper.com) dynasty
 fantasy football league, built around one question: **should I accept this
 trade?** It reads pending offers, scores each side with public market values,
-adjusts for roster and player age, and gives a verdict with its reasons,
-assumptions, and confidence. It never makes moves; "no move" is a valid answer.
+and gives a verdict with its reasons, its assumptions, and how often past
+calls of that size matched the later market. Player age and roster need are
+shown, not counted. It never makes moves; "no move" is a valid answer.
 
 Why it exists, beyond my own league: it is a small, complete example of
 building on a platform you do not control, with the data treated carefully.
@@ -26,7 +27,8 @@ building on a platform you do not control, with the data treated carefully.
   published before it happened, and a test checks that nothing recorded later
   can change its score.
 - **Honest negative result.** None of the model's adjustments beat plain
-  market value. That is reported below rather than tuned away.
+  market value. That is reported below rather than tuned away, and the verdict
+  now follows market value alone.
 
 What exists today is a deterministic value model and its backtest; the
 longer-term goal is an evidence-driven AI general manager.
@@ -44,9 +46,12 @@ fits my roster, and how much to trust the answer.
    pulls my pending trade proposals from Sleeper and saves a private,
    timestamped snapshot ([example](#example) below). Offers can also be
    entered by hand.
-2. **Score each side.** For the roster being advised:
-
-   `value to you = market value x age factor x positional-need factor`
+2. **Score each side.** For the roster being advised, the verdict is market
+   value: what you get against what you give, with a draft pick priced at its
+   slot when that slot is already settled. A settled pick is priced at the
+   league's own slots in its third of the round, looked up by overall pick
+   number when the league has a different number of teams from the source's
+   slot grid. The verdict and the price scenarios use the same price.
 
    - **Value delta.** Market values for players and picks come from
      [DynastyProcess](https://github.com/dynastyprocess/data) open data
@@ -54,13 +59,18 @@ fits my roster, and how much to trust the answer.
      Files are downloaded on first use and cached in the git-ignored
      `.local/values/`; nothing from the source is committed here. The 1QB or
      superflex column is chosen from the league's roster slots.
-   - **Dynasty age curve.** A player at or past his position's decline age
-     (RB 26, WR 29, TE 30, QB 32) counts 5% less per year, capped at 25%.
-   - **Positional need.** Your starters at each position are ranked against
-     the league's by summed value. Bottom third: that position counts 10% more
-     to you. Top third: 10% less.
+   - **Dynasty age curve, shown and not counted.** A player at or past his
+     position's decline age (RB 26, WR 29, TE 30, QB 32) would count 5% less
+     per year, capped at 25%. The backtest did not support it.
+   - **Positional need, shown and not counted.** Your starters at each
+     position are ranked against the league's by summed value. Bottom third:
+     that position would count 10% more. Top third: 10% less. It has never
+     been tested.
+   - Both appear in the report under "Not counted (unproven)", with the
+     margin they would have given.
    - **Pick tiers.** Current proposals use a verified draft order where it fixes a tier. For unresolved rights, the report shows the available early, middle and late prices and the resulting directions. A pick is identified by year, round and original roster.
 3. **Verify the decision.** Confirm each sender owns every asset, then check each asset is only spent once. Market margins of 7% and 20% define lean and strong calls. The live report withholds a directional verdict when ownership, terms, material prices, or the cost of fitting the package are unresolved. An explicitly hypothetical package can still be inspected.
+4. **Show the track record.** Under a verdict the report prints how often completed trades in this league at that size of margin matched the later market, with a 95% interval. This is agreement with the same price source later, not fantasy points.
 
 The parameters were set up front from common dynasty heuristics. They were
 not tuned against the backtest below.
@@ -70,6 +80,10 @@ npm run evaluate -- --give "Player A, 2027 1st" --get "Player B"
 npm run evaluate -- --offers     # every offer in the reader's latest snapshot
 npm run backtest
 ```
+
+Run `npm run backtest` to produce the track record that `npm run evaluate`
+prints under a verdict. It is saved beside the league config (by default the
+git-ignored `.local/` folder) and is treated as out of date after 30 days.
 
 ### Review an offer
 
@@ -105,36 +119,42 @@ players):
 ```text
 Proposed trade
 Package: verified.
-You give                                 market   to you
-  Bravo Catcher (WR, 25.0)                6,000    5,400  surplus -10%
+You give                                 market
+  Bravo Catcher (WR, 25.0)                6,000  surplus -10% (not counted)
 You get
-  Alpha Runner (RB, 23.4)                 8,000    8,800  need +10%
-  2027 Mid 1st                            2,027    2,027
+  Alpha Runner (RB, 23.4)                 8,000  need +10% (not counted)
+  2027 Mid 1st                            2,027
 
-Verdict: Strong accept (+50% margin, high confidence)
+Shape:
+  You give 1 asset: picks 0% of value, average player age 25.0, largest asset 100% of the side.
+  You get 2 assets: picks 20% of value, average player age 23.4, largest asset 80% of the side.
+
+Verdict: Strong accept (+40% at market value)
+Track record: none yet. Run `npm run backtest` to produce one.
 The displayed margin and strength use the baseline pick prices.
 Why:
   - Value: you get 10,027 and give 6,000 at market (+4,027).
-  - Need: your RB starters rank 4 of 6, so RB counts 10% more to you.
-  - Surplus: your WR starters rank 1 of 6, so WR counts 10% less to you.
-  - Age: no player in this trade is past his position's decline age.
-  - After adjustments you get 10,827 for 5,400, a margin of +50%.
+Not counted (unproven):
+  - Need: your RB starters rank 4 of 6; a need adjustment would count RB 10% more. Never tested.
+  - Surplus: your WR starters rank 1 of 6; a need adjustment would count WR 10% less. Never tested.
+  - With these counted the margin would be +50% (Strong accept).
+Check the news first: these values are 6 days old and carry no injury or news input.
 Assumptions:
   - Values are market consensus as of 2026-11-13 (1QB), not a projection.
   - 2027 1st: draft slot unknown, valued as a mid-round pick.
 Price sensitivity:
-  - Price sensitivity uses the evaluator's adjusted points (age and roster need when enabled).
+  - Price sensitivity uses market value.
   - 2027 round 1 original roster 2 scenario points (received / sent) — early 4,613 / 0, mid 2,027 / 0, late 1,001 / 0.
-  - Known adjusted points received 8,800, sent 5,400.
-  - Known received value leads by 3,400 adjusted points. The uncertain assets are also received, so the sides cannot tie at a nonnegative price.
+  - Known market points received 8,000, sent 6,000.
+  - Known received value leads by 2,000 market points. The uncertain assets are also received, so the sides cannot tie at a nonnegative price.
   - Known values already meet the accept-lean threshold.
   - Player quote date 2026-11-13.
   - Pick quote date 2026-11-13.
   - Each unique draft right shares one tier across the package. Different rights vary independently across the quoted tiers because order can differ by round.
-  - With a quoted early tier, adjusted totals are 13,413 received and 5,400 sent (Strong accept).
-  - With a quoted mid tier, adjusted totals are 10,827 received and 5,400 sent (Strong accept).
-  - With a quoted late tier, adjusted totals are 9,801 received and 5,400 sent (Strong accept).
-  - Across 3 quoted tier combinations, the adjusted received-minus-sent gap ranges from 4,401 to 8,013.
+  - With a quoted early tier, market totals are 12,613 received and 6,000 sent (Strong accept).
+  - With a quoted mid tier, market totals are 10,027 received and 6,000 sent (Strong accept).
+  - With a quoted late tier, market totals are 9,001 received and 6,000 sent (Strong accept).
+  - Across 3 quoted tier combinations, the market received-minus-sent gap ranges from 3,001 to 6,613.
   - All evaluated tier combinations favor the same result (accept).
 Roster consequences:
 Eligibility uses market-listed positions only. These assignments illustrate coverage; Sleeper dual designations and game-day availability are unverified. Incoming players count as active.
@@ -151,25 +171,32 @@ Values: DynastyProcess open data (github.com/dynastyprocess/data, GPL-3.0), buil
 ## Results
 
 **Headline: nothing I tried beats plain market value.** On the trades I
-could score, market value alone favors the side that is ahead today 62% of the
-time (95% interval 57% to 68%). The evaluator's age curve and pick
-tiers land within noise of that, and so did the two extra signals I tested.
+could score, market value alone favors the side that is ahead today 61% of the
+time (95% interval 55% to 66%). The age curve and pick tiers land within
+noise of that, and so did the two extra signals I tested. So the verdict
+follows market value alone; a settled pick slot is kept only because it
+identifies the asset. Judged only on trades at least 18 months old, the
+evaluator's calls match the later market 56% of the time (49% to 64%), which
+is not distinguishable from a coin flip.
 
 I replayed every completed trade in my league, several hundred across several
 seasons. Each trade was scored with the last values published before it
-happened, then checked against the 13 November 2026 values: is the side that
+happened, then checked against the 18 December 2026 values: is the side that
 was favored then the side that is ahead today? Every row below is scored on
-the same set of trades with the same definition of "ahead today"; each "+" row
-adds one signal to market value alone.
+the same set of trades with the same definition of "ahead today". Every row
+after the first adds one signal to market value alone, except the last, which
+adds two.
 
 | Variant | Calls (margin of 7% or more) | All scored trades | Against market value: difference |
 | --- | --- | --- | --- |
-| Market value alone | 64% (58% to 70%) | 62% (57% to 68%) | baseline |
-| + age curve | 65% (59% to 70%) | 62% (57% to 67%) | -2.3 to +1.6 points |
-| + pick tiers known at trade time | 64% (58% to 69%) | 62% (56% to 67%) | -2.9 to +1.6 points |
-| + four-week momentum (tested, not used) | 66% (60% to 72%) | 65% (60% to 70%) | -0.4 to +5.7 points |
-| + package discount (tested, not used) | 61% (55% to 66%) | 60% (55% to 66%) | -4.2 to +0.3 points |
-| **Evaluator: age curve + pick tiers** | 65% (59% to 70%) | 62% (56% to 67%) | -3.7 to +2.4 points |
+| Market value alone | 62% (56% to 67%) | 61% (55% to 66%) | baseline |
+| + age curve (tested, not used) | 61% (55% to 67%) | 61% (55% to 66%) | -2.3 to +1.6 points |
+| **Evaluator: market value + settled pick tiers** | 61% (55% to 67%) | 60% (54% to 65%) | -2.9 to +1.6 points |
+| + four-week momentum (tested, not used) | 64% (58% to 69%) | 64% (58% to 69%) | -0.4 to +5.7 points |
+| + package discount (tested, not used) | 58% (52% to 64%) | 58% (53% to 64%) | -4.9 to -0.4 points |
+| + age curve and pick tiers (tested, not used) | 61% (55% to 67%) | 60% (54% to 65%) | -3.7 to +2.4 points |
+
+These figures, and the two tables below, are from the run of 20 December 2026.
 
 How to read it:
 
@@ -186,8 +213,8 @@ How to read it:
 What each signal did:
 
 - **Age curve:** changed the favored side in a handful of trades, slightly more
-  often for the worse than the better. It stays because it is a reason I want shown on a verdict,
-  not because the backtest earned it.
+  often for the worse than the better. It is no longer applied. The report
+  shows it under "Not counted", with the margin it would have given.
 - **Pick tiers:** a pick's third of the round (early, mid, late) is used only
   where it was already settled when the trade happened: a pick in that
   season's rookie draft, traded after the previous season ended. That covers
@@ -196,27 +223,66 @@ What each signal did:
   test checks that nothing recorded after a trade can change its score. As a
   sanity check on the rule itself, it names the tier each roster actually
   drafted in for every slot of the drafts it could check. It still did
-  not help: it lost slightly more trades than it gained.
+  not help: it lost slightly more trades than it gained. It stays in the
+  price because it says which pick is being traded, not because it passed.
 - **Four-week momentum** (carry each player's last four weeks of value change
   forward once): the best row, gaining about twice as many trades as it lost, but the interval still
   includes zero, so by the rule it is not used. It is the one worth retesting
   with more trades.
 - **Package discount** (when one side gets more pieces, its extra, least
-  valuable ones count half): made things worse, losing about three trades for each one gained. Not used.
+  valuable ones count half): made things worse, losing about five trades for
+  each one gained, and its interval is entirely below zero. Not used.
 
-Evaluator calls by time since the trade:
+Evaluator calls by time since the trade (the market value and settled pick
+tiers row):
 
 | Trade happened | Favored side is ahead today (95% interval) |
 | --- | --- |
-| Under 6 months ago | 80% (65% to 89%) |
-| 6 to 18 months ago | 75% (62% to 84%) |
-| Over 18 months ago | 57% (50% to 65%) |
+| Under 6 months ago | 76% (59% to 87%) |
+| 6 to 18 months ago | 67% (55% to 77%) |
+| Over 18 months ago | 56% (49% to 64%) |
+
+### How the track record beside a verdict is measured
+
+Written down before this breakdown was first run on real trades:
+
+- **Outcome:** unchanged. The side favored at trade time is the side ahead at
+  today's values; a used pick counts as the player drafted.
+- **Population:** completed two-team trades without FAAB worth at least 500 in
+  total market value. Both managers accepted these trades, so the rates may
+  not carry over to offers that were declined.
+- **Bands:** the size of the margin at trade time: under 7%, 7% up to 20%,
+  20% or more. These are the evaluator's existing thresholds and were not
+  tuned.
+- **Primary horizon:** trades at least 18 months old (548 days). The any-age
+  figure is secondary and is flattered by slow-moving prices.
+- **Minimum:** a rate is reported only for a cell with at least 30 trades.
+- **Coin flip:** a verdict's record is called not distinguishable from a coin
+  flip when its 18-month interval reaches 50%. The any-age rate is never
+  judged this way, because slow-moving prices flatter it.
+- **Rule for adjustments:** unchanged. An adjustment or forecast on top of the
+  price source enters the verdict only if its paired interval against market
+  value alone is entirely above zero. None does.
+- **Not covered by that rule:** which price an asset is looked up at. A pick
+  whose slot is already settled is priced at that slot. That row did not beat
+  market value alone (see the table above); it is kept because it identifies
+  the asset, not because it passed.
+
+| Margin at trade time | 18 or more months old | Any age |
+| --- | --- | --- |
+| Under 7% | too few trades | 48% (32% to 65%) |
+| 7% to 20% | 57% (41% to 72%) | 60% (47% to 72%) |
+| 20% or more | 56% (48% to 64%) | 62% (55% to 68%) |
 
 What else this does and does not show:
 
-- Agreement fades with time: 80% for trades in the last six months, 57% for
+- Agreement fades with time: 76% for trades in the last six months, 56% for
   trades more than 18 months old, where the interval reaches a coin flip.
   Recent trades are easy because values barely move in a few months.
+- A bigger margin is not a surer call. At 18 months, calls at a 20% or more
+  margin matched the later market about as often as calls at 7% to 20%, and
+  both intervals reach a coin flip. Under 7% has too few old trades to
+  judge.
 - Positional need is not in the backtest. Sleeper does not serve past rosters,
   and scoring old trades against today's rosters would leak the future.
 - About a quarter of trades were not scored: those worth under 500 in total
@@ -225,7 +291,8 @@ What else this does and does not show:
 
 How the backtest values things: at trade time, the newest DynastyProcess
 snapshot published before the trade (its roughly weekly commit history is the
-record). A pick without a settled tier is a round-average or mid-round pick.
+record). A pick without a settled tier is a round-average or mid-round pick;
+a pick with one is priced at that league's slots, as the verdict prices it.
 Today, a pick that has been used counts as the player drafted with it. Run it
 with `npm run backtest`.
 
@@ -236,19 +303,23 @@ with `npm run backtest`.
 - **One value source.** Weekly expert consensus for standard 1QB or superflex
   leagues. League scoring is not modeled, and there is no injury or news input.
 - **Price coverage.** The historical benchmark uses its original zero-fill scoring rules. The current proposal report exposes an unpriced component and withholds unsupported verdicts. It shows supported pick scenarios and labels horizon extrapolations.
-- **Positional need** uses current rosters only, counts a FLEX slot toward
-  both RB and WR, and has not been validated.
+- **Positional need and age are shown, not counted.** Need uses current
+  rosters only, counts a FLEX slot toward both RB and WR, and has never been
+  tested. The age curve was tested and did not beat market value.
 - **No package adjustment.** Two lesser players for one better one are simply
   added up. The one adjustment I tested made the backtest worse.
-- **The model does not beat its own input.** See Results: its adjustments are
-  explanations on top of market value, not an edge over it.
+- **The model does not beat its own input.** See Results: no adjustment has
+  shown an edge over market value, so none moves the verdict.
+- **The track record is market agreement.** The rate under a verdict says how
+  often a call of that size matched the same price source later. It comes
+  from trades both managers accepted, in one league.
 - **One league, in sample.** These numbers describe my league's history. They
   are not evidence the evaluator would do as well elsewhere.
 
 ## Next
 
-- Split the backtest by strong and lean calls, and set the thresholds on one
-  part of the history and test them on the rest.
+- Set the 7% and 20% thresholds on one part of the history and test them on
+  the rest. They are untuned today.
 - Judge outcomes by fantasy points scored, not only by later market value.
 - Rebuild past rosters from the transaction log so positional need can be
   backtested.

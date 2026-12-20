@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { fakeFetch } from "../testing/fixtures.ts";
 import {
   draftedPlayer,
+  leagueSizeAtTradeTime,
   loadLeagueHistory,
   seasonFinish,
   tierAtTradeTime,
@@ -189,6 +190,17 @@ describe("tierRuleCheck", () => {
   });
 });
 
+it("puts a slot in the same third as the price does", () => {
+  // 10 teams: thirds of 3, 4 and 3 slots, as `pickTierForSlot` draws them.
+  // Slot 4 (seventh place among the playoff teams' slots) is mid.
+  const finish = {
+    rosters: 10,
+    playoffTeams: new Set([4]),
+    place: new Map([[4, 7]]),
+  };
+  assert.equal(tierFromFinish(finish, 4), "mid");
+});
+
 describe("tierAtTradeTime has no lookahead", () => {
   const history = {
     finishes: new Map([[2025, FINISH]]),
@@ -207,6 +219,14 @@ describe("tierAtTradeTime has no lookahead", () => {
       tierAtTradeTime(history, tradeIn(LEAGUE), pickOf(2026, 2)),
       "early",
     );
+  });
+
+  it("knows the league size from the same finish", () => {
+    assert.equal(
+      leagueSizeAtTradeTime(history, tradeIn(LEAGUE)),
+      FINISH.rosters,
+    );
+    assert.equal(leagueSizeAtTradeTime(history, tradeIn(PREVIOUS)), undefined);
   });
 
   it("does not know next season's order while this season is unfinished", () => {
