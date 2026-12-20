@@ -147,7 +147,8 @@ it("assesses pick freshness using the pick file date", () => {
 });
 
 it("distinguishes class quotes, missing tier rows and extrapolated prices", () => {
-  assert.equal(context.values.pickScenario(2026, 1, "early", 12), undefined);
+  // No 2026 first-round slot from 1.05 to 1.08 is quoted.
+  assert.equal(context.values.pickScenario(2026, 1, "mid", 12), undefined);
   assert.deepEqual(context.values.pickScenario(2026, 1, "late", 3), undefined);
   assert.equal(context.values.pickClass(2028, 1)?.value, 1602);
   assert.equal(context.values.pickClass(2029, 1), undefined);

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { fakeFetch } from "../testing/fixtures.ts";
 import {
   draftedPlayer,
+  leagueSizeAtTradeTime,
   loadLeagueHistory,
   seasonFinish,
   tierAtTradeTime,
@@ -207,6 +208,14 @@ describe("tierAtTradeTime has no lookahead", () => {
       tierAtTradeTime(history, tradeIn(LEAGUE), pickOf(2026, 2)),
       "early",
     );
+  });
+
+  it("knows the league size from the same finish", () => {
+    assert.equal(
+      leagueSizeAtTradeTime(history, tradeIn(LEAGUE)),
+      FINISH.rosters,
+    );
+    assert.equal(leagueSizeAtTradeTime(history, tradeIn(PREVIOUS)), undefined);
   });
 
   it("does not know next season's order while this season is unfinished", () => {

@@ -119,26 +119,40 @@ describe("ValueTable picks", () => {
     });
     const mean = (ecrs: number[]) =>
       Math.round(ecrs.map(valueFromEcr).reduce((a, b) => a + b, 0) / 4);
-    assert.deepEqual(full.pick(2026, 1, "early"), {
+    assert.deepEqual(full.settledPick(2026, 1, "early"), {
       label: "2026 Early 1st",
       value: mean([10, 20, 30, 40]),
     });
-    assert.equal(full.pick(2026, 1, "mid")?.value, mean([50, 60, 70, 80]));
-    assert.equal(full.pick(2026, 1, "late")?.value, mean([90, 100, 110, 120]));
+    assert.equal(
+      full.settledPick(2026, 1, "mid")?.value,
+      mean([50, 60, 70, 80]),
+    );
+    assert.equal(
+      full.settledPick(2026, 1, "late")?.value,
+      mean([90, 100, 110, 120]),
+    );
   });
 
   it("uses the source's own early, mid, and late rows for next year's class", () => {
-    assert.deepEqual(values.pick(2027, 1, "early"), {
+    assert.deepEqual(values.settledPick(2027, 1, "early"), {
       label: "2027 Early 1st",
       value: valueFromEcr(35),
     });
-    assert.equal(values.pick(2027, 1, "late")?.value, valueFromEcr(100));
-    // Only a mid row exists for the 2027 second round.
-    assert.equal(values.pick(2027, 2, "early"), undefined);
+    assert.equal(values.settledPick(2027, 1, "late")?.value, valueFromEcr(100));
+    // Only a mid row exists for the 2027 second round: no early price, so a
+    // settled early pick falls back to the unknown-slot price and says so.
+    assert.equal(values.pickScenario(2027, 2, "early"), undefined);
+    assert.deepEqual(
+      values.settledPick(2027, 2, "early"),
+      values.pick(2027, 2),
+    );
   });
 
   it("ignores a tier for a class listed by year alone", () => {
-    assert.deepEqual(values.pick(2028, 1, "early"), values.pick(2028, 1));
+    assert.deepEqual(
+      values.settledPick(2028, 1, "early"),
+      values.pick(2028, 1),
+    );
   });
 
   it("values a class listed by year alone", () => {

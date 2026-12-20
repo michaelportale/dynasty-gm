@@ -7,6 +7,7 @@ import {
   bandFor,
   directionFor,
   format,
+  leagueSize,
   scoreTrade,
   type EvaluationContext,
   type MarginBand,
@@ -130,9 +131,9 @@ export function analyzePriceSensitivity(
       }),
     );
     const tier = settled.values().next().value;
-    const leagueSize = context.league?.rosters.size;
+    const size = leagueSize(context);
     const quote = (pick: DraftPickAsset, option: PickTier) =>
-      values.pickScenario(pick.season, pick.round, option, leagueSize)?.value;
+      values.pickScenario(pick.season, pick.round, option, size)?.value;
 
     if (settled.size > 1) {
       for (const { side } of parts) unknown[side]++;
@@ -140,8 +141,14 @@ export function analyzePriceSensitivity(
       continue;
     }
     if (tier !== undefined) {
+      // The verdict's own price for a settled pick, so both land in the
+      // same margin band.
       for (const { pick, side } of parts) {
-        record(side, `${groupLabel} has no ${tier} quote`, quote(pick, tier));
+        record(
+          side,
+          `${groupLabel} has no ${tier} quote`,
+          values.settledPick(pick.season, pick.round, tier, size)?.value,
+        );
       }
       continue;
     }

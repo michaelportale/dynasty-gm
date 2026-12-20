@@ -63,6 +63,11 @@ export interface EvaluationContext {
   /** The third of its round a pick falls in, when that is already settled. */
   readonly pickTier?: (pick: DraftPickAsset) => PickTier | undefined;
   /**
+   * Teams in the league, for pricing a pick at its slots. Defaults to the
+   * number of rosters in `league`. See `leagueSize`.
+   */
+  readonly leagueSize?: number;
+  /**
    * Backtest only. Tested and not used by the CLI (see README Results):
    * values from about four weeks earlier, so each player's value is extended
    * by its change since then (momentum).
@@ -79,6 +84,15 @@ export interface EvaluationContext {
   readonly countUnproven?: boolean;
   /** Known problems with the inputs, e.g. unvalued FAAB. Any one means low confidence. */
   readonly caveats?: readonly string[];
+}
+
+/**
+ * Teams in the league, when known. The verdict and the price scenarios both
+ * pass this to `ValueTable.settledPick`/`pickScenario`, so a settled pick has
+ * one price in both.
+ */
+export function leagueSize(context: EvaluationContext): number | undefined {
+  return context.leagueSize ?? context.league?.rosters.size;
 }
 
 export interface ScoredAsset {
@@ -270,11 +284,16 @@ export function scoreTrade(
 
   const score = (asset: Asset): Scored => {
     if (asset.kind === "draft_pick") {
-      const pick = values.pick(
-        asset.season,
-        asset.round,
-        context.pickTier?.(asset),
-      );
+      const tier = context.pickTier?.(asset);
+      const pick =
+        tier === undefined
+          ? values.pick(asset.season, asset.round)
+          : values.settledPick(
+              asset.season,
+              asset.round,
+              tier,
+              leagueSize(context),
+            );
       if (pick?.assumption !== undefined) assumptions.add(pick.assumption);
       if (pick === undefined) unvalued++;
       const label =

@@ -47,6 +47,11 @@ export interface BacktestInput {
     trade: Trade,
     pick: DraftPickAsset,
   ) => PickTier | undefined;
+  /**
+   * Teams in the league when the trade happened, so a pick with a settled
+   * tier is priced at that league's slots, as the verdict prices it.
+   */
+  readonly leagueSize?: (trade: Trade) => number | undefined;
 }
 
 export interface Tally {
@@ -171,10 +176,12 @@ export async function runBacktest(
       skipped.no_values++;
       continue;
     }
+    const size = input.leagueSize?.(trade);
     const base = {
       values,
       rosterId: first.rosterId,
       evaluationTime: trade.completedAt,
+      ...(size !== undefined && { leagueSize: size }),
     };
     // The scored set is fixed by market value alone, so every variant is
     // judged on the same trades.

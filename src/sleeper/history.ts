@@ -157,6 +157,20 @@ export function tierAtTradeTime(
 }
 
 /**
+ * Teams in the league from the finish that settles tiers at trade time (see
+ * `tierAtTradeTime`), when it is on record.
+ */
+export function leagueSizeAtTradeTime(
+  history: Pick<LeagueHistory, "finishes" | "seasonByLeague">,
+  trade: Trade,
+): number | undefined {
+  const season = history.seasonByLeague.get(trade.leagueId);
+  return season === undefined
+    ? undefined
+    : history.finishes.get(season - 1)?.rosters;
+}
+
+/**
  * Builds a domain Trade from a Sleeper trade row, enforcing the invariants
  * the Trade type cannot express (see the note in domain/types.ts): at least
  * two distinct rosters, and every asset moving between two different sides.

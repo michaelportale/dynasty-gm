@@ -132,88 +132,100 @@ it("renders nothing when every factor is neutral", () => {
   assert.deepEqual(notCountedLines(score), []);
 });
 
-it("shows the record for the displayed margin when a settled pick is priced two ways", () => {
-  // A class listed by its 12 slots, in a 14-team league. The verdict prices a
-  // settled early pick as the mean of the first 4 listed slots (6,400). The
-  // price scenarios spread the tiers over 14 teams and get 5,903. Against
-  // 5,000 that is +22% (strong) for the verdict and +15% (lean) in the
-  // scenarios. The record was measured the way the verdict is priced.
-  const values = new ValueTable({
-    playersCsv: playersCsv(
-      "2026-11-13",
-      PLAYERS.map(([name, position, age, value, id]) => [
-        name,
-        position,
-        age,
-        name === "Bravo Catcher" ? 5000 : value,
-        id,
-      ]),
-    ),
-    picksCsv: picksCsv(
-      "2026-11-13",
-      Array.from({ length: 12 }, (_, slot) => [
-        `2026 Pick 1.${String(slot + 1).padStart(2, "0")}`,
-        10 + slot * 8,
-      ]),
-    ),
-    sleeperIdByFpId: parsePlayerIds(IDS_CSV),
-    format: "1qb",
-  });
-  assert.equal(values.pick(2026, 1, "early")?.value, 6400);
-  assert.equal(values.pickScenario(2026, 1, "early", 14)?.value, 5903);
+for (const [teams, band, verdict, record] of [
+  // A class listed by its 12 slots, in a 14-team league: the league's early
+  // third is overall picks 1 to 5. The old verdict took the first 4 listed
+  // slots (6,400, +22% against 5,000, strong) while the price scenarios took
+  // the league's own 5 (5,903, +15%, lean).
+  [14, "lean", "Lean accept (+15% at market value)", "at a 7% to 20% margin"],
+  // In a 10-team league the early third is overall picks 1 to 3 (6,959,
+  // +28%). The old verdict took 1 to 4 and the old scenarios refused a
+  // league smaller than the listed grid.
+  [
+    10,
+    "strong",
+    "Strong accept (+28% at market value)",
+    "at a 20% or more margin",
+  ],
+] as const) {
+  it(`prices a settled pick the same way in the verdict and the price scenarios (${String(teams)} teams)`, () => {
+    const values = new ValueTable({
+      playersCsv: playersCsv(
+        "2026-11-13",
+        PLAYERS.map(([name, position, age, value, id]) => [
+          name,
+          position,
+          age,
+          name === "Bravo Catcher" ? 5000 : value,
+          id,
+        ]),
+      ),
+      picksCsv: picksCsv(
+        "2026-11-13",
+        Array.from({ length: 12 }, (_, slot) => [
+          `2026 Pick 1.${String(slot + 1).padStart(2, "0")}`,
+          10 + slot * 8,
+        ]),
+      ),
+      sleeperIdByFpId: parsePlayerIds(IDS_CSV),
+      format: "1qb",
+    });
 
-  const rosters = Array.from({ length: 14 }, (_, index) => ({
-    roster_id: index + 1,
-    players: index === 0 ? ["102"] : index === 1 ? ["101"] : [],
-  }));
-  const cell = { calls: 60, hits: 45 };
-  const report = assessProposal(
-    trade([player("102")], [pick(2026, 1)]),
-    {
-      rosters,
-      tradedPicks: [],
-      season: 2026,
-      currentDraftRounds: 4,
-      pickSeasons: new Map([[2026, "open"]]),
-    },
-    context({
-      values,
-      pickTier: () => "early",
-      league: {
-        rosterPositions: ["QB", "RB", "WR", "TE"],
-        rosters: new Map<RosterId, readonly string[]>(
-          rosters.map((roster) => [roster.roster_id, roster.players]),
-        ),
+    const rosters = Array.from({ length: teams }, (_, index) => ({
+      roster_id: index + 1,
+      players: index === 0 ? ["102"] : index === 1 ? ["101"] : [],
+    }));
+    const cell = { calls: 60, hits: 45 };
+    const report = assessProposal(
+      trade([player("102")], [pick(2026, 1)]),
+      {
+        rosters,
+        tradedPicks: [],
+        season: 2026,
+        currentDraftRounds: 4,
+        pickSeasons: new Map([[2026, "open"]]),
       },
-    }),
-    [],
-    undefined,
-    {
-      status: "ok",
-      summary: {
-        version: 1,
-        producedAt: "2026-11-13T00:00:00.000Z",
-        scope: trackRecordScope("100000000000000001"),
-        format: "1qb",
-        valuesAsOf: "2026-11-13",
-        leanMargin: LEAN_MARGIN,
-        strongMargin: STRONG_MARGIN,
-        longHorizonDays: LONG_HORIZON_DAYS,
-        minTotalValue: MIN_TOTAL_VALUE,
-        bands: [
-          { band: "close", longHorizon: cell, anyAge: cell },
-          { band: "lean", longHorizon: cell, anyAge: cell },
-          { band: "strong", longHorizon: cell, anyAge: cell },
-        ],
+      context({
+        values,
+        pickTier: () => "early",
+        league: {
+          rosterPositions: ["QB", "RB", "WR", "TE"],
+          rosters: new Map<RosterId, readonly string[]>(
+            rosters.map((roster) => [roster.roster_id, roster.players]),
+          ),
+        },
+      }),
+      [],
+      undefined,
+      {
+        status: "ok",
+        summary: {
+          version: 1,
+          producedAt: "2026-11-13T00:00:00.000Z",
+          scope: trackRecordScope("100000000000000001"),
+          format: "1qb",
+          valuesAsOf: "2026-11-13",
+          leanMargin: LEAN_MARGIN,
+          strongMargin: STRONG_MARGIN,
+          longHorizonDays: LONG_HORIZON_DAYS,
+          minTotalValue: MIN_TOTAL_VALUE,
+          bands: [
+            { band: "close", longHorizon: cell, anyAge: cell },
+            { band: "lean", longHorizon: cell, anyAge: cell },
+            { band: "strong", longHorizon: cell, anyAge: cell },
+          ],
+        },
       },
-    },
-  );
-  assert.equal(report.validity.status, "verified");
-  assert.deepEqual(report.sensitivity.bands, ["lean"]);
-  const text = report.lines.join("\n");
-  assert.match(
-    text,
-    /^Verdict: Strong accept \(\+22% at market value\)\nTrack record: completed trades in this league at a 20% or more margin, /m,
-  );
-  assert.doesNotMatch(text, /7% to 20% margin|more than one band/);
-});
+    );
+    assert.equal(report.validity.status, "verified");
+    assert.deepEqual(report.sensitivity.bands, [band]);
+    const text = report.lines.join("\n");
+    assert.ok(
+      text.includes(
+        `Verdict: ${verdict}\nTrack record: completed trades in this league ${record}, `,
+      ),
+      text,
+    );
+    assert.doesNotMatch(text, /more than one band/);
+  });
+}

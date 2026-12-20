@@ -48,7 +48,10 @@ fits my roster, and how much to trust the answer.
    entered by hand.
 2. **Score each side.** For the roster being advised, the verdict is market
    value: what you get against what you give, with a draft pick priced at its
-   slot when that slot is already settled.
+   slot when that slot is already settled. A settled pick is priced at the
+   league's own slots in its third of the round, looked up by overall pick
+   number when the league has a different number of teams from the source's
+   slot grid. The verdict and the price scenarios use the same price.
 
    - **Value delta.** Market values for players and picks come from
      [DynastyProcess](https://github.com/dynastyprocess/data) open data
@@ -283,7 +286,8 @@ What else this does and does not show:
 
 How the backtest values things: at trade time, the newest DynastyProcess
 snapshot published before the trade (its roughly weekly commit history is the
-record). A pick without a settled tier is a round-average or mid-round pick.
+record). A pick without a settled tier is a round-average or mid-round pick;
+a pick with one is priced at that league's slots, as the verdict prices it.
 Today, a pick that has been used counts as the player drafted with it. Run it
 with `npm run backtest`.
 

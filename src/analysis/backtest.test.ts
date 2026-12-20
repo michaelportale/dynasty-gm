@@ -103,8 +103,10 @@ const threeTeam: HistoricalTrade = {
 function run(
   trades: readonly HistoricalTrade[],
   pickTier: BacktestInput["pickTier"] = () => undefined,
+  leagueSize?: BacktestInput["leagueSize"],
 ) {
   return runBacktest({
+    ...(leagueSize && { leagueSize }),
     trades,
     now,
     nowTime: "2026-11-19T00:00:00Z",
@@ -273,14 +275,36 @@ describe("runBacktest", () => {
   });
 
   it("uses a pick tier only in the pick-tier rows, and only when one is supplied", async () => {
-    // As an early pick it was worth more than the player: the right call.
-    const result = await run([usedPick], () => "early");
+    // In a 3-team league the early third is the first slot, 1.01: as that pick
+    // it was worth more than the player, the right call. The 1.12 slot keeps
+    // the round average low.
+    const result = await run(
+      [usedPick],
+      () => "early",
+      () => 3,
+    );
     assert.deepEqual(row(result, "Market value alone").calls, [1, 0]);
     assert.deepEqual(row(result, "+ age curve").calls, [1, 0]);
     assert.deepEqual(row(result, "Evaluator").calls, [1, 1]);
     assert.deepEqual(row(result, "Evaluator").vsMarket, [1, 0]);
     assert.deepEqual(row(result, "+ age curve and pick tiers").calls, [1, 1]);
     assert.deepEqual(result.picks, { total: 1, withTier: 1 });
+  });
+
+  it("prices a settled pick at the league's own slots", async () => {
+    // In a 12-team league the early third is 1.01 to 1.04; with only 1.01
+    // and 1.02 quoted, their mean is just under the player's value: a narrow
+    // lean the wrong way, too close to count as a call.
+    const result = await run(
+      [usedPick],
+      () => "early",
+      () => 12,
+    );
+    assert.deepEqual(row(result, "Evaluator").all, [1, 0]);
+    assert.deepEqual(row(result, "Evaluator").calls, [0, 0]);
+    // Without a league size the source's 12-slot grid is the league.
+    const unsized = await run([usedPick], () => "early");
+    assert.deepEqual(row(unsized, "Evaluator"), row(result, "Evaluator"));
   });
 
   it("passes the trade to the tier lookup, so it can refuse to look ahead", async () => {

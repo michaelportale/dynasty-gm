@@ -14,6 +14,7 @@ import {
 } from "../analysis/track-record.ts";
 import {
   draftedPlayer,
+  leagueSizeAtTradeTime,
   loadLeagueHistory,
   tierAtTradeTime,
   tierRuleCheck,
@@ -91,6 +92,7 @@ export async function backtest(
     nowTime,
     draftedPlayer: (pick) => draftedPlayer(history, pick),
     pickTier: (trade, pick) => tierAtTradeTime(history, trade, pick),
+    leagueSize: (trade) => leagueSizeAtTradeTime(history, trade),
     valuesAt,
   });
   const points = (fraction: number) =>
