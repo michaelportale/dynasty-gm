@@ -164,15 +164,17 @@ Values: DynastyProcess open data (github.com/dynastyprocess/data, GPL-3.0), buil
 ## Results
 
 **Headline: nothing I tried beats plain market value.** On the trades I
-could score, market value alone favors the side that is ahead today 62% of the
-time (95% interval 57% to 68%). The age curve and pick tiers land within
+could score, market value alone favors the side that is ahead today 61% of the
+time (95% interval 55% to 66%). The age curve and pick tiers land within
 noise of that, and so did the two extra signals I tested. So the verdict
 follows market value alone; a settled pick slot is kept only because it
-identifies the asset.
+identifies the asset. Judged only on trades at least 18 months old, the
+evaluator's calls match the later market 56% of the time (49% to 64%), which
+is not distinguishable from a coin flip.
 
 I replayed every completed trade in my league, several hundred across several
 seasons. Each trade was scored with the last values published before it
-happened, then checked against the 13 November 2026 values: is the side that
+happened, then checked against the 18 December 2026 values: is the side that
 was favored then the side that is ahead today? Every row below is scored on
 the same set of trades with the same definition of "ahead today". Every row
 after the first adds one signal to market value alone, except the last, which
@@ -180,16 +182,14 @@ adds two.
 
 | Variant | Calls (margin of 7% or more) | All scored trades | Against market value: difference |
 | --- | --- | --- | --- |
-| Market value alone | 64% (58% to 70%) | 62% (57% to 68%) | baseline |
-| + age curve (tested, not used) | 65% (59% to 70%) | 62% (57% to 67%) | -2.3 to +1.6 points |
-| **Evaluator: market value + settled pick tiers** | 64% (58% to 69%) | 62% (56% to 67%) | -2.9 to +1.6 points |
-| + four-week momentum (tested, not used) | 66% (60% to 72%) | 65% (60% to 70%) | -0.4 to +5.7 points |
-| + package discount (tested, not used) | 61% (55% to 66%) | 60% (55% to 66%) | -4.2 to +0.3 points |
-| + age curve and pick tiers (tested, not used) | 65% (59% to 70%) | 62% (56% to 67%) | -3.7 to +2.4 points |
+| Market value alone | 62% (56% to 67%) | 61% (55% to 66%) | baseline |
+| + age curve (tested, not used) | 61% (55% to 67%) | 61% (55% to 66%) | -2.3 to +1.6 points |
+| **Evaluator: market value + settled pick tiers** | 61% (55% to 67%) | 60% (54% to 65%) | -2.9 to +1.6 points |
+| + four-week momentum (tested, not used) | 64% (58% to 69%) | 64% (58% to 69%) | -0.4 to +5.7 points |
+| + package discount (tested, not used) | 58% (52% to 64%) | 58% (53% to 64%) | -4.9 to -0.4 points |
+| + age curve and pick tiers (tested, not used) | 61% (55% to 67%) | 60% (54% to 65%) | -3.7 to +2.4 points |
 
-These figures are from the run before the verdict changed. The rows are
-scored the same way as then; only their names changed, and the evaluator is
-now the third row, not the last.
+These figures, and the two tables below, are from the run of 20 December 2026.
 
 How to read it:
 
@@ -223,16 +223,17 @@ What each signal did:
   includes zero, so by the rule it is not used. It is the one worth retesting
   with more trades.
 - **Package discount** (when one side gets more pieces, its extra, least
-  valuable ones count half): made things worse, losing about three trades for each one gained. Not used.
+  valuable ones count half): made things worse, losing about five trades for
+  each one gained, and its interval is entirely below zero. Not used.
 
-Evaluator calls by time since the trade. This table now follows the market
-value and settled pick tiers row, which has not been run by age yet:
+Evaluator calls by time since the trade (the market value and settled pick
+tiers row):
 
 | Trade happened | Favored side is ahead today (95% interval) |
 | --- | --- |
-| Under 6 months ago | pending first run |
-| 6 to 18 months ago | pending first run |
-| Over 18 months ago | pending first run |
+| Under 6 months ago | 76% (59% to 87%) |
+| 6 to 18 months ago | 67% (55% to 77%) |
+| Over 18 months ago | 56% (49% to 64%) |
 
 ### How the track record beside a verdict is measured
 
@@ -249,6 +250,9 @@ Written down before this breakdown was first run on real trades:
 - **Primary horizon:** trades at least 18 months old (548 days). The any-age
   figure is secondary and is flattered by slow-moving prices.
 - **Minimum:** a rate is reported only for a cell with at least 30 trades.
+- **Coin flip:** a verdict's record is called not distinguishable from a coin
+  flip when its 18-month interval reaches 50%. The any-age rate is never
+  judged this way, because slow-moving prices flatter it.
 - **Rule for adjustments:** unchanged. An adjustment or forecast on top of the
   price source enters the verdict only if its paired interval against market
   value alone is entirely above zero. None does.
@@ -259,17 +263,18 @@ Written down before this breakdown was first run on real trades:
 
 | Margin at trade time | 18 or more months old | Any age |
 | --- | --- | --- |
-| Under 7% | pending first run | pending first run |
-| 7% to 20% | pending first run | pending first run |
-| 20% or more | pending first run | pending first run |
+| Under 7% | too few trades | 48% (32% to 65%) |
+| 7% to 20% | 57% (41% to 72%) | 60% (47% to 72%) |
+| 20% or more | 56% (48% to 64%) | 62% (55% to 68%) |
 
 What else this does and does not show:
 
-- Agreement fades with time. When this table followed the age curve and pick
-  tiers row, it was 80% (65% to 89%) for trades in the last six months and
-  57% (50% to 65%) for trades more than 18 months old, where the interval
-  reaches a coin flip. Recent trades are easy because values barely move in a
-  few months.
+- Agreement fades with time: 76% for trades in the last six months, 56% for
+  trades more than 18 months old, where the interval reaches a coin flip.
+  Recent trades are easy because values barely move in a few months.
+- A bigger margin is not a surer call. At 18 months, calls at a 20% or more
+  margin matched the later market about as often as calls at 7% to 20%, and
+  both intervals reach a coin flip. Under 7% is a coin flip at any age.
 - Positional need is not in the backtest. Sleeper does not serve past rosters,
   and scoring old trades against today's rosters would leak the future.
 - About a quarter of trades were not scored: those worth under 500 in total
