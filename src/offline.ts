@@ -147,7 +147,7 @@ export function runOffline(
     );
     for (const item of result.optimal)
       out(
-        `${item.slotId}: ${item.playerId}${current.get(item.slotId) === item.playerId ? "" : " (change)"}`,
+        `${item.slotId}: ${item.playerId ?? "empty, counts as 0 (no available player left)"}${current.get(item.slotId) === item.playerId ? "" : " (change)"}`,
       );
     out("Snapshot projections only. No lineup changes made.");
     return 0;
