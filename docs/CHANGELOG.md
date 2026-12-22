@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-22 - Impeccable design hooks
+- Why: the design detector was only wired for Claude in mvpGym, so UI changes here went unchecked.
+- It now runs at session start, after each edit and after the Stop checks pass. Its Stop answer is merged with any Stop check warning into one JSON object.
+
 ## 2026-12-22 - Stop hook warnings
 - Why: a live test showed two silent gaps. After blocking once, the Stop hook skipped its checks on the next stop, and a missing tool or environment skipped them with no visible message.
 - The next stop now runs the checks again. It never blocks twice in a row, so it cannot loop, but the user sees a warning if a check still fails or was skipped.

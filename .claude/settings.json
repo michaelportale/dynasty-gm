@@ -46,14 +46,39 @@
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \"$HOME/.claude/skills/impeccable/scripts/impeccable\" ] || \"$HOME/.claude/skills/impeccable/scripts/impeccable\" hook",
+            "timeout": 5,
+            "statusMessage": "Preparing the design detector"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \"$HOME/.claude/skills/impeccable/scripts/impeccable\" ] || \"$HOME/.claude/skills/impeccable/scripts/impeccable\" hook",
+            "timeout": 5,
+            "statusMessage": "Checking UI changes"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-checks.sh",
-            "timeout": 60,
-            "statusMessage": "Checking changed code"
+            "command": "in=$(cat); out=$(printf %s \"$in\" | \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-checks.sh) || exit $?; d=$(printf %s \"$in\" | { [ ! -f \"$HOME/.claude/skills/impeccable/scripts/impeccable\" ] || \"$HOME/.claude/skills/impeccable/scripts/impeccable\" hook; }) || { r=$?; printf %s \"$d\"; exit \"$r\"; }; if [ -n \"$out\" ] && [ -n \"$d\" ]; then printf '%s\\n%s' \"$d\" \"$out\" | jq -cs add; else printf %s \"$d$out\"; fi",
+            "timeout": 90,
+            "statusMessage": "Checking changed code, then the design pass"
           }
         ]
       }
