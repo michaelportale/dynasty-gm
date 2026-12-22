@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { pairedComparisonLines, runOffline } from "./offline.ts";
@@ -17,6 +20,31 @@ test("redraft snapshot runs through the CLI without market prices", () => {
   assert.match(r.output, /FLEX: Target Hog WR/);
   assert.match(r.output, /TE: Locked TE/);
   assert.doesNotMatch(r.output, /Locked Bench TE/);
+});
+test("redraft names a slot nobody can fill instead of giving no lineup", () => {
+  const snapshot = JSON.parse(
+    readFileSync(
+      new URL("../tests/fixtures/redraft-ppr.example.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { slots: unknown[] };
+  snapshot.slots.push({ id: "K", positions: ["K"], currentPlayerId: null });
+  const dir = mkdtempSync(join(tmpdir(), "redraft-"));
+  try {
+    const path = join(dir, "lineup.json");
+    writeFileSync(path, JSON.stringify(snapshot));
+    const lines: string[] = [];
+    assert.equal(
+      runOffline(["redraft", path], (line) => lines.push(line)),
+      0,
+    );
+    assert.match(lines.join("\n"), /66\.70 → 75\.40/);
+    assert.ok(
+      lines.includes("K: empty, counts as 0 (no available player left)"),
+    );
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
 test("learning CLI reports paired comparisons and preserves missing outcomes", () => {
   const r = run("learn", "decision-review.example.json");

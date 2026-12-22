@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-22 - Redraft leaves an unfillable slot empty
+- Why: one slot nobody could fill, such as no kicker on the roster, meant no lineup at all, though Sleeper allows empty slots.
+- `redraft` now fills as many slots as it can, names the rest as empty and counts them as zero. It never empties a slot to avoid a negative projection, and it still declines on missing data or when the result projects below the current lineup.
+
 ## 2026-12-22 - Impeccable design hooks
 - Why: the design detector was only wired for Claude in mvpGym, so UI changes here went unchecked.
 - It now runs at session start, after each edit and after the Stop checks pass. Its Stop answer is merged with any Stop check warning into one JSON object.

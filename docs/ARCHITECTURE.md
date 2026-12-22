@@ -166,11 +166,12 @@ are declined, not confirmed.
   and open/locked status. It does not transform a half-PPR, TE-premium, or custom
   projection into full PPR. Do not combine frozen pregame estimates with partial
   live scores. There is no ESPN or projection-source connector in this command.
-- The optimizer selects a complete legal assignment by slot-mask dynamic programming
-  (at most 12 slots and 64 candidates). It holds locked starters in place, cannot
+- The optimizer selects the fullest legal assignment, then the most points, by
+  slot-mask dynamic programming (at most 12 slots and 64 candidates). It holds locked starters in place, cannot
   start a player twice, and withholds its call when a material input is unknown,
-  when a slot cannot be filled, or when the best complete lineup projects below
-  the current one.
+  when no slot can be filled, or when the fullest lineup projects below the
+  current one. A slot no available player is left for stays empty, is named in
+  the output and counts as zero.
   It recommends a lineup and never writes one.
 - `npm run learn -- <review.json>` evaluates a fixed baseline/candidate pair
   against the same matured observation for each distinct event. Dynasty market

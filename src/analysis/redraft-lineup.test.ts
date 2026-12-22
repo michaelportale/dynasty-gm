@@ -78,16 +78,94 @@ test("does not fill a future, missing or uncertain candidate quote with zero", (
     );
   }
 });
-test("abstains when strict slot requirements cannot all be filled", () => {
-  assert.equal(
+test("leaves a slot nobody can fill empty and still solves the rest", () => {
+  const expected = {
+    status: "ok",
+    currentPoints: 24,
+    optimalPoints: 43,
+    delta: 19,
+    optimal: [
+      { slotId: "flex", playerId: "catcher" },
+      { slotId: "rb", playerId: "runner" },
+      { slotId: "k", playerId: null },
+    ],
+  };
+  const slots = (currentPlayerId: string | null) => [
+    ...input.slots,
+    { id: "k", positions: ["K"], currentPlayerId },
+  ];
+  assert.deepEqual(
+    solveRedraftLineup({ ...input, slots: slots(null) }),
+    expected,
+  );
+  // The only kicker is out, whether in the slot now or on the bench.
+  const kicker = {
+    ...player("kicker", ["K"], 8),
+    availability: "unavailable" as const,
+  };
+  for (const id of [null, "kicker"])
+    assert.deepEqual(
+      solveRedraftLineup({
+        ...input,
+        slots: slots(id),
+        players: [...input.players, kicker],
+      }),
+      expected,
+    );
+});
+test("fills as many slots as it can before comparing points", () => {
+  // The dual player scores more at WR, but nobody else can cover TE.
+  assert.deepEqual(
     solveRedraftLineup({
       ...input,
       slots: [
-        ...input.slots,
+        { id: "wr", positions: ["WR"], currentPlayerId: null },
         { id: "te", positions: ["TE"], currentPlayerId: null },
+        { id: "k", positions: ["K"], currentPlayerId: null },
       ],
-    }).status,
+      players: [player("dual", ["WR", "TE"], 10), player("low", ["WR"], -1)],
+    }),
+    {
+      status: "ok",
+      currentPoints: 0,
+      optimalPoints: 9,
+      delta: 9,
+      optimal: [
+        { slotId: "wr", playerId: "low" },
+        { slotId: "te", playerId: "dual" },
+        { slotId: "k", playerId: null },
+      ],
+    },
+  );
+});
+test("an empty slot does not hide missing data or an empty roster", () => {
+  const slots = [{ id: "k", positions: ["K"], currentPlayerId: null }];
+  // A kicker with no projection is unknown, not absent.
+  const unquoted = { ...player("kicker", ["K"], 8), projection: undefined };
+  assert.equal(
+    solveRedraftLineup({ ...input, slots, players: [unquoted] }).status,
     "unavailable",
+  );
+  assert.deepEqual(solveRedraftLineup({ ...input, slots, players: [] }), {
+    status: "unavailable",
+    reason: "No available player can fill any slot.",
+  });
+});
+test("a partial lineup still declines when it projects below the current one", () => {
+  assert.deepEqual(
+    solveRedraftLineup({
+      ...input,
+      slots: [
+        { id: "rb", positions: ["RB"], currentPlayerId: "runner" },
+        { id: "def", positions: ["DEF"], currentPlayerId: null },
+        { id: "k", positions: ["K"], currentPlayerId: null },
+      ],
+      players: [player("runner", ["RB"], 22), player("wall", ["DEF"], -3)],
+    }),
+    {
+      status: "unavailable",
+      reason: "The fullest possible lineup projects below the current one.",
+    },
   );
 });
 

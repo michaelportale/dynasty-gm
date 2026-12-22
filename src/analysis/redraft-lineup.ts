@@ -19,7 +19,8 @@ export interface RedraftLineupInput {
 }
 interface Assignment {
   readonly slotId: string;
-  readonly playerId: string;
+  /** Null when no available player is left for the slot; it counts as zero. */
+  readonly playerId: string | null;
 }
 export type RedraftLineupResult =
   | { readonly status: "unavailable"; readonly reason: string }
@@ -163,17 +164,38 @@ export function solveRedraftLineup(
     }
     states = next;
   }
-  const best = states.get((1 << slots.length) - 1);
-  if (!best) return missing("There is no complete legal lineup.");
-  // Every slot must be filled here, but the current lineup may count one as
-  // zero: it is empty, or its starter is out. Filling it with a negative
-  // projection is not an improvement.
+  // Fill as many slots as possible first, then compare points: a slot is left
+  // empty only when nobody can take it, never to dodge a negative projection.
+  let best: State | undefined;
+  let filled = 0;
+  for (const state of states.values()) {
+    const count = state.ids.filter((id) => id !== undefined).length;
+    if (
+      count > filled ||
+      (count === filled &&
+        best &&
+        (state.points > best.points + 1e-9 ||
+          (Math.abs(state.points - best.points) <= 1e-9 &&
+            state.kept > best.kept)))
+    ) {
+      best = state;
+      filled = count;
+    }
+  }
+  if (!best) return missing("No available player can fill any slot.");
+  // The current lineup may count a slot as zero: it is empty, or its starter
+  // is out. Filling it with a negative projection is not an improvement.
   if (best.points < currentPoints - 1e-9)
-    return missing("The best complete lineup projects below the current one.");
-  const optimal = slots.flatMap((slot, i) => {
-    const id = best.ids[i];
-    return id === undefined ? [] : [{ slotId: slot.id, playerId: id }];
-  });
+    return missing(
+      filled === slots.length
+        ? "The best complete lineup projects below the current one."
+        : "The fullest possible lineup projects below the current one.",
+    );
+  const { ids } = best;
+  const optimal = slots.map((slot, i) => ({
+    slotId: slot.id,
+    playerId: ids[i] ?? null,
+  }));
   const clean = (n: number) => Number(n.toFixed(6));
   return {
     status: "ok",
