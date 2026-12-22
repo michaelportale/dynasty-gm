@@ -190,3 +190,8 @@ are declined, not confirmed.
   group inverse or duplicate events, and keep time-ordered held-out data separate.
   Nothing is promoted automatically. Before revising a default, compare coverage
   and performance on later data with a preregistered metric and review the change.
+
+## Agent tooling
+- `CLAUDE.md` imports `AGENTS.md`, so Claude Code and other agents read the same rules.
+- `.claude/settings.json` (shared) allows the check and normal git commands and denies force-pushes, force-adds, and reads of env files and real league data in `.local/`. Personal overrides go in the git-ignored `.claude/settings.local.json`.
+- `Stop` runs `.claude/hooks/stop-checks.sh` on what the branch changed: the reader's unit tests for Python; `tsc`, ESLint, Prettier and the full test suite for TypeScript. A failure goes back to Claude. Checks that need Python 3.10+ or Node 24 are skipped with a message when that version is missing.

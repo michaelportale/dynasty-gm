@@ -1,7 +1,7 @@
 # Dynasty GM
 
 [![ci](https://github.com/michaelportale/dynasty-gm/actions/workflows/ci.yml/badge.svg)](https://github.com/michaelportale/dynasty-gm/actions/workflows/ci.yml)
-[![secrets-scan](https://github.com/michaelportale/dynasty-gm/actions/workflows/secrets-scan.yml/badge.svg)](https://github.com/michaelportale/dynasty-gm/actions/workflows/secrets-scan.yml)
+[![guardrails](https://github.com/michaelportale/dynasty-gm/actions/workflows/guardrails.yml/badge.svg)](https://github.com/michaelportale/dynasty-gm/actions/workflows/guardrails.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A read-only trade evaluator for a [Sleeper](https://sleeper.com) dynasty
