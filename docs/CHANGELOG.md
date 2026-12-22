@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 2026-12-22 - Shared Claude settings and Stop hook; one secrets scan
+- Why: without a `CLAUDE.md`, Claude Code never loaded `AGENTS.md`, and nothing stopped a turn from ending with failing checks.
+- Added `CLAUDE.md`, `.claude/settings.json` and a Stop hook that checks changed code.
+- Removed `secrets-scan.yml`. The guardrails workflow runs the same gitleaks version on every pushed commit; the old job also rescanned the full history each time. The README badge now points at guardrails.
+- `.gitignore` covers scrap and personal agent files itself instead of relying on a global ignore file.
+
 ## 2026-12-20 — First track record run; one price for a settled pick
 - The README's by-band, by-age and signal tables carry the rates from the first run of the shipped evaluator (rates and intervals only). Judged on trades at least 18 months old, its calls match the later market 56% of the time (49% to 64%), which the report calls a coin flip. A bigger margin is not a surer call at that horizon.
 - A settled draft pick now has one price in the verdict, the price scenarios and the backtest: the league's own slots in its third of the round, looked up by overall pick number when the league has a different number of teams from the source's slot grid. Before, the verdict took thirds of the grid whatever the league's size, so the two could land in different margin bands. Leagues the size of the grid are priced as before when every slot is quoted.
