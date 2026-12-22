@@ -31,7 +31,7 @@ def render_report(report, changes):
              "Read-only snapshot; availability can change after this check."]
     for offer in offers:
         heading = {"incoming": "INCOMING", "outgoing": "OUTGOING", "awaiting_execution": "AWAITING EXECUTION"}[offer["direction"]]
-        lines.extend(["", f"[{heading}] {offer['partner']} — {offer['transactionId']}",
+        lines.extend(["", f"[{heading}] {offer['partner']} - {offer['transactionId']}",
                       "You give: " + (" + ".join(a["label"] for a in offer["sends"]) or "(no decoded assets)"),
                       "You get:  " + (" + ".join(a["label"] for a in offer["receives"]) or "(no decoded assets)"),
                       f"Proposed: {offer['observedAt']}"])
