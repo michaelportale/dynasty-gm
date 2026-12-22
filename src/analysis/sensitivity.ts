@@ -179,7 +179,7 @@ export function analyzePriceSensitivity(
     const show = (value: number | undefined) =>
       value === undefined ? "unavailable" : format(value);
     lines.push(
-      `${groupLabel} scenario points (received / sent) — ${options.map(({ tier: option, get, give }) => `${option} ${show(get)} / ${show(give)}`).join(", ")}.`,
+      `${groupLabel} scenario points (received / sent): ${options.map(({ tier: option, get, give }) => `${option} ${show(get)} / ${show(give)}`).join(", ")}.`,
     );
   }
 
@@ -190,7 +190,7 @@ export function analyzePriceSensitivity(
   const caveats = context.caveats ?? [];
   if (missing.length || caveats.length) {
     lines.push(
-      `Unresolved prices or inputs — ${[...missing, ...caveats].join(", ")}.`,
+      `Unresolved prices or inputs: ${[...missing, ...caveats].join(", ")}.`,
     );
   }
   if (unknown.get || unknown.give || caveats.length) {

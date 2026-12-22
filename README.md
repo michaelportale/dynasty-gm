@@ -144,7 +144,7 @@ Assumptions:
   - 2027 1st: draft slot unknown, valued as a mid-round pick.
 Price sensitivity:
   - Price sensitivity uses market value.
-  - 2027 round 1 original roster 2 scenario points (received / sent) — early 4,613 / 0, mid 2,027 / 0, late 1,001 / 0.
+  - 2027 round 1 original roster 2 scenario points (received / sent): early 4,613 / 0, mid 2,027 / 0, late 1,001 / 0.
   - Known market points received 8,000, sent 6,000.
   - Known received value leads by 2,000 market points. The uncertain assets are also received, so the sides cannot tie at a nonnegative price.
   - Known values already meet the accept-lean threshold.
@@ -356,17 +356,17 @@ Sleeper offers checked at 2026-09-17T12:00:00Z
 2 incoming | 1 outgoing | 0 already consented; still proposed
 Read-only snapshot; availability can change after this check.
 
-[INCOMING] Manager A — 9000000000000000001
+[INCOMING] Manager A - 9000000000000000001
 You give: Bucky Irving
 You get:  Jacory Croskey-Merritt + Ja'Kobi Lane + Brandon Aiyuk + Manager E's 2027 round 1
 Proposed: 2026-09-16T21:59:06.335000Z
 
-[INCOMING] Manager E — 9000000000000000002
+[INCOMING] Manager E - 9000000000000000002
 You give: Carnell Tate + Manager C's 2027 round 1 + Manager D's 2028 round 1
 You get:  Christian McCaffrey
 Proposed: 2026-09-16T21:04:14.202000Z
 
-[OUTGOING] Manager B — 9000000000000000003
+[OUTGOING] Manager B - 9000000000000000003
 You give: Xavier Worthy + Manager F's 2028 round 2
 You get:  Quinshon Judkins
 Proposed: 2026-09-16T18:58:58.127000Z
