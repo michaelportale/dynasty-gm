@@ -1,12 +1,13 @@
 /**
  * Replays `npm run recon` over a league that has no playoff bracket yet.
  *
- * SYNTHETIC: every team, ID and score is invented. The league, roster, user
- * and bracket rows follow the shape of responses saved from Sleeper on 22
- * December 2026. The week and NFL-state rows follow Sleeper's public
- * documentation, because recon does not ask for them once a bracket exists.
- * The path itself has never run on a live league: see "Not yet verified live"
- * in docs/ARCHITECTURE.md.
+ * Two leagues. The first is SYNTHETIC: every team, ID and score is invented,
+ * in the shape of Sleeper's responses. The second is real and scrubbed: the
+ * standings and scores of one completed season, rebuilt to the point before
+ * its playoffs, with the bracket that was then played as the answer. IDs are
+ * invented, roster numbers are shuffled, and names and players are gone.
+ * What only a live run can settle is under "Not yet verified live" in
+ * docs/ARCHITECTURE.md.
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,35 +18,41 @@ import { after, describe, it } from "node:test";
 import { main } from "../cli.ts";
 import { fakeFetch } from "../testing/fixtures.ts";
 
-interface Fixture {
+interface Season {
   league: { league_id: string; status: string };
   rosters: {
     roster_id: number;
     owner_id: string;
-    starters: string[];
     settings: {
       wins: number;
       losses: number;
       ties: number;
       fpts: number;
       fpts_decimal: number;
-      division: number;
     };
   }[];
-  users: unknown[];
   state: { week: number; leg: number };
   week14: { roster_id: number; matchup_id: number; points: number }[];
+}
+interface Fixture extends Season {
+  rosters: (Season["rosters"][number] & {
+    starters: string[];
+    settings: { division: number };
+  })[];
+  users: unknown[];
   unfilledBracket: { t1: number | null }[];
 }
-const FIXTURE = JSON.parse(
-  readFileSync(
-    new URL(
-      "../../tests/fixtures/recon-pre-bracket.example.json",
-      import.meta.url,
+const read = (name: string): unknown =>
+  JSON.parse(
+    readFileSync(
+      new URL(`../../tests/fixtures/${name}`, import.meta.url),
+      "utf8",
     ),
-    "utf8",
-  ),
-) as Fixture;
+  );
+const FIXTURE = read("recon-pre-bracket.example.json") as Fixture;
+const PAST = read("recon-past-season.scrubbed.json") as Season & {
+  playedFirstRound: { t1: number; t2: number }[];
+};
 const ROOT = `https://api.sleeper.app/v1/league/${FIXTURE.league.league_id}`;
 const STATE = "https://api.sleeper.app/v1/state/nfl";
 const WEEK = `${ROOT}/matchups/14`;
@@ -88,27 +95,30 @@ async function replay(over: Record<string, unknown> = {}) {
 }
 
 /** The standings Sleeper would show once week 14 is scored. */
-const finalRosters = FIXTURE.rosters.map((roster) => {
-  const mine = FIXTURE.week14.find((r) => r.roster_id === roster.roster_id);
-  const theirs = FIXTURE.week14.find(
-    (r) => r.matchup_id === mine?.matchup_id && r !== mine,
-  );
-  assert.ok(mine && theirs);
-  const { settings } = roster;
-  const won = mine.points > theirs.points;
-  const cents =
-    settings.fpts * 100 + settings.fpts_decimal + Math.round(mine.points * 100);
-  return {
-    ...roster,
-    settings: {
-      ...settings,
-      wins: settings.wins + (won ? 1 : 0),
-      losses: settings.losses + (won ? 0 : 1),
-      fpts: Math.floor(cents / 100),
-      fpts_decimal: cents % 100,
-    },
-  };
-});
+const finish = ({ rosters, week14 }: Season) =>
+  rosters.map((roster) => {
+    const mine = week14.find((r) => r.roster_id === roster.roster_id);
+    const theirs = week14.find(
+      (r) => r.matchup_id === mine?.matchup_id && r !== mine,
+    );
+    assert.ok(mine && theirs);
+    const { settings } = roster;
+    const won = mine.points > theirs.points;
+    const cents =
+      settings.fpts * 100 +
+      settings.fpts_decimal +
+      Math.round(mine.points * 100);
+    return {
+      ...roster,
+      settings: {
+        ...settings,
+        wins: settings.wins + (won ? 1 : 0),
+        losses: settings.losses + (won ? 0 : 1),
+        fpts: Math.floor(cents / 100),
+        fpts_decimal: cents % 100,
+      },
+    };
+  });
 
 describe("recon before Sleeper posts a bracket", () => {
   it("replays a season that could have happened", () => {
@@ -150,7 +160,7 @@ describe("recon before Sleeper posts a bracket", () => {
     for (const status of ["in_season", "post_season"]) {
       const { lines, calls } = await replay({
         [ROOT]: { ...FIXTURE.league, status },
-        [`${ROOT}/rosters`]: finalRosters,
+        [`${ROOT}/rosters`]: finish(FIXTURE),
       });
       assert.equal(lines[0], "Projected · No. 6 vs No. 3 roster 2 (Team B)");
       assert.match(lines[2] ?? "", /^Based on completed regular-season/);
@@ -179,5 +189,62 @@ describe("recon before Sleeper posts a bracket", () => {
       lines[0] ?? "",
       /^Opponent unavailable · No resolved winners-bracket matchup/,
     );
+  });
+});
+
+describe("recon against a real season whose bracket is known", () => {
+  const root = `https://api.sleeper.app/v1/league/${PAST.league.league_id}`;
+  const played = new Map(
+    PAST.playedFirstRound.flatMap(({ t1, t2 }) => [
+      [t1, t2],
+      [t2, t1],
+    ]),
+  );
+
+  /** The opponent recon projects for each roster, or none if it says it is out. */
+  async function projections(rosters: Season["rosters"]) {
+    const found = new Map<number, number | undefined>();
+    for (const { roster_id, owner_id } of PAST.rosters) {
+      const path = join(dir, `past-${String(roster_id)}.json`);
+      writeFileSync(
+        path,
+        JSON.stringify({
+          leagueId: PAST.league.league_id,
+          userId: owner_id,
+          account: "manager_e",
+        }),
+      );
+      const lines: string[] = [];
+      await main(["recon"], {
+        env: { DYNASTY_GM_CONFIG: path },
+        fetch: fakeFetch({
+          [root]: PAST.league,
+          [`${root}/rosters`]: rosters,
+          [`${root}/users`]: [],
+          [`${root}/winners_bracket`]: [],
+          [STATE]: PAST.state,
+          [`${root}/matchups/14`]: PAST.week14,
+        }),
+        out: (line) => lines.push(line),
+      });
+      const first = lines[0] ?? "";
+      const opponent = /^Projected · .* roster (\d+)$/.exec(first)?.[1];
+      assert.ok(
+        opponent ?? first.startsWith("Projected outside the playoffs"),
+        first,
+      );
+      found.set(roster_id, opponent ? Number(opponent) : undefined);
+    }
+    return found;
+  }
+  const expected = new Map(
+    PAST.rosters.map(({ roster_id }) => [roster_id, played.get(roster_id)]),
+  );
+
+  it("names every roster's real opponent, or that it missed the playoffs", async () => {
+    assert.equal(played.size, 8);
+    // While week 14 is being scored, then from the finished standings.
+    assert.deepEqual(await projections(PAST.rosters), expected);
+    assert.deepEqual(await projections(finish(PAST)), expected);
   });
 });
