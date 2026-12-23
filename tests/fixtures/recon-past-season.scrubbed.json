@@ -1,0 +1,259 @@
+{
+  "note": "Real standings and scores from one completed season, rebuilt to the point before its playoffs. Scrubbed: league and user IDs are invented, roster numbers are shuffled, and names, players and every field the test does not need are gone.",
+  "league": {
+    "league_id": "100000000000000002",
+    "season": "2025",
+    "status": "in_season",
+    "total_rosters": 12,
+    "settings": {
+      "playoff_teams": 8,
+      "playoff_week_start": 15,
+      "divisions": 0,
+      "league_average_match": 0,
+      "playoff_type": 0,
+      "playoff_round_type": 0,
+      "playoff_seed_type": 0
+    },
+    "roster_positions": ["QB"]
+  },
+  "rosters": [
+    {
+      "roster_id": 1,
+      "owner_id": "700000000000000101",
+      "settings": {
+        "wins": 4,
+        "losses": 9,
+        "ties": 0,
+        "fpts": 1447,
+        "fpts_decimal": 30
+      }
+    },
+    {
+      "roster_id": 2,
+      "owner_id": "700000000000000102",
+      "settings": {
+        "wins": 8,
+        "losses": 5,
+        "ties": 0,
+        "fpts": 1400,
+        "fpts_decimal": 56
+      }
+    },
+    {
+      "roster_id": 3,
+      "owner_id": "700000000000000103",
+      "settings": {
+        "wins": 9,
+        "losses": 4,
+        "ties": 0,
+        "fpts": 1765,
+        "fpts_decimal": 32
+      }
+    },
+    {
+      "roster_id": 4,
+      "owner_id": "700000000000000104",
+      "settings": {
+        "wins": 11,
+        "losses": 2,
+        "ties": 0,
+        "fpts": 1626,
+        "fpts_decimal": 64
+      }
+    },
+    {
+      "roster_id": 5,
+      "owner_id": "700000000000000105",
+      "settings": {
+        "wins": 2,
+        "losses": 11,
+        "ties": 0,
+        "fpts": 1217,
+        "fpts_decimal": 84
+      }
+    },
+    {
+      "roster_id": 6,
+      "owner_id": "700000000000000106",
+      "settings": {
+        "wins": 6,
+        "losses": 7,
+        "ties": 0,
+        "fpts": 1521,
+        "fpts_decimal": 90
+      }
+    },
+    {
+      "roster_id": 7,
+      "owner_id": "700000000000000107",
+      "settings": {
+        "wins": 6,
+        "losses": 7,
+        "ties": 0,
+        "fpts": 1618,
+        "fpts_decimal": 16
+      }
+    },
+    {
+      "roster_id": 8,
+      "owner_id": "700000000000000108",
+      "settings": {
+        "wins": 7,
+        "losses": 6,
+        "ties": 0,
+        "fpts": 1618,
+        "fpts_decimal": 56
+      }
+    },
+    {
+      "roster_id": 9,
+      "owner_id": "700000000000000109",
+      "settings": {
+        "wins": 7,
+        "losses": 6,
+        "ties": 0,
+        "fpts": 1595,
+        "fpts_decimal": 6
+      }
+    },
+    {
+      "roster_id": 10,
+      "owner_id": "700000000000000110",
+      "settings": {
+        "wins": 8,
+        "losses": 5,
+        "ties": 0,
+        "fpts": 1680,
+        "fpts_decimal": 12
+      }
+    },
+    {
+      "roster_id": 11,
+      "owner_id": "700000000000000111",
+      "settings": {
+        "wins": 2,
+        "losses": 11,
+        "ties": 0,
+        "fpts": 1251,
+        "fpts_decimal": 24
+      }
+    },
+    {
+      "roster_id": 12,
+      "owner_id": "700000000000000112",
+      "settings": {
+        "wins": 8,
+        "losses": 5,
+        "ties": 0,
+        "fpts": 1423,
+        "fpts_decimal": 44
+      }
+    }
+  ],
+  "state": {
+    "week": 14,
+    "leg": 14,
+    "season": "2025",
+    "season_type": "regular"
+  },
+  "week14": [
+    {
+      "roster_id": 1,
+      "matchup_id": 1,
+      "points": 99.34,
+      "custom_points": null
+    },
+    {
+      "roster_id": 2,
+      "matchup_id": 3,
+      "points": 126.78,
+      "custom_points": null
+    },
+    {
+      "roster_id": 3,
+      "matchup_id": 4,
+      "points": 136.22,
+      "custom_points": null
+    },
+    {
+      "roster_id": 4,
+      "matchup_id": 4,
+      "points": 136.88,
+      "custom_points": null
+    },
+    {
+      "roster_id": 5,
+      "matchup_id": 6,
+      "points": 76.34,
+      "custom_points": null
+    },
+    {
+      "roster_id": 6,
+      "matchup_id": 5,
+      "points": 78.56,
+      "custom_points": null
+    },
+    {
+      "roster_id": 7,
+      "matchup_id": 6,
+      "points": 133.04,
+      "custom_points": null
+    },
+    {
+      "roster_id": 8,
+      "matchup_id": 2,
+      "points": 91.16,
+      "custom_points": null
+    },
+    {
+      "roster_id": 9,
+      "matchup_id": 5,
+      "points": 116.66,
+      "custom_points": null
+    },
+    {
+      "roster_id": 10,
+      "matchup_id": 2,
+      "points": 135.64,
+      "custom_points": null
+    },
+    {
+      "roster_id": 11,
+      "matchup_id": 3,
+      "points": 118.4,
+      "custom_points": null
+    },
+    {
+      "roster_id": 12,
+      "matchup_id": 1,
+      "points": 103.4,
+      "custom_points": null
+    }
+  ],
+  "playedFirstRound": [
+    {
+      "r": 1,
+      "m": 1,
+      "t1": 4,
+      "t2": 8
+    },
+    {
+      "r": 1,
+      "m": 2,
+      "t1": 2,
+      "t2": 12
+    },
+    {
+      "r": 1,
+      "m": 3,
+      "t1": 10,
+      "t2": 9
+    },
+    {
+      "r": 1,
+      "m": 4,
+      "t1": 3,
+      "t2": 7
+    }
+  ]
+}
