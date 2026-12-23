@@ -1,11 +1,9 @@
 /**
  * Replays `npm run recon` over a league that has no playoff bracket yet.
  *
- * Two leagues. The first is SYNTHETIC: every team, ID and score is invented,
- * in the shape of Sleeper's responses. The second is real and scrubbed: the
- * standings and scores of one completed season, rebuilt to the point before
- * its playoffs, with the bracket that was then played as the answer. IDs are
- * invented, roster numbers are shuffled, and names and players are gone.
+ * SYNTHETIC: every team, ID and score is invented. The first league follows the
+ * shape of Sleeper's responses. The second is generated to hit every points-for
+ * tiebreak that decides a playoff seed: see tests/seeding/generate_seeding.py.
  * What only a live run can settle is under "Not yet verified live" in
  * docs/ARCHITECTURE.md.
  */
@@ -32,14 +30,15 @@ interface Season {
     };
   }[];
   state: { week: number; leg: number };
-  week14: { roster_id: number; matchup_id: number; points: number }[];
 }
+type Scores = { roster_id: number; matchup_id: number; points: number }[];
 interface Fixture extends Season {
   rosters: (Season["rosters"][number] & {
     starters: string[];
     settings: { division: number };
   })[];
   users: unknown[];
+  week14: Scores;
   unfilledBracket: { t1: number | null }[];
 }
 const read = (name: string): unknown =>
@@ -50,8 +49,9 @@ const read = (name: string): unknown =>
     ),
   );
 const FIXTURE = read("recon-pre-bracket.example.json") as Fixture;
-const PAST = read("recon-past-season.scrubbed.json") as Season & {
-  playedFirstRound: { t1: number; t2: number }[];
+const SEEDING = read("recon-seeding.example.json") as Season & {
+  finalWeek: Scores;
+  firstRound: { t1: number; t2: number }[];
 };
 const ROOT = `https://api.sleeper.app/v1/league/${FIXTURE.league.league_id}`;
 const STATE = "https://api.sleeper.app/v1/state/nfl";
@@ -94,11 +94,11 @@ async function replay(over: Record<string, unknown> = {}) {
   return { lines, calls: fetch.calls };
 }
 
-/** The standings Sleeper would show once week 14 is scored. */
-const finish = ({ rosters, week14 }: Season) =>
+/** The standings Sleeper would show once the final week is scored. */
+const finish = (rosters: Season["rosters"], scores: Scores) =>
   rosters.map((roster) => {
-    const mine = week14.find((r) => r.roster_id === roster.roster_id);
-    const theirs = week14.find(
+    const mine = scores.find((r) => r.roster_id === roster.roster_id);
+    const theirs = scores.find(
       (r) => r.matchup_id === mine?.matchup_id && r !== mine,
     );
     assert.ok(mine && theirs);
@@ -160,7 +160,7 @@ describe("recon before Sleeper posts a bracket", () => {
     for (const status of ["in_season", "post_season"]) {
       const { lines, calls } = await replay({
         [ROOT]: { ...FIXTURE.league, status },
-        [`${ROOT}/rosters`]: finish(FIXTURE),
+        [`${ROOT}/rosters`]: finish(FIXTURE.rosters, FIXTURE.week14),
       });
       assert.equal(lines[0], "Projected · No. 6 vs No. 3 roster 2 (Team B)");
       assert.match(lines[2] ?? "", /^Based on completed regular-season/);
@@ -192,10 +192,10 @@ describe("recon before Sleeper posts a bracket", () => {
   });
 });
 
-describe("recon against a real season whose bracket is known", () => {
-  const root = `https://api.sleeper.app/v1/league/${PAST.league.league_id}`;
-  const played = new Map(
-    PAST.playedFirstRound.flatMap(({ t1, t2 }) => [
+describe("recon against a season whose first round is known", () => {
+  const root = `https://api.sleeper.app/v1/league/${SEEDING.league.league_id}`;
+  const pairings = new Map(
+    SEEDING.firstRound.flatMap(({ t1, t2 }) => [
       [t1, t2],
       [t2, t1],
     ]),
@@ -204,12 +204,12 @@ describe("recon against a real season whose bracket is known", () => {
   /** The opponent recon projects for each roster, or none if it says it is out. */
   async function projections(rosters: Season["rosters"]) {
     const found = new Map<number, number | undefined>();
-    for (const { roster_id, owner_id } of PAST.rosters) {
-      const path = join(dir, `past-${String(roster_id)}.json`);
+    for (const { roster_id, owner_id } of SEEDING.rosters) {
+      const path = join(dir, `seeding-${String(roster_id)}.json`);
       writeFileSync(
         path,
         JSON.stringify({
-          leagueId: PAST.league.league_id,
+          leagueId: SEEDING.league.league_id,
           userId: owner_id,
           account: "manager_e",
         }),
@@ -218,12 +218,12 @@ describe("recon against a real season whose bracket is known", () => {
       await main(["recon"], {
         env: { DYNASTY_GM_CONFIG: path },
         fetch: fakeFetch({
-          [root]: PAST.league,
+          [root]: SEEDING.league,
           [`${root}/rosters`]: rosters,
           [`${root}/users`]: [],
           [`${root}/winners_bracket`]: [],
-          [STATE]: PAST.state,
-          [`${root}/matchups/14`]: PAST.week14,
+          [STATE]: SEEDING.state,
+          [`${root}/matchups/16`]: SEEDING.finalWeek,
         }),
         out: (line) => lines.push(line),
       });
@@ -238,13 +238,19 @@ describe("recon against a real season whose bracket is known", () => {
     return found;
   }
   const expected = new Map(
-    PAST.rosters.map(({ roster_id }) => [roster_id, played.get(roster_id)]),
+    SEEDING.rosters.map(({ roster_id }) => [
+      roster_id,
+      pairings.get(roster_id),
+    ]),
   );
 
-  it("names every roster's real opponent, or that it missed the playoffs", async () => {
-    assert.equal(played.size, 8);
-    // While week 14 is being scored, then from the finished standings.
-    assert.deepEqual(await projections(PAST.rosters), expected);
-    assert.deepEqual(await projections(finish(PAST)), expected);
+  it("names every roster's opponent, or that it missed the playoffs", async () => {
+    assert.equal(pairings.size, 8);
+    // While the final week is being scored, then from the finished standings.
+    assert.deepEqual(await projections(SEEDING.rosters), expected);
+    assert.deepEqual(
+      await projections(finish(SEEDING.rosters, SEEDING.finalWeek)),
+      expected,
+    );
   });
 });

@@ -44,10 +44,17 @@ opponent from the standings and the final week's scores.
 `src/commands/recon-replay.test.ts` replays it over two leagues:
 
 - a synthetic one (`tests/fixtures/recon-pre-bracket.example.json`);
-- the real 2025 season (`tests/fixtures/recon-past-season.scrubbed.json`),
-  rebuilt from its weekly scores and scrubbed. For all 12 rosters, the
-  projection matches the bracket that was then played, both during week 14 and
-  after it.
+- a generated one (`tests/fixtures/recon-seeding.example.json`, made by
+  `tests/seeding/generate_seeding.py`), where points for settle several tied
+  records and the final week changes the order. For all 12 rosters, recon must
+  name the known first-round opponent or a missed playoffs, both during the
+  final week and after it.
+
+Only the shape of the second one's standings follows a real season. Its scores,
+records, IDs and season are invented, and `scripts/dev/check_fixture.py` fails
+if any of them matches the real data. That data is untracked, so the check runs
+in the pre-commit hook when the fixture changes, not in CI. Replayed locally
+from the same untracked data, recon named the real first-round opponents too.
 
 That shows the seeding is right. It does not show what Sleeper sends at that
 moment, because Sleeper serves only the final state of a past season. That part
