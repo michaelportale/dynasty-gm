@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-22 - Recon works once the playoffs start
+- Why: the first run on live data named no opponent. Sleeper marks the league `post_season` during the playoffs, which recon did not know, and rosters can carry division numbers in a league that reports 0 divisions, which blocked the seeding projection.
+- Recon now treats `post_season` like `in_season`, and still requires every regular-season result. It ignores roster divisions only when the league itself reports 0; if that count is missing it still declines.
+
 ## 2026-12-22 - Redraft leaves an unfillable slot empty
 - Why: one slot nobody could fill, such as no kicker on the roster, meant no lineup at all, though Sleeper allows empty slots.
 - `redraft` now fills as many slots as it can, names the rest as empty and counts them as zero. It never empties a slot to avoid a negative projection, and it still declines on missing data or when the result projects below the current lineup.
