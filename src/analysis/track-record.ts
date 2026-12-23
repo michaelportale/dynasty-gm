@@ -229,16 +229,18 @@ export function trackRecordLines(
           `  ${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`,
         ]
       : [`Track record: ${sentence}`];
+  // Straight under the rate it is about: after the any-age line it read as a
+  // comment on that one, which is the more flattering of the two.
+  if (long?.coinFlip) {
+    lines.push(
+      "  At 18 months or more this is not distinguishable from a coin flip. Read the verdict, however strong, as the price gap today, not as a forecast.",
+    );
+  }
   lines.push(
     any === undefined
       ? "  Judged at any age: too few trades to say."
-      : `  Judged at any age: ${any.percent} ${any.interval}.`,
+      : `  Judged at any age: ${any.percent} ${any.interval}. Recent trades can lift this figure, because prices barely move in a few months.`,
   );
-  if (long?.coinFlip) {
-    lines.push(
-      "  At that horizon this is not distinguishable from a coin flip.",
-    );
-  }
   lines.push(
     "  This is agreement with the same price source later, not fantasy points, and it comes from trades both managers accepted, not from offers.",
   );

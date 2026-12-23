@@ -260,6 +260,8 @@ Written down before this breakdown was first run on real trades:
 - **Coin flip:** a verdict's record is called not distinguishable from a coin
   flip when its 18-month interval reaches 50%. The any-age rate is never
   judged this way, because slow-moving prices flatter it.
+  The warning sits directly under the 18-month rate and says to read the
+  verdict as the price gap today, not as a forecast.
 - **Rule for adjustments:** unchanged. An adjustment or forecast on top of the
   price source enters the verdict only if its paired interval against market
   value alone is entirely above zero. None does.

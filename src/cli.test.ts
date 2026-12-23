@@ -275,7 +275,7 @@ describe("evaluate", () => {
     const { text } = await run(args, { env });
     assert.match(
       text,
-      /^Verdict: Strong accept \(\+40% at market value\)\nTrack record: completed trades in this league at a 20% or more margin, judged 18 or more months later, matched the later market 71% of the time \(60% to 79%\)\.\n {2}Judged at any age: 75% \(67% to 82%\)\.\n {2}This is agreement with the same price source later, not fantasy points, and it comes from trades both managers accepted, not from offers\.\nThe displayed margin/m,
+      /^Verdict: Strong accept \(\+40% at market value\)\nTrack record: completed trades in this league at a 20% or more margin, judged 18 or more months later, matched the later market 71% of the time \(60% to 79%\)\.\n {2}Judged at any age: 75% \(67% to 82%\)\. Recent trades can lift this figure, because prices barely move in a few months\.\n {2}This is agreement with the same price source later, not fantasy points, and it comes from trades both managers accepted, not from offers\.\nThe displayed margin/m,
     );
     assert.doesNotMatch(text, /coin flip|rerun/);
 
@@ -315,7 +315,7 @@ describe("evaluate", () => {
     );
     assert.match(
       text,
-      /^Verdict: Lean accept \(\+8% at market value\)\nTrack record: completed trades in this league at a 7% to 20% margin, judged 18 or more months later, matched the later market 55% of the time \(44% to 65%\)\.\n {2}Judged at any age: 62% \(54% to 70%\)\.\n {2}At that horizon this is not distinguishable from a coin flip\.\n {2}This is agreement with the same price source later, not fantasy points/m,
+      /^Verdict: Lean accept \(\+8% at market value\)\nTrack record: completed trades in this league at a 7% to 20% margin, judged 18 or more months later, matched the later market 55% of the time \(44% to 65%\)\.\n {2}At 18 months or more this is not distinguishable from a coin flip\. Read the verdict, however strong, as the price gap today, not as a forecast\.\n {2}Judged at any age: 62% \(54% to 70%\)\. Recent trades can lift this figure, because prices barely move in a few months\.\n {2}This is agreement with the same price source later, not fantasy points/m,
     );
     assert.doesNotMatch(text, /Check the news|20% or more margin/);
   });
