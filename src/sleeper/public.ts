@@ -51,6 +51,15 @@ const League = z.object({
   roster_positions: z.array(z.string()),
 });
 
+/**
+ * One starter slot, in `roster_positions` order. Sleeper sends "0" for an
+ * empty slot; everything past this boundary, `redraft` included, uses null.
+ */
+const Starter = z
+  .string()
+  .nullable()
+  .transform((id) => (id === "0" ? null : id));
+
 const Roster = z.object({
   roster_id: RosterId,
   settings: reconOnly(
@@ -67,6 +76,8 @@ const Roster = z.object({
   reserve: z.array(z.string()).nullish(),
   taxi: z.array(z.string()).nullish(),
   players: z.array(z.string()).nullish(),
+  // No command reads this yet, so an odd value must not fail the shared read.
+  starters: z.array(Starter).nullish().catch(undefined),
 });
 
 const NflState = z.object({

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { solveRedraftLineup } from "../analysis/redraft-lineup.ts";
 import { fakeFetch } from "../testing/fixtures.ts";
 import { SleeperPublic, UNREADABLE_MATCH } from "./public.ts";
 
@@ -120,5 +121,68 @@ describe("fields only playoff recon reads never fail a shared read", () => {
       [2, undefined, undefined],
     );
     assert.notEqual(settings?.divisions ?? 0, 0);
+  });
+});
+
+describe("roster starters", () => {
+  const starters = async (value: unknown) => {
+    const api = new SleeperPublic(
+      fakeFetch({
+        [`${ROOT}/rosters`]: [
+          { roster_id: 1, players: ["101", "104"], starters: value },
+        ],
+      }),
+    );
+    return (await api.rosters(LEAGUE))[0]?.starters;
+  };
+
+  it('reads Sleeper\'s "0" as an empty slot, in place', async () => {
+    assert.deepEqual(await starters(["104", "0", "101", "SEA"]), [
+      "104",
+      null,
+      "101",
+      "SEA",
+    ]);
+    assert.deepEqual(await starters(["0", null]), [null, null]);
+  });
+
+  it("reads missing or unusable starters as absent, never as a failed read", async () => {
+    for (const value of [undefined, null, "104", [104]])
+      assert.equal((await starters(value)) ?? undefined, undefined);
+  });
+
+  it("carries an empty slot through redraft as a named slot worth zero", async () => {
+    const slots = ["QB", "K", "RB"];
+    const current = await starters(["104", "0", "101"]);
+    const player = (id: string, position: string, points: number) => ({
+      id,
+      positions: [position],
+      availability: "available" as const,
+      lock: "open" as const,
+      projection: { points, observedAtMs: 1 },
+    });
+    assert.deepEqual(
+      solveRedraftLineup({
+        format: "redraft_full_ppr",
+        asOfMs: 2,
+        slots: slots.map((id, i) => ({
+          id,
+          positions: [id],
+          currentPlayerId: current?.[i] ?? null,
+        })),
+        players: [player("104", "QB", 20), player("101", "RB", 12)],
+      }),
+      {
+        status: "ok",
+        currentPoints: 32,
+        optimalPoints: 32,
+        delta: 0,
+        optimal: [
+          { slotId: "QB", playerId: "104" },
+          { slotId: "K", playerId: null },
+          { slotId: "RB", playerId: "101" },
+        ],
+      },
+    );
   });
 });
