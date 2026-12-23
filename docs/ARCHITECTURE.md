@@ -36,6 +36,26 @@ not the confidence word.
 The session token lives in a dedicated macOS Keychain item and never appears in
 arguments, logs, errors, fixtures, or snapshots.
 
+## Not yet verified live
+
+**Recon before the playoffs.** `npm run recon` has only run on a live league
+after its bracket was posted. The path before that, which projects a seed and
+an opponent from the standings and the final week's scores, has run only on
+invented data. `src/commands/recon-replay.test.ts` replays it over a synthetic
+league (`tests/fixtures/recon-pre-bracket.example.json`).
+
+Live verification is pending until the 2027 regular season. The projection
+starts in its final week, week 14 when the playoffs start in week 15. Check:
+
+- what `winners_bracket` holds before the playoffs: an empty list, a list of
+  games with no teams, or something else. Recon projects only on an empty list,
+  and declines on the second.
+- that the league still reads `in_season`, and that the NFL state's `week` and
+  `leg` both name the week being played.
+- that roster records leave out the week in progress until it is final, so its
+  scores are not counted twice.
+- the shape of the weekly `matchups` rows. No saved response covers them.
+
 ## Data boundaries
 
 | Boundary | Examples | Authority | Lifecycle |
