@@ -231,6 +231,26 @@ for (const [teams, band, verdict, record] of [
   });
 }
 
+it("keeps the general reason when an unpriced player is not a kicker or defense", () => {
+  const inventory = {
+    season: 2026,
+    rosters: [
+      { roster_id: 1, players: ["102"] },
+      { roster_id: 2, players: ["101", "108"] },
+    ],
+  };
+  const report = assessProposal(
+    trade([player("102")], [player("101"), player("108")]),
+    inventory,
+    context({ values: kickerTable() }),
+  );
+  assert.ok(
+    report.lines.includes(
+      "Verdict withheld: the market evidence does not establish one direction.",
+    ),
+  );
+});
+
 it("withholds the verdict on a trade with a kicker or defense, and says why", () => {
   // Without the extra piece this is a clear accept: 8,000 for 6,000.
   const inventory = {
@@ -257,6 +277,11 @@ it("withholds the verdict on a trade with a kicker or defense, and says why", ()
     assert.equal(report.supported, false);
     assert.doesNotMatch(text, /^Verdict: /m);
     assert.ok(report.lines.includes(`  ${label}: unpriced`));
+    assert.ok(
+      report.lines.includes(
+        "Verdict withheld: this trade includes a kicker or team defense, and the value source prices neither.",
+      ),
+    );
     assert.ok(
       report.lines.includes(
         `  - The value source lists no kickers or team defenses, so ${label} has no price and a report that includes it gives no verdict.`,

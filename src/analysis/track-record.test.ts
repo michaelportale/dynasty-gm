@@ -287,6 +287,27 @@ describe("the track record under a verdict", () => {
     ]);
   });
 
+  it("says recent trades lift the any-age rate only when it is above 50%", () => {
+    const anyAgeLine = (hits: number) =>
+      trackRecordLines(
+        ok({
+          bands: summary().bands.map((row) => ({
+            ...row,
+            longHorizon: { calls: 0, hits: 0 },
+            anyAge: { calls: 100, hits },
+          })),
+        }),
+        ["close"],
+        9000,
+      )[1] ?? "";
+    assert.match(anyAgeLine(51), /51% \(.*\)\. Recent trades can lift/);
+    for (const hits of [50, 48])
+      assert.match(
+        anyAgeLine(hits),
+        /^ {2}Judged at any age: \d+% \([^)]*\)\.$/,
+      );
+  });
+
   it("shows the weaker band when scenarios span two", () => {
     const lines = trackRecordLines(ok(), ["strong", "lean"], 9000);
     assert.equal(

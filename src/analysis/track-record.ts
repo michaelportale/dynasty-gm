@@ -181,6 +181,8 @@ function rate({ calls, hits }: Tally) {
   return {
     percent: whole(hits / calls),
     interval: `(${whole(low)} to ${whole(high)})`,
+    // As printed: a rate shown as 50% or less flatters nothing.
+    aboveHalf: Math.round((hits / calls) * 100) > 50,
     // Also when a bound only prints as 50%, so the printed interval never
     // touches 50% without the warning beside it.
     coinFlip: Math.round(low * 100) <= 50 && 50 <= Math.round(high * 100),
@@ -239,7 +241,11 @@ export function trackRecordLines(
   lines.push(
     any === undefined
       ? "  Judged at any age: too few trades to say."
-      : `  Judged at any age: ${any.percent} ${any.interval}. Recent trades can lift this figure, because prices barely move in a few months.`,
+      : `  Judged at any age: ${any.percent} ${any.interval}.${
+          any.aboveHalf
+            ? " Recent trades can lift this figure, because prices barely move in a few months."
+            : ""
+        }`,
   );
   lines.push(
     "  This is agreement with the same price source later, not fantasy points, and it comes from trades both managers accepted, not from offers.",
