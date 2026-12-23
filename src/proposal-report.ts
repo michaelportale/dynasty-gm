@@ -83,6 +83,13 @@ export function assessProposal(
     !rosterVerdict &&
     sensitivity.status === "stable" &&
     sensitivity.directionalSide === side;
+  const kickerOrDefense = [
+    ...trade.sides.flatMap((s) => s.sends.map(({ asset }) => asset)),
+    ...(context.rosterCosts ?? []),
+  ].some(
+    (a) =>
+      a.kind === "player" && context.values.unpriced(a.playerId) !== undefined,
+  );
   const show = (items: readonly ScoredAsset[]) =>
     items.map((a) =>
       a.notes.includes("no value")
@@ -153,7 +160,9 @@ export function assessProposal(
       !actionable
         ? "Verdict withheld. Resolve the offer terms or ownership before making a decision."
         : (rosterVerdict ??
-            "Verdict withheld: the market evidence does not establish one direction."),
+            (kickerOrDefense
+              ? "Verdict withheld: this trade includes a kicker or team defense, and the value source prices neither."
+              : "Verdict withheld: the market evidence does not establish one direction.")),
     );
   }
   lines.push(

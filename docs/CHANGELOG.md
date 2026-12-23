@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-22 - Two wording fixes from a live run
+- Why: on real league data, a trade with a kicker or team defense gave a general reason on the verdict line and the real one further down, and a 48% any-age rate was followed by a note that recent trades can lift it.
+- The verdict line now names the kicker or defense as the reason. The note appears only when the any-age rate is above 50%. No verdict or number changes.
+
 ## 2026-12-22 - The 18-month weakness is said plainly under a verdict
 - Why: the coin-flip warning came after the any-age rate and said "at that horizon", so it read as a comment on the wrong number, and nothing told the reader what to do with a "Strong accept" whose long-term record is a coin flip.
 - The warning now sits directly under the 18-month rate, names the 18 months, and says to read the verdict as the price gap today, not as a forecast. The any-age line says recent trades can lift it.
