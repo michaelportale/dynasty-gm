@@ -1156,7 +1156,17 @@ it("reports a traded draft right and its original companion through fake HTTP", 
 describe("playoff recon", () => {
   const reconRoutes = (
     bracket: unknown[],
-    { complete = true, divisions = 0, exactTie = false, type = 2 } = {},
+    {
+      complete = true,
+      divisions = 0,
+      exactTie = false,
+      type = 2,
+    }: {
+      complete?: boolean;
+      divisions?: number | null;
+      exactTie?: boolean;
+      type?: number;
+    } = {},
   ) => ({
     [SLEEPER]: {
       league_id: LEAGUE,
@@ -1445,6 +1455,88 @@ describe("playoff recon", () => {
     const finished = await run(["recon"], { fetch: rolled });
     assert.doesNotMatch(finished.text, /as scored now/);
     assert.ok(!rolled.calls.includes(state));
+  });
+
+  // SYNTHETIC values in the shapes Sleeper sends during the playoffs.
+  const withLeague = (
+    base: ReturnType<typeof reconRoutes>,
+    status: string,
+  ) => ({ ...base, [SLEEPER]: { ...base[SLEEPER], status } });
+  const withRosterDivisions = (base: ReturnType<typeof reconRoutes>) => ({
+    ...base,
+    [`${SLEEPER}/rosters`]: base[`${SLEEPER}/rosters`].map((roster, i) => ({
+      ...roster,
+      settings: { ...roster.settings, division: (i % 2) + 1 },
+    })),
+  });
+
+  it("confirms a bracket matchup once Sleeper marks the league post_season", async () => {
+    const bracket = [
+      { r: 1, m: 1, t1: 3, t2: 6, w: null, l: null },
+      {
+        r: 2,
+        m: 5,
+        t1: null,
+        t2: null,
+        t1_from: { w: 1 },
+        t2_from: { w: 2 },
+        w: null,
+        l: null,
+      },
+    ];
+    const result = await run(["recon"], {
+      fetch: fakeFetch(withLeague(reconRoutes(bracket), "post_season")),
+    });
+    assert.equal(result.code, 0);
+    assert.match(
+      result.text,
+      /^Confirmed · roster 3 \(Example Cats\) · round 1$/m,
+    );
+    // The status alone is not enough: every result must still be in.
+    const short = await run(["recon"], {
+      fetch: fakeFetch(
+        withLeague(reconRoutes(bracket, { complete: false }), "post_season"),
+      ),
+    });
+    assert.match(short.text, /^Opponent unavailable/);
+  });
+
+  it("projects from finished standings when a post_season league has no bracket yet", async () => {
+    const result = await run(["recon"], {
+      fetch: fakeFetch(withLeague(reconRoutes([]), "post_season")),
+    });
+    assert.match(result.text, /^Projected · No. 6 vs No. 3 roster 3/m);
+  });
+
+  it("ignores leftover roster divisions only when the league says it has none", async () => {
+    const projected = await run(["recon"], {
+      fetch: fakeFetch(withRosterDivisions(reconRoutes([]))),
+    });
+    assert.match(projected.text, /^Projected · No. 6 vs No. 3 roster 3/m);
+    // The live final week is recognised too, so its state is read.
+    const live = fakeFetch({
+      ...withRosterDivisions(reconRoutes([], { complete: false })),
+      "https://api.sleeper.app/v1/state/nfl": {
+        season_type: "regular",
+        season: "2026",
+        week: 14,
+        leg: 14,
+      },
+      [`${SLEEPER}/matchups/14`]: Array.from({ length: 8 }, (_, i) => ({
+        roster_id: i + 1,
+        matchup_id: Math.min(i + 1, 8 - i),
+        points: 110 - i,
+      })),
+    });
+    const overlaid = await run(["recon"], { fetch: live });
+    assert.match(overlaid.text, /Final regular-season week, as scored now/);
+    // No league-level count: the roster divisions may be real, so decline.
+    const unknown = await run(["recon"], {
+      fetch: fakeFetch(
+        withRosterDivisions(reconRoutes([], { divisions: null })),
+      ),
+    });
+    assert.match(unknown.text, /^Opponent unavailable/);
   });
 
   it("leaves duplicate opponent bracket rows and later-round projections unresolved", async () => {

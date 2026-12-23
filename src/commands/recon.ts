@@ -168,12 +168,26 @@ export function getLiveWeek(
       s.ties !== undefined &&
       s.fpts !== undefined &&
       s.fpts_decimal !== undefined &&
-      (s.division ?? 0) === 0 &&
+      noDivision(league, s.division) &&
       s.wins + s.losses + s.ties === start - 2
     );
   });
   return complete ? start - 1 : undefined;
 }
+
+/**
+ * Sleeper can send a division number on every roster of a league that reports
+ * 0 divisions, so an explicit league count of 0 settles it. Without that count
+ * a roster's division may be real.
+ */
+const noDivision = (
+  league: SleeperLeague,
+  division: number | null | undefined,
+) => league.settings?.divisions === 0 || (division ?? 0) === 0;
+
+/** Sleeper moves a league from in_season to post_season when its playoffs begin. */
+const isPlaying = (league: SleeperLeague) =>
+  league.status === "in_season" || league.status === "post_season";
 
 /** A playoff start the regular-season arithmetic can be trusted with. */
 const validStart = (start: number | undefined): start is number =>
@@ -194,7 +208,7 @@ function regularSeasonOver(
   const start = league.settings?.playoff_week_start;
   const median = league.settings?.league_average_match;
   if (
-    league.status !== "in_season" ||
+    !isPlaying(league) ||
     !validStart(start) ||
     median === undefined ||
     rosters.length !== league.total_rosters
@@ -324,7 +338,7 @@ export function renderRecon(
     );
   const config = league.settings;
   if (
-    league.status !== "in_season" ||
+    !isPlaying(league) ||
     config?.playoff_teams !== 8 ||
     !validStart(config.playoff_week_start) ||
     (config.divisions ?? 0) !== 0 ||
@@ -351,7 +365,7 @@ export function renderRecon(
       ties === undefined ||
       fpts === undefined ||
       fpts_decimal === undefined ||
-      (division ?? 0) !== 0 ||
+      !noDivision(league, division) ||
       wins + losses + ties !== regularWeeks - (isLive ? 1 : 0)
     )
       return [];
