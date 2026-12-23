@@ -25,6 +25,7 @@ import { trackRecordTable } from "./commands/backtest.ts";
 import {
   fakeFetch,
   IDS_CSV,
+  KICKER_IDS_CSV,
   PICKS_CSV,
   PLAYERS,
   PLAYERS_CSV,
@@ -846,6 +847,28 @@ describe("decision review", () => {
     assert.equal(code, 0);
     assert.match(text, /parity|break.even|tie/i);
     assert.doesNotMatch(text, /Verdict: (Strong|Lean)/);
+  });
+
+  it("covers K and DEF slots from the ID file and the team abbreviation", async () => {
+    const mock = {
+      ...routes(["WR", "K", "DEF", "BN"]),
+      [raw(SHA_NEW, "db_playerids")]: KICKER_IDS_CSV,
+    };
+    const mine = mock[`${SLEEPER}/rosters`].find((r) => r.roster_id === 6);
+    assert.ok(mine);
+    mine.players.push("201", "SEA");
+    const trade = ["evaluate", "--give", "Bravo Catcher", "--get"];
+    const { code, text } = await run([...trade, "Alpha Runner"], {
+      fetch: fakeFetch(mock),
+    });
+    assert.equal(code, 0);
+    assert.match(
+      text,
+      /^Hold coverage: WR #1 = Bravo Catcher, K #1 = Kilo Kicker, DEF #1 = SEA defense\.$/m,
+    );
+    assert.doesNotMatch(text, /eligibility missing/);
+    // Owning a kicker and a defense does not touch the verdict.
+    assert.match(text, /^Verdict: Strong accept/m);
   });
 });
 

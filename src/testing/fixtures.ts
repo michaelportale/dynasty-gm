@@ -4,6 +4,7 @@
  */
 import type { Fetch } from "../net.ts";
 import {
+  parseKickers,
   parsePlayerIds,
   ValueTable,
   type ValueFormat,
@@ -100,6 +101,30 @@ export function table(
     picksCsv: picksCsv(date, PICKS),
     sleeperIdByFpId: parsePlayerIds(IDS_CSV),
     format: options.format ?? "1qb",
+  });
+}
+
+/** The ID file's position column, with a kicker ("PK") and a punter. */
+export const KICKER_IDS_CSV = [
+  "mfl_id,fantasypros_id,sleeper_id,name,position",
+  "1,9001,101,Alpha Runner,RB",
+  "2,9002,102,Bravo Catcher,WR",
+  "5,9005,105,Echo Tight,TE",
+  "9,NA,108,India Unranked,WR",
+  "10,NA,201,Kilo Kicker,PK",
+  "11,NA,202,Papa Punter,PN",
+  "12,NA,NA,Kicker Without Id,PK",
+  "",
+].join("\n");
+
+/** A value table that knows the kickers above. Neither K nor DEF has a price. */
+export function kickerTable(): ValueTable {
+  return new ValueTable({
+    playersCsv: PLAYERS_CSV,
+    picksCsv: PICKS_CSV,
+    sleeperIdByFpId: parsePlayerIds(KICKER_IDS_CSV),
+    kickers: parseKickers(KICKER_IDS_CSV),
+    format: "1qb",
   });
 }
 

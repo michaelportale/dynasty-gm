@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-22 - Kickers and team defenses in trade reports
+- Why: the value source lists no kickers or team defenses, and positions came only from it. In a league with K and DEF slots, every roster showed missing eligibility, and open slots printed as unverified.
+- Slot coverage now reads kickers from the source's player ID file (labelled `PK`) and a team abbreviation as a team defense. They are named in the report instead of shown as bare IDs.
+- They stay unpriced on purpose. A trade that includes one still gets no verdict, and the report now says why. No verdict, margin or backtest number changes.
+
 ## 2026-12-22 - Sleeper's empty starter slot reads as empty
 - Why: Sleeper sends `"0"` for a starter slot with nobody in it, and `redraft` expects null, so a live roster passed through would have been declined as an unknown player.
 - `src/sleeper/public.ts` now reads each roster's `starters` and turns `"0"` into null there. No command uses starters yet: `redraft` still reads only a supplied snapshot. The Python reader does not read starters.

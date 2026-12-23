@@ -46,6 +46,20 @@ export function parsePlayerIds(csv: string): Map<string, string> {
   return ids;
 }
 
+/** Sleeper ID to name for every kicker in db_playerids.csv, which labels them "PK". */
+export function parseKickers(csv: string): Map<string, string> {
+  const kickers = new Map<string, string>();
+  for (const row of parseCsv(csv)) {
+    const sleeper = column(row, "sleeper_id");
+    if (row.position === "PK" && isPresent(sleeper))
+      kickers.set(sleeper, column(row, "name"));
+  }
+  return kickers;
+}
+
+/** Sleeper identifies a team defense by its team's abbreviation; players are numbers. */
+const TEAM_ID = /^[A-Z]{2,3}$/;
+
 const ORDINALS = ["1st", "2nd", "3rd", "4th", "5th"] as const;
 const SLOT_PICK = /^(\d{4}) Pick (\d)\.(\d{2})$/;
 const TIER_PICK = /^(\d{4}) (Early|Mid|Late) (\d)(?:st|nd|rd|th)$/;
@@ -82,6 +96,7 @@ export class ValueTable {
   readonly format: ValueFormat;
   readonly #players = new Map<string, PlayerValue>();
   readonly #names = new Map<string, string[]>();
+  readonly #kickers: ReadonlyMap<string, string>;
   /** `${season}-${round}` to slot values in draft order, tier values, or one value. */
   readonly #overall = new Map<string, PickValue>();
   readonly #slots = new Map<string, number[]>();
@@ -93,9 +108,12 @@ export class ValueTable {
     playersCsv: string;
     picksCsv: string;
     sleeperIdByFpId: ReadonlyMap<string, string>;
+    /** From `parseKickers`. Without it, kickers are unlisted players. */
+    kickers?: ReadonlyMap<string, string>;
     format: ValueFormat;
   }) {
     this.format = input.format;
+    this.#kickers = input.kickers ?? new Map();
     let asOf: string | undefined;
     for (const row of parseCsv(input.playersCsv)) {
       asOf = snapshotDate(row, asOf, "player");
@@ -160,6 +178,23 @@ export class ValueTable {
 
   player(sleeperId: string): PlayerValue | undefined {
     return this.#players.get(sleeperId);
+  }
+
+  /**
+   * Name and position of a kicker or team defense. The source prices neither,
+   * so this is for roster coverage and labels only. They are left unpriced on
+   * purpose: their dynasty value is probably small, but no price here says
+   * so, and a made-up zero would move the verdict.
+   */
+  unpriced(
+    sleeperId: string,
+  ): Pick<PlayerValue, "name" | "position"> | undefined {
+    if (this.#players.has(sleeperId)) return undefined;
+    const kicker = this.#kickers.get(sleeperId);
+    if (kicker !== undefined) return { name: kicker, position: "K" };
+    return TEAM_ID.test(sleeperId)
+      ? { name: `${sleeperId} defense`, position: "DEF" }
+      : undefined;
   }
 
   /** Sleeper IDs of valued players with this name, ignoring case and punctuation. */

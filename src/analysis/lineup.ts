@@ -8,7 +8,7 @@ interface LineupInput {
   give: readonly string[];
   receive: readonly string[];
   cuts?: readonly string[];
-  values: Pick<ValueTable, "player">;
+  values: Pick<ValueTable, "player" | "unpriced">;
 }
 
 const eligibility: Readonly<Record<string, readonly string[]>> = {
@@ -68,7 +68,8 @@ export function compareLineups({
 }: LineupInput) {
   const lines: string[] = [];
   const issues = new Set<string>();
-  const name = (id: string) => values.player(id)?.name ?? id;
+  const listed = (id: string) => values.player(id) ?? values.unpriced(id);
+  const name = (id: string) => listed(id)?.name ?? id;
   const owned = new Set(roster?.players);
   const inactive = new Set([
     ...(roster?.reserve ?? []),
@@ -147,12 +148,12 @@ export function compareLineups({
     });
   }
   lines.push(
-    "Eligibility uses market-listed positions only. These assignments illustrate coverage; Sleeper dual designations and game-day availability are unverified. Incoming players count as active.",
+    "Eligibility uses listed positions only. These assignments illustrate coverage; Sleeper dual designations and game-day availability are unverified. Incoming players count as active.",
   );
   if (cuts.length)
     lines.push("Hypothetical active cuts: " + cuts.map(name).join(", ") + ".");
   const position = (id: string) =>
-    (values.player(id)?.position ?? "").trim().toUpperCase();
+    (listed(id)?.position ?? "").trim().toUpperCase();
   const snapshots = [
     { label: "Hold", players: [...new Set(hold)] },
     { label: "Offer", players: [...offer] },
