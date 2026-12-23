@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 2026-12-22 - The playoff seeding fixture is synthetic
+- Why: the fixture from the entry below had invented IDs but real scores, records and season, so someone in the league could have recognised it.
+- A seeded generator now makes the season. It keeps only the shape: 12 rosters, the same ties, the same final-week order changes and the same first-round pairings by seed. The scores, totals, records, season length, season label and final-week matchups are all new.
+- `scripts/dev/check_fixture.py` compares the fixture with untracked real data and fails on any shared score, total, record, ID, name or season, or when there is no data to compare. The pre-commit hook runs it when the fixture changes.
+- `AGENTS.md` now spells out what synthetic means. No behavior change.
+
 ## 2026-12-22 - Playoff projection checked against a real season
 - Why: recon's projection before the bracket is posted had only been tested on invented data.
 - The 2025 season, rebuilt from its weekly scores to the point before its playoffs, is now a scrubbed fixture. Recon names the real first-round opponent, or a missed playoffs, for all 12 rosters. League and user IDs are invented, roster numbers are shuffled, and names and players are gone.

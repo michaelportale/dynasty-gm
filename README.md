@@ -22,8 +22,7 @@ building on a platform you do not control, with the data treated carefully.
   in a git-ignored config. A pre-commit hook blocks it from commits, and CI
   scans the tree and full history for it, failing closed when the denylist is
   missing (fork PRs, which get no secrets, skip with a logged notice). Fixtures
-  are synthetic, except one past season's team scores with every ID replaced
-  and no names or players.
+  are synthetic.
 - **No-lookahead backtest.** Each historical trade is scored only with values
   published before it happened, and a test checks that nothing recorded later
   can change its score.
@@ -410,8 +409,7 @@ The endpoint is undocumented and the reader is off unless you run `connect`.
 Details: [scope and credential safety](docs/sleeper-reader.md).
 
 **Private by default.** League and account identity live in a git-ignored
-`.local/league.json`, never in source. Fixtures are synthetic, except one
-scrubbed past season used to check playoff seeding. A pre-commit
+`.local/league.json`, never in source. Fixtures are synthetic. A pre-commit
 hook runs `gitleaks` and a private-identity check, and CI repeats both against
 the tree and the full history.
 

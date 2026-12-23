@@ -8,3 +8,9 @@ else
   exit 1
 fi
 python3 scripts/dev/check_private.py
+# The seeding fixture is shaped on a real league, so compare it with the real
+# data (untracked) before it can be committed. Reads the staged version.
+fixture=tests/fixtures/recon-seeding.example.json
+if ! git diff --cached --quiet --diff-filter=d -- "$fixture"; then
+  git show ":$fixture" | python3 scripts/dev/check_fixture.py /dev/stdin
+fi

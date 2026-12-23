@@ -18,6 +18,7 @@ These apply to every agent, local or cloud. Keep this file under 40 lines; it is
 - Build/test: `python3 -m unittest discover -s tests/sleeper -t tests/sleeper` (reader); `npm ci && npm run check` (TypeScript, Node 24). One file: `node --test src/<name>.test.ts`; format: `npm run format`.
 - Read-only boundary: never add Sleeper write endpoints, a GraphQL passthrough, or hosts outside the allowlists in `scripts/sleeper_local/client.py` and `src/net.ts`. TypeScript makes unauthenticated GETs only and never reads or sends the session. Tokens (Keychain) must never appear in args, logs, errors, fixtures, or snapshots.
 - Tests use synthetic data only (`tests/sleeper/league.test.json`, `fixtures.py`); no network, no real Keychain. Real league data lives in git-ignored `.local/league.json`.
+- Synthetic means invented, not scrubbed: a fixture derived from a real league must be transformed so no score, record, ID, name or season can be matched back to it. Checks against real data run only against the live API or untracked local files, never committed fixtures.
 - Never commit DynastyProcess value files (cached in git-ignored `.local/values/`) or per-trade, per-manager, or exact-count backtest results; the README reports rates only.
 - TS: erasable syntax only (no `enum`/`namespace`/parameter properties), `import type`, `.ts` extensions in relative imports. Pin new deps exactly; pin Actions by SHA.
 - Use stable roster/user/player IDs; keep observations, user reports, and assessments separate; record `observedAt` and `retrievedAt`.
