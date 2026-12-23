@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-22 - The 18-month weakness is said plainly under a verdict
+- Why: the coin-flip warning came after the any-age rate and said "at that horizon", so it read as a comment on the wrong number, and nothing told the reader what to do with a "Strong accept" whose long-term record is a coin flip.
+- The warning now sits directly under the 18-month rate, names the 18 months, and says to read the verdict as the price gap today, not as a forecast. The any-age line says recent trades can lift it.
+- Wording only: no verdict, margin, threshold or rate changes. `docs/plans/2026-12-22-long-horizon-accuracy.md` lists what could move the 18-month number.
+
 ## 2026-12-22 - Replay test for recon before the playoffs
 - Why: projecting an opponent before Sleeper posts the bracket has never run on a live league and cannot until the 2027 regular season, which was not stated anywhere.
 - A synthetic 12-team league in the shape of saved Sleeper responses now replays that path from the live final week to the finished standings, plus the cases where recon must decline.

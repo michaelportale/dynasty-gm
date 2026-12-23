@@ -84,12 +84,12 @@ function ofTheTime(hits: number, calls: number): string {
 /** The any-age line. */
 function anyAge(hits: number, calls: number): string {
   const { rate, interval } = parts(hits, calls);
-  return `  Judged at any age: ${rate} ${interval}.`;
+  return `  Judged at any age: ${rate} ${interval}. Recent trades can lift this figure, because prices barely move in a few months.`;
 }
 const CAVEAT =
   "  This is agreement with the same price source later, not fantasy points, and it comes from trades both managers accepted, not from offers.";
 const COIN_FLIP =
-  "  At that horizon this is not distinguishable from a coin flip.";
+  "  At 18 months or more this is not distinguishable from a coin flip. Read the verdict, however strong, as the price gap today, not as a forecast.";
 
 const dirs: string[] = [];
 function file(): string {
@@ -225,8 +225,8 @@ describe("the track record under a verdict", () => {
   it("prints the lean record, the coin-flip warning and the caveat", () => {
     assert.deepEqual(trackRecordLines(ok(), ["lean"], 9000), [
       `Track record: completed trades in this league at a 7% to 20% margin, judged 18 or more months later, matched the later market ${ofTheTime(44, 80)}`,
-      anyAge(81, 130),
       COIN_FLIP,
+      anyAge(81, 130),
       CAVEAT,
     ]);
     // The fixture is only useful if the interval really does include 50%.
@@ -259,8 +259,8 @@ describe("the track record under a verdict", () => {
     );
     assert.deepEqual(trackRecordLines(ok({ bands }), ["close"], 9000), [
       `Track record: completed trades in this league this close (under 7%), judged 18 or more months later: the side slightly ahead on price was ahead later ${ofTheTime(16, 30)}`,
-      anyAge(21, 40),
       COIN_FLIP,
+      anyAge(21, 40),
       CAVEAT,
     ]);
   });
@@ -320,7 +320,7 @@ describe("the track record under a verdict", () => {
     }));
     const lines = trackRecordLines(ok({ bands }), ["strong"], 9000);
     assert.match(lines[0] ?? "", /\(50% to \d+%\)\.$/);
-    assert.equal(lines[2], COIN_FLIP);
+    assert.equal(lines[1], COIN_FLIP);
   });
 
   it("says so when there is no band to look up, and fails closed on a bad total", () => {
