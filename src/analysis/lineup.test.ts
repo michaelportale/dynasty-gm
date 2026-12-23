@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { kickerTable } from "../testing/fixtures.ts";
 import { compareLineups } from "./lineup.ts";
 
 const positions: Record<string, string> = {
@@ -26,6 +27,7 @@ const base = {
         ? { position, name: "Player " + id, age: undefined, value: 0 }
         : undefined;
     },
+    unpriced: () => undefined,
   },
 };
 test("hold excludes reserve and taxi; incoming active players may require an owned active cut", () => {
@@ -164,4 +166,32 @@ test("a swap for an unknown position makes subsequent coverage unknown", () => {
   });
   assert.match(result.lines.join(" "), /cannot verify.*WR #1/i);
   assert.doesNotMatch(result.lines.join(" "), /loses/i);
+});
+
+test("a kicker and a team defense cover their own slots, priced or not", () => {
+  const input = {
+    values: kickerTable(),
+    rosterPositions: ["WR", "K", "DEF", "TE"],
+    roster: {
+      roster_id: 1,
+      players: ["102", "201", "SEA"],
+      reserve: null,
+      taxi: null,
+    },
+    give: ["201"],
+    receive: ["105"],
+  };
+  const { lines, blockers } = compareLineups(input);
+  assert.deepEqual(blockers, []);
+  const text = lines.join("\n");
+  assert.match(
+    text,
+    /Hold coverage: WR #1 = Bravo Catcher, K #1 = Kilo Kicker, DEF #1 = SEA defense, TE #1 = unfilled\./,
+  );
+  assert.match(text, /Offer loses modeled hold coverage at K #1\./);
+  assert.match(text, /Offer coverage: .*K #1 = unfilled, DEF #1 = SEA defense/);
+  assert.doesNotMatch(text, /unverified,|= unverified/);
+  // An ID that is neither listed nor a team abbreviation stays unverified.
+  const unknown = compareLineups({ ...input, receive: ["999"] });
+  assert.match(unknown.blockers.join(" "), /eligibility missing.*999/);
 });

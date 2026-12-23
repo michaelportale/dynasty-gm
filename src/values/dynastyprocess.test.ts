@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   IDS_CSV,
+  kickerTable,
   PICKS_CSV,
   PLAYERS_CSV,
   picksCsv,
@@ -31,6 +32,28 @@ describe("parsePlayerIds", () => {
 
   it("rejects a file without the ID columns", () => {
     assert.throws(() => parsePlayerIds("name\nAlpha\n"), ValueDataError);
+  });
+});
+
+describe("kickers and team defenses", () => {
+  it("names them with a position and never gives them a value", () => {
+    const values = kickerTable();
+    assert.deepEqual(values.unpriced("201"), {
+      name: "Kilo Kicker",
+      position: "K",
+    });
+    assert.deepEqual(values.unpriced("SEA"), {
+      name: "SEA defense",
+      position: "DEF",
+    });
+    for (const id of ["201", "SEA"]) assert.equal(values.player(id), undefined);
+  });
+
+  it("claims nothing else: other listed, unlisted and odd IDs", () => {
+    const values = kickerTable();
+    // 101 is priced, 108 is a listed player with no price, 202 is a punter.
+    for (const id of ["101", "108", "202", "999", "sea", "SEAX", "S", "0"])
+      assert.equal(values.unpriced(id), undefined, id);
   });
 });
 

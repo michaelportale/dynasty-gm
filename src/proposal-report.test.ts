@@ -11,6 +11,7 @@ import {
 } from "./proposal-report.ts";
 import {
   IDS_CSV,
+  kickerTable,
   PLAYERS,
   picksCsv,
   playersCsv,
@@ -229,3 +230,37 @@ for (const [teams, band, verdict, record] of [
     assert.doesNotMatch(text, /more than one band/);
   });
 }
+
+it("withholds the verdict on a trade with a kicker or defense, and says why", () => {
+  // Without the extra piece this is a clear accept: 8,000 for 6,000.
+  const inventory = {
+    season: 2026,
+    rosters: [
+      { roster_id: 1, players: ["102"] },
+      { roster_id: 2, players: ["101", "201", "SEA"] },
+    ],
+  };
+  const values = kickerTable();
+  const assess = (gets: readonly Asset[]) =>
+    assessProposal(
+      trade([player("102")], gets),
+      inventory,
+      context({ values }),
+    );
+  assert.match(assess([player("101")]).lines.join("\n"), /Verdict: Strong/);
+  for (const [id, label] of [
+    ["201", "Kilo Kicker (K)"],
+    ["SEA", "SEA defense (DEF)"],
+  ] as const) {
+    const report = assess([player("101"), player(id)]);
+    const text = report.lines.join("\n");
+    assert.equal(report.supported, false);
+    assert.doesNotMatch(text, /^Verdict: /m);
+    assert.ok(report.lines.includes(`  ${label}: unpriced`));
+    assert.ok(
+      report.lines.includes(
+        `  - The value source lists no kickers or team defenses, so ${label} has no price and a report that includes it gives no verdict.`,
+      ),
+    );
+  }
+});

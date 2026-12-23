@@ -26,6 +26,7 @@ export function describeAsset(a: Asset, ctx: EvaluationContext): string {
   return (
     ctx.labels?.get(a.playerId) ??
     ctx.values.player(a.playerId)?.name ??
+    ctx.values.unpriced(a.playerId)?.name ??
     `player:${a.playerId}`
   );
 }

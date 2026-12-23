@@ -16,6 +16,7 @@ import { z } from "zod";
 import { getJson, getText, type Fetch } from "../net.ts";
 import { parseCsv, ValueDataError } from "./csv.ts";
 import {
+  parseKickers,
   parsePlayerIds,
   ValueTable,
   type ValueFormat,
@@ -51,6 +52,7 @@ export class ValueSource {
   readonly #now: () => Date;
   #index: readonly Snapshot[] | undefined;
   #ids: ReadonlyMap<string, string> | undefined;
+  #kickers: ReadonlyMap<string, string> | undefined;
 
   constructor(options: { cacheDir: string; fetch?: Fetch; now?: () => Date }) {
     this.#cacheDir = options.cacheDir;
@@ -101,13 +103,16 @@ export class ValueSource {
   async table(snapshot: Snapshot, format: ValueFormat): Promise<ValueTable> {
     const [latest] = await this.index();
     // Player IDs only ever gain rows, so the newest mapping serves every snapshot.
-    this.#ids ??= parsePlayerIds(
-      await this.#file((latest ?? snapshot).sha, "db_playerids"),
-    );
+    if (!this.#ids || !this.#kickers) {
+      const csv = await this.#file((latest ?? snapshot).sha, "db_playerids");
+      this.#ids = parsePlayerIds(csv);
+      this.#kickers = parseKickers(csv);
+    }
     return new ValueTable({
       playersCsv: await this.#file(snapshot.sha, "values-players"),
       picksCsv: await this.#file(snapshot.sha, "values-picks"),
       sleeperIdByFpId: this.#ids,
+      kickers: this.#kickers,
       format,
     });
   }

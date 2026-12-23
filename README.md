@@ -103,7 +103,7 @@ Run the Python reader to refresh pending proposals, then use these commands. Rep
 | Try all three workflows without provider accounts | `mkdir -p .local && npm run demo -- .local/preview.html` (choose a new filename, then open it locally; `.local/` is ignored by git and the format check) |
 | How did trading for a pick work out, separately from selecting the rookie? | `npm run backtest -- --pick-history` |
 
-For an unranked player, enter `player:<Sleeper ID>`. With a known counterparty, a pick written without an origin denotes that team's original pick. Include `from roster <ID>` for an acquired right. Multiple active cuts can be supplied as a comma-separated list. The report includes their foregone market value and shows the projected roster membership. Slot coverage uses market-listed positions and assumes incoming players are active. An over-limit trade can go through, but lineup edits and free-agent adds can be locked until the roster fits. [Sleeper’s roster rules](https://support.sleeper.com/en/articles/3956140-can-a-team-go-over-the-roster-limit)
+For an unranked player, enter `player:<Sleeper ID>`. With a known counterparty, a pick written without an origin denotes that team's original pick. Include `from roster <ID>` for an acquired right. Multiple active cuts can be supplied as a comma-separated list. The report includes their foregone market value and shows the projected roster membership. Slot coverage uses listed positions, with kickers from the same source's player ID file and team defenses from their Sleeper abbreviation, and assumes incoming players are active. An over-limit trade can go through, but lineup edits and free-agent adds can be locked until the roster fits. [Sleeper’s roster rules](https://support.sleeper.com/en/articles/3956140-can-a-team-go-over-the-roster-limit)
 
 The offer comparison checks other consenters and treats snapshots over 24 hours old as stale. It identifies real, observed alternatives; offers can change immediately after a snapshot. Outgoing and already-consented proposals are shown for context. Unknown FAAB terms require a manual check in Sleeper. The sensitivity report shows the net value missing assets must add to reach parity and varies only supported draft prices. Its points are model units, not FAAB dollars.
 
@@ -157,7 +157,7 @@ Price sensitivity:
   - Across 3 quoted tier combinations, the market received-minus-sent gap ranges from 3,001 to 6,613.
   - All evaluated tier combinations favor the same result (accept).
 Roster consequences:
-Eligibility uses market-listed positions only. These assignments illustrate coverage; Sleeper dual designations and game-day availability are unverified. Incoming players count as active.
+Eligibility uses listed positions only. These assignments illustrate coverage; Sleeper dual designations and game-day availability are unverified. Incoming players count as active.
 Hold active: 1/6.
 Hold coverage: QB #1 = unfilled, RB #1 = unfilled, WR #1 = Bravo Catcher, TE #1 = unfilled, FLEX #1 = unfilled.
 Hold without Bravo Catcher: WR #1 = unfilled (slots without verified cover: QB #1, RB #1, WR #1, TE #1, FLEX #1).
@@ -303,6 +303,10 @@ with `npm run backtest`.
 - **One value source.** Weekly expert consensus for standard 1QB or superflex
   leagues. League scoring is not modeled, and there is no injury or news input.
 - **Price coverage.** The historical benchmark uses its original zero-fill scoring rules. The current proposal report exposes an unpriced component and withholds unsupported verdicts. It shows supported pick scenarios and labels horizon extrapolations.
+- **Kickers and team defenses have no price.** The value source lists neither.
+  A trade that includes one shows it as unpriced and gets no verdict, because
+  counting it as zero would be a guess. Owning one does not affect a verdict.
+  The historical benchmark counts them as zero, like any unlisted asset.
 - **Positional need and age are shown, not counted.** Need uses current
   rosters only, counts a FLEX slot toward both RB and WR, and has never been
   tested. The age curve was tested and did not beat market value.

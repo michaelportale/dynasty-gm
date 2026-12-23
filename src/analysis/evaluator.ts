@@ -315,9 +315,18 @@ export function scoreTrade(
     const player = values.player(asset.playerId);
     if (player === undefined) {
       unvalued++;
+      const listed = values.unpriced(asset.playerId);
+      const label =
+        context.labels?.get(asset.playerId) ??
+        (listed ? `${listed.name} (${listed.position})` : "Unlisted player");
+      if (listed) {
+        assumptions.add(
+          `The value source lists no kickers or team defenses, so ${label} has no price and a report that includes it gives no verdict.`,
+        );
+      }
       return {
         asset: {
-          label: context.labels?.get(asset.playerId) ?? "Unlisted player",
+          label,
           market: 0,
           adjusted: 0,
           notes: ["no value"],
