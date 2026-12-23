@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-22 - Sleeper's empty starter slot reads as empty
+- Why: Sleeper sends `"0"` for a starter slot with nobody in it, and `redraft` expects null, so a live roster passed through would have been declined as an unknown player.
+- `src/sleeper/public.ts` now reads each roster's `starters` and turns `"0"` into null there. No command uses starters yet: `redraft` still reads only a supplied snapshot. The Python reader does not read starters.
+
 ## 2026-12-22 - Recon works once the playoffs start
 - Why: the first run on live data named no opponent. Sleeper marks the league `post_season` during the playoffs, which recon did not know, and rosters can carry division numbers in a league that reports 0 divisions, which blocked the seeding projection.
 - Recon now treats `post_season` like `in_season`, and still requires every regular-season result. It ignores roster divisions only when the league itself reports 0; if that count is missing it still declines.
