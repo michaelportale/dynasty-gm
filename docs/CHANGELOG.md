@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-22 - Replay test for recon before the playoffs
+- Why: projecting an opponent before Sleeper posts the bracket has never run on a live league and cannot until the 2027 regular season, which was not stated anywhere.
+- A synthetic 12-team league in the shape of saved Sleeper responses now replays that path from the live final week to the finished standings, plus the cases where recon must decline.
+- `docs/ARCHITECTURE.md` lists what to check on the first live run. No behavior change.
+
 ## 2026-12-22 - Kickers and team defenses in trade reports
 - Why: the value source lists no kickers or team defenses, and positions came only from it. In a league with K and DEF slots, every roster showed missing eligibility, and open slots printed as unverified.
 - Slot coverage now reads kickers from the source's player ID file (labelled `PK`) and a team abbreviation as a team defense. They are named in the report instead of shown as bare IDs.
