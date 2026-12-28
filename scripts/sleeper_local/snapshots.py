@@ -1,14 +1,15 @@
 """Private selected-field snapshots with atomic latest replacement."""
 
+from contextlib import contextmanager, suppress
 from datetime import datetime
 import fcntl
 import json
 import os
 from pathlib import Path
 import stat
-import tempfile
 import uuid
 
+from .config import open_directory
 from .offers import LEAGUE_ID, USER_ID, ReaderError, positive_int, safe_name, valid_transaction_id
 
 MAX_SNAPSHOT_CHARS = 4 * 1024 * 1024
@@ -100,25 +101,53 @@ def proposal_diff(current, previous):
             "previousRetrievedAt": previous["retrievedAt"] if previous else None}
 
 
-def _prepare_directories(directory):
-    missing, cursor = [], directory
-    while not cursor.exists():
+def _stat_at(directory_fd, name):
+    try:
+        return os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def _open_inbox(directory, expected_parent):
+    # Standalone callers may supply a new directory. The CLI's config
+    # directory must already exist and must be the one that supplied the ID.
+    if expected_parent is None:
+        missing, cursor = [], directory.parent
+        while not cursor.exists():
+            if cursor.is_symlink():
+                raise ReaderError("Refusing symlinked snapshot storage.")
+            missing.append(cursor)
+            cursor = cursor.parent
         if cursor.is_symlink():
             raise ReaderError("Refusing symlinked snapshot storage.")
-        missing.append(cursor)
-        cursor = cursor.parent
-    if cursor.is_symlink() or not cursor.is_dir():
-        raise ReaderError("Refusing non-directory or symlinked snapshot storage.")
-    managed = (directory.parent, directory) if directory.parent.name == ".local" else (directory,)
-    for path in managed:
-        if path in missing:
-            continue
-        info = path.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
-            raise ReaderError("Refusing foreign or symlinked snapshot storage.")
-    for path in reversed(missing):
-        path.mkdir(mode=0o700)
-    return managed
+        for path in reversed(missing):
+            path.mkdir(mode=0o700)
+    with open_directory(directory.parent) as parent:
+        info = os.fstat(parent)
+        if expected_parent is not None and not os.path.samestat(expected_parent, info):
+            raise ReaderError("The league config directory changed during retrieval. Run offers again.")
+        if directory.parent.name == ".local" and info.st_uid != os.geteuid():
+            raise ReaderError("Refusing foreign snapshot storage.")
+        if _stat_at(parent, directory.name) is None:
+            os.mkdir(directory.name, 0o700, dir_fd=parent)
+        with open_directory(directory.name, dir_fd=parent) as inbox:
+            if os.fstat(inbox).st_uid != os.geteuid():
+                raise ReaderError("Refusing foreign snapshot storage.")
+            yield parent, inbox
+
+
+def _check_location(directory, parent, inbox, lock):
+    # All writes use descriptors. Check the displayed path too, so the CLI
+    # does not announce success at a location that has changed hands.
+    try:
+        if (os.path.samestat(directory.parent.lstat(), os.fstat(parent))
+                and os.path.samestat(directory.lstat(), os.fstat(inbox))
+                and os.path.samestat(os.stat(".lock", dir_fd=inbox, follow_symlinks=False), os.fstat(lock))):
+            return
+    except OSError:
+        pass
+    raise ReaderError("The snapshot directory changed during publication. Check the profile and retry.")
 
 
 def _owned_file(descriptor, *, lock=False):
@@ -127,16 +156,13 @@ def _owned_file(descriptor, *, lock=False):
             and info.st_nlink == 1 and (not lock or info.st_size == 0))
 
 
-def _latest(path, current):
-    if path.is_symlink():
-        raise ReaderError("Refusing a symlinked latest snapshot.")
+def _latest(inbox, current):
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        descriptor = os.open("latest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=inbox)
     except FileNotFoundError:
         # A first refresh must not take over an unrelated sibling directory.
-        for entry in path.parent.iterdir():
-            if (entry.name != ".lock" and not entry.name.startswith(".pending-")
-                    and not entry.match("snapshot-*.json")):
+        for name in os.listdir(inbox):
+            if name != ".lock" and not name.startswith(".pending-") and not Path(name).match("snapshot-*.json"):
                 raise ReaderError("Refusing an unrelated snapshot directory.")
         return None
     with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
@@ -158,53 +184,72 @@ def _latest(path, current):
     return prior
 
 
-def _atomic_json(path, payload):
-    descriptor, temporary = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
+@contextmanager
+def _writer_lock(inbox, selected):
+    # Avoid leaving a lock in a foreign inbox. Recheck under the lock
+    # because another writer may have published since this first look.
+    if _stat_at(inbox, ".lock") is None:
+        _latest(inbox, selected)
+    lock = os.open(".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=inbox)
+    try:
+        if not _owned_file(lock, lock=True):
+            raise ReaderError("Refusing an unsafe snapshot lock.")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield lock
+    finally:
+        os.close(lock)
+
+
+def _file_version(inbox, name):
+    info = _stat_at(inbox, name)
+    if info is None:
+        return None
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def _atomic_json(inbox, name, payload, *, expected=None):
+    # Keep creation, replacement and failure cleanup in the locked directory
+    # even if it is renamed while a write is in flight.
+    temporary = f".pending-{uuid.uuid4().hex}"
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=inbox)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        if path.is_symlink():
-            raise ReaderError("Refusing a symlinked snapshot destination.")
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        if _file_version(inbox, name) != expected:
+            raise ReaderError("The snapshot destination changed during publication. Check the profile and retry.")
+        os.replace(temporary, name, src_dir_fd=inbox, dst_dir_fd=inbox)
+    except BaseException:
+        with suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=inbox)
+        raise
 
 
-def publish_snapshot(report, directory):
+def publish_snapshot(report, directory, *, expected_parent=None):
     """Return this writer's selected report, even if another writer subsequently replaces latest."""
     selected = sanitize_report(report)
     directory = Path(directory).absolute()
     try:
-        managed = _prepare_directories(directory)
-        # mkstemp collapses ".." before opening the path. Resolve the parent
-        # after the storage link checks so the temporary file stays beside latest.
-        directory = directory.parent.resolve(strict=True) / directory.name
-        lock_path, latest = directory / ".lock", directory / "latest.json"
-        # Avoid leaving a lock in a foreign inbox. Recheck under the lock
-        # because another writer may have published since this first look.
-        if not lock_path.exists():
-            _latest(latest, selected)
-        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "a+") as lock:
-            if not _owned_file(lock.fileno(), lock=True):
-                raise ReaderError("Refusing an unsafe snapshot lock.")
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            previous = _latest(latest, selected)
+        with (_open_inbox(directory, expected_parent) as (parent, inbox),
+              _writer_lock(inbox, selected) as lock):
+            version = _file_version(inbox, "latest.json")
+            previous = _latest(inbox, selected)
             selected["changes"] = proposal_diff(selected, previous)
             # Both files must be readable as the next refresh's baseline.
             payload = json.dumps(selected, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
             if len(payload) > MAX_SNAPSHOT_CHARS:
                 raise ReaderError("The new snapshot is oversized. No snapshot was published.")
-            for path in managed:
-                path.chmod(0o700)
-            os.fchmod(lock.fileno(), 0o600)
+            _check_location(directory, parent, inbox, lock)
+            if directory.parent.name == ".local":
+                os.fchmod(parent, 0o700)
+            os.fchmod(inbox, 0o700)
+            os.fchmod(lock, 0o600)
             stamp = selected["retrievedAt"].replace(":", "")
-            history = directory / f"snapshot-{stamp}-{uuid.uuid4().hex}.json"
-            _atomic_json(history, payload)
-            _atomic_json(latest, payload)
+            _atomic_json(inbox, f"snapshot-{stamp}-{uuid.uuid4().hex}.json", payload)
+            _check_location(directory, parent, inbox, lock)
+            _atomic_json(inbox, "latest.json", payload, expected=version)
+            _check_location(directory, parent, inbox, lock)
             return selected
     except (OSError, ValueError, UnicodeError):
         raise ReaderError("Could not save the private snapshot; the previous latest snapshot was preserved.") from None

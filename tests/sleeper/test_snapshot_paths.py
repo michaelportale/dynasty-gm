@@ -19,15 +19,24 @@ sys.path.insert(0, 'scripts')
 from unittest.mock import patch
 import sleeper_reader as reader
 
-def players():
-    if len(sys.argv) > 1:
+def switch_profile(phase):
+    if len(sys.argv) > 1 and sys.argv[2] == phase:
         current = Path("current")
         if not current.is_symlink():
             current.rename("previous")
         Path(sys.argv[1]).replace(current)
+
+def players():
+    switch_profile("retrieval")
     return {}
 
+publish = reader.publish_snapshot
+def publish_after_switch(*args, **kwargs):
+    switch_profile("publication")
+    return publish(*args, **kwargs)
+
 with (patch.object(reader.Keychain, 'read', return_value='synthetic'),
+      patch.object(reader, 'publish_snapshot', publish_after_switch),
       patch.object(reader, 'SleeperClient') as client):
     api = client.return_value
     api.rosters.return_value = [{'roster_id': 6, 'owner_id': reader.USER_ID}]
@@ -57,11 +66,11 @@ class SnapshotPathTests(unittest.TestCase):
         path.write_text(json.dumps({"leagueId": "1", "userId": user, "account": "alias-" + user}))
         return path
 
-    def read(self, override=None, *, switch_to=None):
+    def read(self, override=None, *, switch_to=None, phase="retrieval"):
         env = {} if override is None else {"DYNASTY_GM_CONFIG": str(override)}
         command = [sys.executable, "-B", "-c", READ_EMPTY]
         if switch_to is not None:
-            command.append(str(switch_to))
+            command.extend([str(switch_to), phase])
         return subprocess.run(command, cwd=self.root, env=env,
                               check=False, capture_output=True, text=True, timeout=10)
 
@@ -181,3 +190,13 @@ class SnapshotPathTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("symlinked", result.stderr)
         self.assertFalse((target / "sleeper").exists())
+
+    def test_profile_replaced_at_publication_cannot_receive_the_first_accounts_inbox(self):
+        config = self.config("current", "10")
+        replacement = self.config("replacement", "11").parent
+        result = self.read(config, switch_to=replacement, phase="publication")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("directory changed", result.stderr)
+        for name in ("previous", "current"):
+            self.assertFalse((self.root / name / "sleeper").exists())

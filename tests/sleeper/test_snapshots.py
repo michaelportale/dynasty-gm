@@ -20,12 +20,12 @@ def publish_with_pause(report, directory, ready, resume):
     from sleeper_local import snapshots
     write = snapshots._atomic_json
 
-    def pause_before_latest(path, payload):
-        if path.name == "latest.json":
+    def pause_before_latest(inbox, name, payload, **kwargs):
+        if name == "latest.json":
             ready.set()
             if not resume.wait(10):
                 raise TimeoutError("Timed out waiting for competing writer")
-        write(path, payload)
+        write(inbox, name, payload, **kwargs)
 
     with patch.object(snapshots, "_atomic_json", side_effect=pause_before_latest):
         snapshots.save_snapshot(report, directory)
@@ -124,15 +124,18 @@ class SnapshotTests(unittest.TestCase):
             self.module.save_snapshot(changed, self.directory)
         self.assertEqual((self.directory / "latest.json").read_bytes(), prior)
 
+    def fail_latest_replace(self):
+        real_replace = self.module.os.replace
+        def fail_latest(source, destination, **kwargs):
+            if Path(destination).name == "latest.json":
+                raise OSError("synthetic-secret")
+            return real_replace(source, destination, **kwargs)
+        return patch.object(self.module.os, "replace", side_effect=fail_latest)
+
     def test_atomic_replacement_failure_preserves_prior_latest(self):
         self.module.save_snapshot(self.report, self.directory)
         prior = (self.directory / "latest.json").read_bytes()
-        real_replace = self.module.os.replace
-        def fail_latest(source, destination):
-            if Path(destination).name == "latest.json":
-                raise OSError("synthetic-secret")
-            return real_replace(source, destination)
-        with patch.object(self.module.os, "replace", side_effect=fail_latest):
+        with self.fail_latest_replace():
             with self.assertRaises(self.module.ReaderError) as error:
                 self.module.save_snapshot(self.report, self.directory)
         self.assertNotIn("synthetic-secret", str(error.exception))
@@ -178,6 +181,117 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(len(retried["new"]), 3)
         self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 3)
         self.assertEqual(list(self.directory.glob(".pending-*")), [])
+
+    def test_profile_swap_under_lock_never_modifies_the_other_account(self):
+        for phase in ("after validation", "after history"):
+            with self.subTest(phase=phase):
+                root = Path(self.temporary.name) / phase
+                profile, other, moved = root / ".local", root / "other", root / "moved"
+                inbox = profile / "sleeper"
+                self.module.publish_snapshot(self.report, inbox)
+                original = (inbox / "latest.json").read_bytes()
+                foreign = other / "sleeper"
+                foreign.mkdir(parents=True)
+                (foreign / "latest.json").write_text(json.dumps(dict(self.report, userId="9")))
+                (foreign / ".lock").touch()
+                for folder in (other, foreign):
+                    folder.chmod(0o750)
+
+                def state(folder):
+                    return {p.relative_to(folder): (p.stat().st_mode, p.read_bytes() if p.is_file() else None)
+                            for p in [folder, *folder.rglob("*")]}
+
+                def switch_profile():
+                    profile.rename(moved)
+                    other.rename(profile)
+
+                diff, replace = self.module.proposal_diff, self.module.os.replace
+
+                def after_validation(*args):
+                    changes = diff(*args)
+                    if phase == "after validation":
+                        switch_profile()
+                    return changes
+
+                def after_history(source, destination, **kwargs):
+                    replace(source, destination, **kwargs)
+                    if phase == "after history" and Path(destination).name.startswith("snapshot-"):
+                        switch_profile()
+
+                before = state(other)
+                with (open(foreign / ".lock", "r+") as lock,
+                      patch.object(self.module, "proposal_diff", after_validation),
+                      patch.object(self.module.os, "replace", after_history)):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    with self.assertRaises(self.module.ReaderError):
+                        self.module.publish_snapshot(dict(self.report, offers=[]), inbox)
+                self.assertEqual(state(profile), before)
+                self.assertEqual((moved / "sleeper/latest.json").read_bytes(), original)
+                self.assertFalse(list((moved / "sleeper").glob(".pending-*")))
+
+    def test_inbox_swap_during_failed_replace_cleans_only_the_original_temp_file(self):
+        self.module.publish_snapshot(self.report, self.directory)
+        original = (self.directory / "latest.json").read_bytes()
+        moved = self.directory.with_name("moved")
+        replacement = self.directory.with_name("other")
+        replacement.mkdir()
+
+        def fail_after_swap(source, destination, **kwargs):
+            self.directory.rename(moved)
+            replacement.rename(self.directory)
+            (self.directory / Path(source).name).write_text("unrelated")
+            raise OSError("synthetic failure")
+
+        with patch.object(self.module.os, "replace", fail_after_swap):
+            with self.assertRaises(self.module.ReaderError):
+                self.module.publish_snapshot(self.report, self.directory)
+        self.assertFalse(list(moved.glob(".pending-*")))
+        self.assertEqual((moved / "latest.json").read_bytes(), original)
+        self.assertEqual([p.read_text() for p in self.directory.iterdir()], ["unrelated"])
+
+    def test_missing_storage_below_a_symlink_is_not_created(self):
+        target = Path(self.temporary.name) / "other"
+        target.mkdir()
+        self.directory.parent.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(self.module.ReaderError):
+            self.module.publish_snapshot(self.report, self.directory.parent / "missing" / "sleeper")
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_foreign_latest_replacing_validated_file_cannot_be_overwritten(self):
+        self.module.publish_snapshot(self.report, self.directory)
+        latest = self.directory / "latest.json"
+        other = self.directory.parent / "other.json"
+        foreign = json.dumps(dict(self.report, userId="9"))
+        other.write_text(foreign)
+        replace = self.module.os.replace
+
+        def swap_after_history(source, destination, **kwargs):
+            replace(source, destination, **kwargs)
+            if Path(destination).name.startswith("snapshot-"):
+                replace(other, latest)
+
+        with patch.object(self.module.os, "replace", swap_after_history):
+            with self.assertRaises(self.module.ReaderError):
+                self.module.publish_snapshot(self.report, self.directory)
+        self.assertEqual(latest.read_text(), foreign)
+        self.assertFalse(list(self.directory.glob(".pending-*")))
+
+    def test_replacing_lock_after_validation_stops_publication(self):
+        self.module.publish_snapshot(self.report, self.directory)
+        old = (self.directory / "latest.json").read_bytes()
+        diff = self.module.proposal_diff
+
+        def replace_lock(*args):
+            lock = self.directory / ".lock"
+            lock.rename(self.directory.parent / "old-lock")
+            lock.touch()
+            return diff(*args)
+
+        with patch.object(self.module, "proposal_diff", replace_lock):
+            with self.assertRaises(self.module.ReaderError):
+                self.module.publish_snapshot(dict(self.report, offers=[]), self.directory)
+        self.assertEqual((self.directory / "latest.json").read_bytes(), old)
+        self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 1)
 
     def test_symlinked_storage_refused(self):
         target = Path(self.temporary.name) / "elsewhere"

@@ -91,9 +91,7 @@ def _run(args):
     if len(trades) >= LIMIT:
         report["possiblyTruncated"] = True
         report["warnings"].append("The query limit was reached; the offer list may be truncated.")
-    if not config.directory_unchanged():
-        raise ReaderError("The league config directory changed during retrieval. Run offers again.")
-    report = publish_snapshot(report, SNAPSHOT_DIRECTORY)
+    report = publish_snapshot(report, SNAPSHOT_DIRECTORY, expected_parent=config.CONFIG_DIRECTORY_STAT)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:

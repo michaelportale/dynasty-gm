@@ -4,12 +4,22 @@ Default path: <repo>/.local/league.json. Override with DYNASTY_GM_CONFIG.
 See league.example.json for the expected shape. Nothing here is committed.
 """
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / ".local" / "league.json"
 CONFIG_PATH = Path(os.environ.get("DYNASTY_GM_CONFIG") or DEFAULT_PATH).absolute()
+
+
+@contextmanager
+def open_directory(path, *, dir_fd=None):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
 
 
 def _load():
@@ -19,8 +29,11 @@ def _load():
         # still keeps the inbox beside the link.
         parent_is_link = path.parent.is_symlink()
         directory = path.parent.resolve(strict=True)
-        identity = directory.stat()
-        data = json.loads((directory / path.name).read_text(encoding="utf-8"))
+        with open_directory(directory) as parent:
+            identity = os.fstat(parent)
+            descriptor = os.open(path.name, os.O_RDONLY, dir_fd=parent)
+            with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
     except FileNotFoundError:
         return None, path.parent, None, False
     except (OSError, RuntimeError, ValueError):
@@ -35,19 +48,12 @@ def _load():
     return data, directory, identity, parent_is_link
 
 
-_CONFIG, CONFIG_DIRECTORY, _DIRECTORY_STAT, PARENT_IS_LINK = _load()
+_CONFIG, CONFIG_DIRECTORY, CONFIG_DIRECTORY_STAT, PARENT_IS_LINK = _load()
 CONFIGURED = _CONFIG is not None
 LEAGUE_ID = _CONFIG["leagueId"] if CONFIGURED else None
 USER_ID = _CONFIG["userId"] if CONFIGURED else None
 ACCOUNT = _CONFIG["account"] if CONFIGURED else None
 MANAGER_NAMES = _CONFIG["managerNames"] if CONFIGURED else {}
-
-
-def directory_unchanged():
-    try:
-        return _DIRECTORY_STAT is not None and os.path.samestat(_DIRECTORY_STAT, CONFIG_DIRECTORY.stat())
-    except OSError:
-        return False
 
 
 def require():

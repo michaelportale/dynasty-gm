@@ -58,6 +58,7 @@ class ReaderCliCase(unittest.TestCase):
                 patch("sleeper_local.client.store_session"), \
                 patch("sleeper_local.client.urllib.request.build_opener", return_value=routes), \
                 patch.object(self.module, "SNAPSHOT_DIRECTORY", self.directory), \
+                patch.object(self.module.config, "CONFIG_DIRECTORY_STAT", self.directory.parent.stat()), \
                 patch.object(sys.stdin, "isatty", return_value=True), \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             result = self.module.main(args)
@@ -128,9 +129,9 @@ class CliTests(ReaderCliCase):
     def test_cli_reports_its_own_publication_when_latest_is_replaced_after_unlock(self):
         publish = self.module.publish_snapshot
 
-        def publish_then_refresh(report, directory):
-            first = publish(report, directory)
-            publish(dict(report, offers=[]), directory)
+        def publish_then_refresh(report, directory, **kwargs):
+            first = publish(report, directory, **kwargs)
+            publish(dict(report, offers=[]), directory, **kwargs)
             return first
 
         with patch.object(self.module, "publish_snapshot", side_effect=publish_then_refresh):
