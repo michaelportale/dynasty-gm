@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -506,4 +507,181 @@ test("a baseline with picks and unknown ages saves and reads back", async (t) =>
   const [saved] = readDecisions(scope, o);
   assert.deepEqual(saved?.baseline, baseline);
   assert.match(await reviewText(o), /Initial baseline \(market value only\): /);
+});
+
+test("a date horizon grades every decision at the end of that UTC day", async (t) => {
+  const o = { ...sandbox(t), now: new Date("2031-01-06T00:00:00Z") };
+  saveDecision(scope, input, o);
+  saveDecision(
+    scope,
+    { ...input, decidedAt: "2030-12-01T12:00:00Z", decision: "accept" },
+    o,
+  );
+  const cutoffs: string[] = [];
+  const source = {
+    asOf: (at: string) => {
+      cutoffs.push(at);
+      return Promise.resolve({
+        ...snapshot,
+        committedAt: "2031-01-05T23:59:59.999Z",
+      });
+    },
+    table: () => Promise.resolve(table({ date: "2031-01-05" })),
+  };
+  const rows = await reviewDecisions(scope, { until: "2031-01-05" }, source, o);
+  assert.deepEqual(cutoffs, [
+    "2031-01-05T23:59:59.999Z",
+    "2031-01-05T23:59:59.999Z",
+  ]);
+  assert.deepEqual(
+    rows.map((r) => [r.status, r.cutoff]),
+    [
+      ["graded", "2031-01-05T23:59:59.999Z"],
+      ["graded", "2031-01-05T23:59:59.999Z"],
+    ],
+  );
+
+  const late = await reviewDecisions(
+    scope,
+    { until: "2031-01-05" },
+    {
+      ...source,
+      asOf: () =>
+        Promise.resolve({
+          ...snapshot,
+          committedAt: "2031-01-06T00:00:00Z",
+        }),
+    },
+    o,
+  );
+  assert.ok(late.every((r) => r.status === "unavailable"));
+
+  const early = await reviewDecisions(scope, { until: "2031-01-05" }, source, {
+    ...o,
+    now: new Date("2031-01-05T23:59:59.998Z"),
+  });
+  assert.ok(
+    early.every(
+      (r) => r.status === "immature" && r.detail === "Horizon has not elapsed.",
+    ),
+  );
+});
+
+test("a decision made after the date is immature and says why", async (t) => {
+  const o = sandbox(t);
+  saveDecision(scope, input, o);
+  const [row] = await reviewDecisions(
+    scope,
+    { until: "2026-11-13" },
+    {
+      asOf: () => assert.fail("No market is read for a later decision."),
+      table: () => Promise.resolve(table()),
+    },
+    o,
+  );
+  assert.equal(row?.status, "immature");
+  assert.equal(row.detail, "Decided after the --until date.");
+});
+
+test("a date horizon needs a real calendar date", async (t) => {
+  const o = sandbox(t);
+  const source = {
+    asOf: () => Promise.resolve(undefined),
+    table: () => Promise.resolve(table()),
+  };
+  for (const until of ["2031-02-29", "2031-13-01", "2031-1-5", "soon", ""])
+    await assert.rejects(
+      reviewDecisions(scope, { until }, source, o),
+      /calendar date/,
+      until,
+    );
+});
+
+test("reads a decision saved before this change", async (t) => {
+  // Bytes written by the code as it was before hand-entered recording, kept
+  // literal so that a change to identity, checksum or schema shows up here.
+  const folder =
+    "136aa76d2b53def68403876ce4dd4d5a0752d68657247b16a8719d08c4754efc";
+  const id = "1bfb2737e1960bf6e03a0b9d49bb194cc66aaef708a15b4c2981d7f6c7b93625";
+  const stored = `{"checksum":"15f7bdb2f5173c7b339bc9783505db1f5ddc3b1540f9039fafeb34c428b89750","record":{"assessment":{"cuts":[],"status":"supported"},"baseline":{"basis":"market","confidence":"high","direction":"strong_accept","gets":[{"market":8000,"notes":[]}],"gives":[{"market":6000,"notes":[]}],"marketGet":8000,"marketGive":6000,"summary":"Strong accept: you get 8,000 for 6,000 at market value (+25%)."},"decidedAt":"2026-11-14T12:00:00.000Z","decision":"pass","market":{"asOf":"2026-11-13","format":"1qb","snapshot":{"committedAt":"2026-11-13T12:00:00.000Z","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},"observedAt":"2026-11-13T01:15:00Z","offerEvidence":{"assessment":"strong_accept","priceStatus":"stable"},"offerId":"41","outcome":"unknown","reason":"Keep a starting receiver.","retrievedAt":"2026-11-14T11:58:00Z","rosterEvidence":{"retrievedAt":"2026-11-14T12:00:00.000Z"},"scope":{"leagueId":"demo-league","rosterId":1,"userId":"demo-user"},"sides":[{"rosterId":1,"sends":[{"asset":{"kind":"player","playerId":"102"},"toRosterId":2}]},{"rosterId":2,"sends":[{"asset":{"kind":"player","playerId":"101"},"toRosterId":1}]}],"unresolvedFaab":[],"version":1}}`;
+  const o = sandbox(t);
+  mkdirSync(o.directory, { mode: 0o700 });
+  mkdirSync(join(o.directory, folder), { mode: 0o700 });
+  writeFileSync(join(o.directory, folder, id + ".json"), stored, {
+    mode: 0o600,
+  });
+  const [saved] = readDecisions(scope, o);
+  assert.equal(saved?.offerId, "41");
+  assert.deepEqual(saved.offerEvidence, {
+    assessment: "strong_accept",
+    priceStatus: "stable",
+  });
+  const text = await reviewText(o);
+  assert.match(text, /Offer 41 • pass/);
+  assert.match(text, /Initial baseline \(market value only\): strong_accept;/);
+  assert.deepEqual(
+    saveDecision(scope, { ...input, trade: { ...trade, id: "41" } }, o),
+    { id, created: false },
+  );
+});
+
+for (const [step, method, failing] of [
+  ["the directory sync", "fsyncSync", 2],
+  ["removing the temporary file", "unlinkSync", 1],
+] as const)
+  test(`says a decision may have been saved when ${step} fails`, (t) => {
+    const o = sandbox(t);
+    const real = fs[method] as (target: unknown) => void;
+    let calls = 0;
+    const mocked = t.mock.method(fs, method, (target: unknown) => {
+      if (++calls === failing)
+        throw Object.assign(new Error("Synthetic fault."), { code: "EIO" });
+      real(target);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(
+        () => saveDecision(scope, input, o),
+        (e) =>
+          e instanceof Error &&
+          // A code would turn the reason into the generic journal message.
+          !("code" in e) &&
+          e.message ===
+            "The decision may have been saved. Run the same command again to check. For a hand-entered trade, do it the same day.",
+      );
+    } finally {
+      mocked.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(saveDecision(scope, input, o).created, false);
+  });
+
+test("keeps the cause of a failure that happened before anything was saved", (t) => {
+  const o = sandbox(t);
+  const mocked = t.mock.method(fs, "fsyncSync", () => {
+    throw new Error("Synthetic fault.");
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(
+      () => saveDecision(scope, input, o),
+      /^Error: Synthetic fault/,
+    );
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(readDecisions(scope, o).length, 0);
+});
+
+test("review says a hand-entered record had no observed offer", async (t) => {
+  const o = sandbox(t);
+  saveDecision(
+    scope,
+    { ...input, observedAt: null, offerEvidence: { source: "hand-entered" } },
+    o,
+  );
+  const text = await reviewText(o);
+  assert.match(text, /^Hand-entered; no offer was observed\.$/m);
+  assert.doesNotMatch(text, /Recorded observation|retrieval time/);
 });

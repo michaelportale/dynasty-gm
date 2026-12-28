@@ -1,11 +1,23 @@
 import { join } from "node:path";
 import { getLiveWeek, renderRecon } from "./commands/recon.ts";
 import { backtest } from "./commands/backtest.ts";
+import { prices } from "./commands/prices.ts";
 import { parseCommand, USAGE } from "./commands/options.ts";
 import { CliError, journalError, parseAssets } from "./commands/input.ts";
 export { CliError, parseAssets } from "./commands/input.ts";
 import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
 import { observedOffers } from "./commands/observed-offers.ts";
+import { recordedLine, tryRecord } from "./commands/record-decision.ts";
+import {
+  buildAnswer,
+  type AnswerEnvelope,
+  type AnswerFacts,
+  type Recorded,
+  type TradeAnswer,
+  type WeeklyPoints,
+} from "./analysis/trade-answer.ts";
+import { loadSeasonPoints } from "./analysis/weekly-points.ts";
+import { loadLeaguePrices } from "./analysis/league-price.ts";
 import {
   resolveOwnership,
   loadProposalInventory,
@@ -24,9 +36,13 @@ import { isEntry } from "./entry.ts";
 import type { Asset, Trade } from "./domain/types.ts";
 import { NetworkError, type Fetch } from "./net.ts";
 import { TradeDataError } from "./sleeper/history.ts";
-import { hasCompleteRosters, SleeperPublic } from "./sleeper/public.ts";
+import {
+  hasCompleteRosters,
+  SleeperPublic,
+  type SleeperLeague,
+} from "./sleeper/public.ts";
 import { ValueDataError } from "./values/csv.ts";
-import { ATTRIBUTION, type ValueFormat } from "./values/dynastyprocess.ts";
+import { ATTRIBUTION, formatForLineup } from "./values/dynastyprocess.ts";
 import { ValueSource } from "./values/source.ts";
 export interface CliDeps {
   readonly fetch?: Fetch;
@@ -49,6 +65,26 @@ function accountRoster(
     );
   return mine[0].roster_id;
 }
+/** The calendar date where this runs, YYYY-MM-DD. */
+function localDate(time: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(time.getFullYear())}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
+}
+async function weeklyPoints(
+  api: SleeperPublic,
+  league: SleeperLeague,
+): Promise<WeeklyPoints> {
+  try {
+    return { points: await loadSeasonPoints(api, league) };
+  } catch (e) {
+    if (!(e instanceof NetworkError)) throw e;
+    return {
+      points: undefined,
+      issue: "Weekly matchups could not be read. Retry later.",
+    };
+  }
+}
+
 export async function main(
   argv: readonly string[],
   deps: CliDeps = {},
@@ -58,10 +94,12 @@ export async function main(
     ((line: string) => {
       console.log(line);
     });
+  // Read before parsing, so that an argument error is JSON too.
+  const json = argv.some((a) => a === "--json" || a.startsWith("--json="));
   try {
     const parsed = parseCommand(argv, out);
     if (parsed.exit !== undefined) return parsed.exit;
-    const { command, flags, recording, days, round } = parsed;
+    const { command, flags, recording, horizon, round } = parsed;
     const now = deps.now ?? (() => new Date());
     const path = configPath(deps.env);
     const config = requireLeagueConfig(path);
@@ -147,12 +185,12 @@ export async function main(
       try {
         const rows = await reviewDecisions(
           { leagueId: config.leagueId, userId: config.userId, rosterId },
-          days,
+          horizon,
           source,
           journalOptions,
         );
         out(
-          `Decision review at ${String(days)} days · ${String(rows.length)} recorded decision(s)`,
+          `Decision review at ${typeof horizon === "number" ? `${String(horizon)} days` : `the end of ${horizon.until} UTC`} · ${String(rows.length)} recorded decision(s)`,
         );
         renderDecisionReview(rows).forEach(out);
       } catch (e) {
@@ -161,10 +199,7 @@ export async function main(
       return 0;
     }
     const league = await api.league(config.leagueId);
-    const quarterbacks = league.roster_positions.filter(
-      (slot) => slot === "QB" || slot === "SUPER_FLEX",
-    ).length;
-    const valueFormat: ValueFormat = quarterbacks > 1 ? "2qb" : "1qb";
+    const valueFormat = formatForLineup(league.roster_positions);
     const latest = await source.asOf(nowTime);
     if (latest === undefined) {
       throw new CliError("The value source has no published snapshots.");
@@ -181,6 +216,19 @@ export async function main(
         nowTime,
         flags["pick-history"] ?? false,
         join(directory, "track-record.json"),
+        out,
+      );
+      return 0;
+    }
+
+    if (command === "prices") {
+      await prices(
+        api,
+        config.leagueId,
+        source,
+        valueFormat,
+        nowTime,
+        join(directory, "league-prices.json"),
         out,
       );
       return 0;
@@ -221,8 +269,36 @@ export async function main(
       myRosterId,
       trackRecord,
     );
+    // Read once, and only for JSON: the text report shows neither.
+    const facts: AnswerFacts | undefined = json
+      ? {
+          ...(await weeklyPoints(api, league)),
+          prices: loadLeaguePrices(
+            join(directory, "league-prices.json"),
+            { scope: trackRecordScope(config.leagueId), format: valueFormat },
+            now(),
+          ),
+        }
+      : undefined;
+    const answers: TradeAnswer[] = [];
+    // In JSON mode the document is the only thing printed.
+    const text = json ? () => undefined : out;
+    const print = (
+      rest: Pick<
+        AnswerEnvelope,
+        "snapshot" | "problems" | "notes" | "recorded"
+      >,
+    ) => {
+      const envelope: AnswerEnvelope = {
+        version: 1,
+        evaluatedAt: nowTime,
+        answers,
+        ...rest,
+      };
+      out(JSON.stringify(envelope));
+    };
     if (flags.offers || flags.offer) {
-      await observedOffers({
+      const observed = await observedOffers({
         snapshotPath: join(directory, "sleeper", "latest.json"),
         config,
         context,
@@ -236,14 +312,21 @@ export async function main(
         inventoryFor,
         applyProposal,
         journalOptions,
-        out,
+        out: text,
+        ...(facts && {
+          answering: {
+            ...facts,
+            collect: (answer: TradeAnswer) => answers.push(answer),
+          },
+        }),
       });
-      return 0;
+      if (json) print(observed);
+      return observed.recorded?.status === "failed" ? 1 : 0;
     }
-    if (flags.give === undefined || flags.get === undefined)
-      throw new CliError(
-        `Give both --give and --get, or use --offers.\n\n${USAGE}`,
-      );
+    if (flags.give === undefined || flags.get === undefined) {
+      const problem = "Give both --give and --get, or use --offers.";
+      throw new CliError(json ? problem : `${problem}\n\n${USAGE}`);
+    }
     const gives = parseAssets(flags.give, values, myRosterId);
     // Zero is a temporary marker for an unspecified original roster until a counterparty is resolved.
     const preliminary = parseAssets(flags.get, values, 0);
@@ -263,6 +346,11 @@ export async function main(
       throw new CliError(
         "Specify --with <roster ID> for an ambiguous counterparty.",
       );
+    // Without --with the other team came from what you would get.
+    if (flags.with === undefined && other === myRosterId)
+      throw new CliError(
+        "You already own what you would get. Check the sides, or name the other team with --with.",
+      );
     if (other === myRosterId || !rosters.some((r) => r.roster_id === other))
       throw new CliError("--with must be another roster ID in this league.");
     const gets = parseAssets(flags.get, values, other);
@@ -281,15 +369,66 @@ export async function main(
         },
       ],
     };
-    const report = applyProposal(
-      trade,
-      inventory,
-      context,
-      flags.hypothetical ? ["Explicit hypothetical estimate."] : [],
-      flags.cut,
-    );
-    ["Proposed trade", ...report.lines, ATTRIBUTION].forEach(out);
-    return report.validity.status === "impossible" && !flags.hypothetical
+    const holds = flags.hypothetical ? ["Explicit hypothetical estimate."] : [];
+    const report = applyProposal(trade, inventory, context, holds, flags.cut);
+    ["Proposed trade", ...report.lines].forEach(text);
+    let answer: TradeAnswer | undefined;
+    if (facts) {
+      answer = buildAnswer({
+        trade,
+        inventory,
+        context,
+        report,
+        ...facts,
+        league,
+        roster: rosters.find((r) => r.roster_id === myRosterId),
+        offer: null,
+        holds,
+        sketch: flags.hypothetical ?? false,
+        ruleNotes: config.ruleNotes ?? [],
+      });
+      answers.push(answer);
+    }
+    let recorded: Recorded | null = null;
+    if (recording) {
+      recorded = report.actionable
+        ? tryRecord({
+            config,
+            rosterId: myRosterId,
+            // Dated, so that a later second look is its own record. The date
+            // is local: a UTC day can turn over in the manager's evening.
+            trade: { ...trade, id: `manual-${localDate(new Date(nowTime))}` },
+            observedAt: null,
+            decidedAt: nowTime,
+            decision: recording.decision,
+            reason: recording.reason,
+            report,
+            values,
+            latest,
+            valueFormat,
+            league,
+            rosters,
+            inventory,
+            offerFacts: { source: "hand-entered" },
+            answer,
+            journalOptions,
+          })
+        : {
+            status: "failed",
+            reason: `Did not record: ownership is not verified. ${report.validity.reasons.join(" ")}`,
+          };
+      text(recordedLine(recorded));
+    }
+    text(ATTRIBUTION);
+    if (json)
+      print({
+        snapshot: null,
+        problems: [],
+        notes: [ATTRIBUTION],
+        recorded,
+      });
+    return recorded?.status === "failed" ||
+      (report.validity.status === "impossible" && !flags.hypothetical)
       ? 1
       : 0;
   } catch (error) {
@@ -305,7 +444,11 @@ export async function main(
         typeof error.code === "string" &&
         error.code.startsWith("ERR_PARSE_ARGS"))
     ) {
-      out(error.message);
+      out(
+        json
+          ? JSON.stringify({ version: 1, error: error.message })
+          : error.message,
+      );
       return 1;
     }
     throw error;

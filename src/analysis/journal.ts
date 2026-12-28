@@ -295,20 +295,35 @@ function total(
 }
 export async function reviewDecisions(
   scope: Scope,
-  days: number,
+  /** Days after each decision, or one date that every decision is graded at. */
+  horizon: number | { until: string },
   source: Pick<ValueSource, "asOf" | "table">,
   options: Options = {},
 ): Promise<ReviewRow[]> {
-  if (!Number.isSafeInteger(days) || days < 1)
-    throw new Error("Review days must be a positive whole number.");
+  if (typeof horizon === "number") {
+    if (!Number.isSafeInteger(horizon) || horizon < 1)
+      throw new Error("Review days must be a positive whole number.");
+  } else if (!z.iso.date().safeParse(horizon.until).success)
+    throw new Error("The review date must be a calendar date, YYYY-MM-DD.");
   const now = options.now ?? new Date(),
     rows: ReviewRow[] = [];
   for (const record of readDecisions(scope, { ...options, now })) {
-    const time = Date.parse(record.decidedAt) + days * DAY;
+    const time =
+      typeof horizon === "number"
+        ? Date.parse(record.decidedAt) + horizon * DAY
+        : Date.parse(horizon.until + "T23:59:59.999Z");
     if (!Number.isFinite(new Date(time).getTime()))
       throw new Error("Review horizon exceeds the supported date range.");
     const cutoff = new Date(time).toISOString();
     const base = { record, cutoff };
+    if (Date.parse(record.decidedAt) > time) {
+      rows.push({
+        ...base,
+        status: "immature",
+        detail: "Decided after the --until date.",
+      });
+      continue;
+    }
     if (time > now.getTime()) {
       rows.push({
         ...base,
@@ -433,15 +448,18 @@ function initialBaseline(r: Entry): string {
       : "included the old age and need adjustments";
   return `Initial baseline (${basis}): ${r.baseline.direction}; market receive ${String(r.baseline.marketGet)}, give ${String(r.baseline.marketGive)}. ${r.baseline.summary}`;
 }
+const handEntered = z.object({ source: z.literal("hand-entered") });
 export function renderDecisionReview(rows: readonly ReviewRow[]): string[] {
   if (!rows.length)
     return ["No saved decisions for this league, account and roster."];
   return rows.flatMap((r) => [
     `Offer ${r.record.offerId} • ${r.record.decision} on ${r.record.decidedAt} • cutoff ${r.cutoff} • ${r.grade ?? r.status}. ${r.detail} Actual outcome unknown.`,
     `Reason: ${r.record.reason}`,
-    r.record.retrievedAt
-      ? `Source observation ${r.record.observedAt ?? "unavailable"}, retrieved ${r.record.retrievedAt}.`
-      : `Recorded observation ${r.record.observedAt ?? "unavailable"}. Separate retrieval time unavailable.`,
+    handEntered.safeParse(r.record.offerEvidence).success
+      ? "Hand-entered; no offer was observed."
+      : r.record.retrievedAt
+        ? `Source observation ${r.record.observedAt ?? "unavailable"}, retrieved ${r.record.retrievedAt}.`
+        : `Recorded observation ${r.record.observedAt ?? "unavailable"}. Separate retrieval time unavailable.`,
     `Initial market: DynastyProcess ${r.record.market.format} • player quotes ${r.record.market.asOf}${r.record.assessment?.picksAsOf ? ", pick quotes " + r.record.assessment.picksAsOf : ""} (${r.record.market.snapshot.sha}).`,
     initialBaseline(r.record),
     ...(r.record.assessment?.cuts.length

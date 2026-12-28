@@ -2,6 +2,77 @@
 
 Newest first.
 
+## 2026-12-28 - Give the real reason in a trade answer
+- Why: a final review found caveats in `evaluate --json` that were missing or gave the wrong cause, and a second look the next day that was refused.
+- A caveat names each pick without a settled slot and how the market total prices it, with or without a saved league price. When values are over 14 days old, a caveat gives their dates and ages in place of the general "does not establish one direction". A `--hypothetical` sketch gets its own reason.
+- A hand-entered decision is filed under the local date, not the UTC one, so an evening decision and a new look the next morning are two records. `decidedAt` stays in UTC. The "may have been saved" message says to rerun a hand-entered trade the same day.
+- Weekly points name the season they came from when a player has too few games, separate that from an unknown position, and skip the week in progress in the previous league too.
+- Unlisted players read `player:<ID>` in the caveats and weekly points, and a missing `--give` or `--get` is one sentence under `--json`. No verdict, total or other text output changes.
+
+## 2026-12-28 - Name who weekly points did not count
+- Why: review found that an answer could ignore a likely starter, and that the guide and one error could mislead an agent.
+- A caveat names the rostered players left out of both lineups for too few games or no known position.
+- A hand-entered trade whose "get" side is already yours no longer blames `--with` when none was given.
+- The agent guide explains `leftOut`, `missing`, a `null` owner, the `even` grade, that `--cut` only simulates, and a conflicting reason under `failed`.
+
+## 2026-12-28 - Add the agent guide for trade answers
+- Why: an agent with no knowledge of this repository has to run the evaluator and repeat its answer without adding facts.
+- `docs/agent-guide.md` covers the commands, the document's fields, the reply order, recording a decision and what stays private.
+- `AGENTS.md` points to it, and the README's status and next steps mention it. The `.gitignore` docs allowlist names it.
+
+## 2026-12-28 - Tighten what an agent can misread
+- Why: an agent repeats `evaluate --json` as fact, and a few outputs could be read as saying more than was known.
+- A requested decision is now saved after every offer is evaluated, so an error cannot be reported for a record that exists. Text output and line order are unchanged.
+- When publishing fails after the record is in place, the reason says it may have been saved and to run the same command again.
+- A caveat names the season when weekly points come from an earlier one. The cut caveat mentions weekly points only when there are some.
+- `review` says a hand-entered record had no observed offer. The `--json` usage line calls `node` directly.
+
+## 2026-12-28 - Record hand-entered trades and review by date
+- Why: a trade discussed by text could not be recorded, and review had no season-end date.
+- `evaluate --give ... --get ... --decision ... --reason ...` saves a record marked hand-entered under `manual-<date>`, when ownership is verified. No offer time or status is invented.
+- `evaluate --json` has a new `recorded` field that replaces the "Saved decision" note. A failed save, including an unverified offer or a conflicting reason, now keeps the answers and exits 1. Text output for observed offers is unchanged.
+- With `--json` the printed answer is stored with the record. `review --until <date>` grades every decision at the end of that UTC day.
+- The record stays version 1 and existing records keep their identity.
+
+## 2026-12-28 - Say what the league price did not measure
+- Why: a factor held at 1 read as an exact measurement, and a fit that stops at only one end of the model's range would go unflagged, because the penalty centres the factors and one strong premium can reach one end alone.
+- `npm run prices` saves the categories whose fit stopped at a limit and marks them in its table. A file saved without that list is rejected, so run `npm run prices` again. The rule, fit, factors and pass test are unchanged.
+- Caveats now name factors never fitted and say an unsettled pick's league price assumes a slot. Unpriced assets are named with their key, so two alike can be told apart.
+
+## 2026-12-28 - Show the league price beside market value in --json
+- Why: an agent answering about an offer could not see what the saved league price says about it.
+- Each `evaluate --json` answer now has `leaguePrice`: the totals at this league's factors, "generic" when the test showed no difference, or "unavailable" with the reason. An unpriced asset gives no league price instead of counting as zero.
+- A stale file, and a factor at the model's limit, are named in the caveats. The verdict, market totals and text output are unchanged.
+
+## 2026-12-28 - Leave other formats and repeated records out of the league price
+- Why: a season played in 1QB prices quarterbacks differently from a superflex one, and a repeated trade record could survive its own undo.
+- `npm run prices` now reads each season's format from its own lineup slots, leaves out seasons that differ, and counts each transaction once. It prints how many completed trades were left out and why.
+- A failed save now says that an earlier saved result remains and may still be used. The pass rule and the backtest are unchanged.
+
+## 2026-12-28 - Test whether the league pays differently from the market
+- Why: an offer can look fair at market value while the league pays more or less for a position or a pick round.
+- `npm run prices` fits one factor per category on the oldest 70% of completed trades and tests it on the rest. [ADR 0005](adr/0005-league-price-rule.md) fixed the rule before any real run.
+- An interval above zero was not enough. In invented leagues with no premium it passed up to 35% of the time, so the improvement must also be at least 10% of the unfactored gap. That cut false passes to at most 1.8% in the simulated leagues, and it also misses most real premiums. A failure means "not shown".
+- The result is saved privately beside the config. `evaluate` does not read it yet, and no verdict changes.
+
+## 2026-12-28 - Say when a JSON total includes a cut, and when an offer is unreadable
+- Why: with `--cut` the give total and margin included a player the answer never named, and `--offer <ID> --json` called a malformed offer missing.
+- A caveat now names the cut players. A requested malformed offer returns no answer and one problem; recording it still fails. Text output is unchanged.
+
+## 2026-12-28 - Return one structured trade answer with --json
+- Why: an agent consuming the evaluator had to parse report text to learn who owns what, whether there is a verdict and why.
+- `evaluate --json` prints one versioned document with ownership, market totals, the weekly-points change, caveats and the text report. Unreadable offers are listed as problems, cross-offer notices as notes, and errors are JSON too.
+- The league config accepts optional `ruleNotes`, shown as caveats from the league's season on. Text output is unchanged and reads no matchups.
+
+## 2026-12-28 - Use last season until four weeks are scored
+- Why: with one to three scored weeks no player has 4 games, so the comparison was unavailable for the first month of every season.
+- Weekly points now read the previous season until the current one has 4 scored weeks, and keep the short current season only when there is nothing earlier. One unreadable player score no longer drops the rest of its row.
+
+## 2026-12-28 - Compare weekly starting points before and after a trade
+- Why: market value alone misses a trade that moves one star into two players who start for fewer points.
+- A new module averages each player's points in the league's own scoring over completed weeks, or last season's before any are played, and compares the best starting lineup before and after. It is not wired into the CLI yet.
+- Sleeper does not separate a zero from a bye or an absence, so zeros are not games. A traded or cut player with fewer than 4 games or no listed position gives no number.
+
 ## 2026-12-27 - Preserve the change summary after a successful save
 - Once the reader replaces `latest.json`, it returns the saved report even if the profile moves or closing the inbox fails. In those cases the CLI warns on stderr and omits the path. The first run shows the changes before a retry advances the baseline again.
 

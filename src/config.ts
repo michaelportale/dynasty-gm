@@ -20,6 +20,13 @@ export interface LeagueConfig {
   readonly account: string;
   /** Lowercased Sleeper display name to the name shown in reports. */
   readonly managerNames: ReadonlyMap<string, string>;
+  /** Rule changes the reader of an answer should weigh; absent when none. */
+  readonly ruleNotes?: readonly RuleNote[] | undefined;
+}
+
+export interface RuleNote {
+  readonly season: number;
+  readonly note: string;
 }
 
 /** Safe, application-authored messages only; never echoes file contents. */
@@ -63,6 +70,9 @@ const LeagueConfigFile = z.object({
   userId: nonBlank,
   account: nonBlank,
   managerNames: ManagerNames.optional(),
+  ruleNotes: z
+    .array(z.object({ season: z.number().int().positive(), note: nonBlank }))
+    .optional(),
 });
 
 export function configPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -100,13 +110,13 @@ export function loadLeagueConfig(
   if (!result.success) {
     const key = result.error.issues[0]?.path[0];
     throw new ConfigError(
-      key === "managerNames"
-        ? `League config at ${path} has an invalid 'managerNames'.`
+      key === "managerNames" || key === "ruleNotes"
+        ? `League config at ${path} has an invalid '${key}'.`
         : `League config at ${path} is missing '${typeof key === "string" ? key : "leagueId"}'.`,
     );
   }
 
-  const { leagueId, userId, account, managerNames } = result.data;
+  const { leagueId, userId, account, managerNames, ruleNotes } = result.data;
   return {
     leagueId,
     userId,
@@ -117,6 +127,7 @@ export function loadLeagueConfig(
         name,
       ]),
     ),
+    ...(ruleNotes && { ruleNotes }),
   };
 }
 

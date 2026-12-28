@@ -500,6 +500,10 @@ describe("loadLeagueHistory", () => {
         [PREVIOUS, 2025],
       ],
     );
+    assert.deepEqual(
+      history.lineupByLeague?.get(PREVIOUS),
+      league(PREVIOUS, "2025", null).roster_positions,
+    );
     assert.equal(
       fetchImpl.calls.includes(`${ROOT}/league/${LEAGUE}/winners_bracket`),
       false,

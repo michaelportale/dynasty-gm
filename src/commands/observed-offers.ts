@@ -1,9 +1,14 @@
 import { format, type EvaluationContext } from "../analysis/evaluator.ts";
 import {
+  buildAnswer,
+  type AnswerFacts,
+  type Recorded,
+  type TradeAnswer,
+} from "../analysis/trade-answer.ts";
+import {
   compareIncoming,
   type ComparableBid,
 } from "../analysis/competing-offers.ts";
-import { saveDecision } from "../analysis/journal.ts";
 import { assetKey, type ProposalInventory } from "../analysis/validity.ts";
 import type { Asset } from "../domain/types.ts";
 import {
@@ -19,9 +24,14 @@ import { ATTRIBUTION, type ValueFormat } from "../values/dynastyprocess.ts";
 import type { Snapshot } from "../values/source.ts";
 import type { SleeperRoster, SleeperLeague } from "../sleeper/public.ts";
 import type { LeagueConfig } from "../config.ts";
-import { CliError, journalError } from "./input.ts";
+import { CliError } from "./input.ts";
 import type { ParsedCommand } from "./options.ts";
 import type { EvaluateProposal } from "./evaluate-proposal.ts";
+import {
+  recordedLine,
+  tryRecord,
+  type RecordInput,
+} from "./record-decision.ts";
 function offerTerms(o: ReaderOffer) {
   const terms = (items: ReaderOffer["sends"]) =>
     items.map((a) => ({
@@ -57,6 +67,8 @@ interface ObservedOptions {
   applyProposal: EvaluateProposal;
   journalOptions: { now: Date; directory?: string };
   out: (line: string) => void;
+  /** Present in JSON mode: what each answer needs, and where it goes. */
+  answering?: AnswerFacts & { collect: (answer: TradeAnswer) => void };
 }
 export async function observedOffers({
   snapshotPath,
@@ -72,9 +84,19 @@ export async function observedOffers({
   inventoryFor,
   applyProposal,
   journalOptions,
-  out,
+  out: write,
+  answering,
 }: ObservedOptions) {
   const { rosterId: myRosterId, values } = context;
+  // The decision is saved only after everything that can throw, so that an
+  // error is never reported for a record that exists. Lines that follow the
+  // saved decision's place in the text are held until then.
+  let pending: RecordInput | undefined;
+  const held: string[] = [];
+  const out = (line: string) => {
+    if (pending) held.push(line);
+    else write(line);
+  };
   const snapshot = readOfferSnapshot(snapshotPath);
   if (
     snapshot.leagueId !== config.leagueId ||
@@ -92,16 +114,39 @@ export async function observedOffers({
   if (timeIssue) out(timeIssue);
   if (snapshot.possiblyTruncated)
     out("Warning: the reader may not have seen every offer.");
-  if (snapshot.malformed)
-    out(
-      `Skipped ${String(snapshot.malformed)} malformed offer(s). Refresh the reader.`,
-    );
+  const skipped = snapshot.malformed
+    ? `Skipped ${String(snapshot.malformed)} malformed offer(s). Refresh the reader.`
+    : undefined;
+  if (skipped) out(skipped);
   for (const warning of snapshot.warnings) out("Warning: " + warning);
+  const problems = snapshot.malformedIds
+    .filter((id) => flags.offer === undefined || id === flags.offer)
+    .map((offerId) => ({
+      offerId,
+      reason: "Malformed offer row. Refresh the reader.",
+    }));
+  const problem = (offerId: string, reason: string) => {
+    out(reason);
+    if (!problems.some((p) => p.offerId === offerId && p.reason === reason))
+      problems.push({ offerId, reason });
+  };
+  const notes: string[] = [];
+  const note = (line: string) => {
+    notes.push(line);
+    out(line);
+  };
   const bids: ComparableBid[] = [];
   const commitments: { id: string; direction: string; keys: string[] }[] = [];
-  let recorded = false;
+  let recorded: Recorded | null = null;
+  // A malformed row is present but unreadable, so a JSON reader gets it as a
+  // problem and is not told the offer is gone. Nothing can be recorded for it.
+  const unreadable =
+    answering !== undefined &&
+    !recording &&
+    snapshot.malformedIds.includes(flags.offer ?? "");
   if (
     flags.offer &&
+    !unreadable &&
     !snapshot.offers.some((o) => o.transactionId === flags.offer)
   )
     throw new CliError("Requested offer was not found in the snapshot.");
@@ -113,12 +158,16 @@ export async function observedOffers({
         `[${offer.direction.toUpperCase()}] ${offer.partner} · offer ${offer.transactionId}`,
       );
     if (snapshot.duplicateIds.has(offer.transactionId)) {
-      if (selected) out("Duplicate transaction ID. Refresh the reader.");
+      if (selected)
+        problem(
+          offer.transactionId,
+          "Duplicate transaction ID. Refresh the reader.",
+        );
       continue;
     }
     const trade = fromOffer(offer, myRosterId, config.leagueId, nowTime);
     if (typeof trade === "string") {
-      if (selected) out(trade);
+      if (selected) problem(offer.transactionId, trade);
       continue;
     }
     const assets = [...offer.sends, ...offer.receives];
@@ -161,7 +210,33 @@ export async function observedOffers({
         ? flags.cut
         : undefined,
     );
-    if (selected) report.lines.forEach(out);
+    let answer: TradeAnswer | undefined;
+    if (selected) {
+      report.lines.forEach(out);
+      if (answering) {
+        answer = buildAnswer({
+          trade,
+          inventory,
+          context: offerContext,
+          report,
+          points: answering.points,
+          ...(answering.issue && { issue: answering.issue }),
+          prices: answering.prices,
+          league,
+          roster: rosters.find((r) => r.roster_id === myRosterId),
+          offer: {
+            id: offer.transactionId,
+            direction: offer.direction,
+            partner: offer.partner,
+            observedAt: offer.observedAt ?? null,
+            retrievedAt,
+          },
+          holds: warnings,
+          ruleNotes: config.ruleNotes ?? [],
+        });
+        answering.collect(answer);
+      }
+    }
     if (
       offer.direction !== "incoming" &&
       !timeIssue &&
@@ -175,69 +250,34 @@ export async function observedOffers({
       });
     }
     if (offer.transactionId === recording?.id && report.actionable) {
-      try {
-        const receipt = saveDecision(
-          {
-            leagueId: config.leagueId,
-            userId: config.userId,
-            rosterId: myRosterId,
-          },
-          {
-            trade,
-            observedAt: offer.observedAt ?? null,
-            retrievedAt,
-            decidedAt: nowTime,
-            decision: recording.decision,
-            reason: recording.reason,
-            unresolvedFaab: [],
-            assessment: {
-              status: report.supported ? "supported" : "withheld",
-              cuts: report.cuts,
-              ...(values.picksAsOf && { picksAsOf: values.picksAsOf }),
-            },
-            baseline: report.score,
-            market: {
-              snapshot: latest,
-              format: valueFormat,
-              asOf: values.asOf,
-            },
-            rosterEvidence: {
-              retrievedAt: nowTime,
-              rosterPositions: league.roster_positions,
-              rosters: rosters.map(({ roster_id, players, reserve, taxi }) => ({
-                roster_id,
-                players: players ?? null,
-                reserve: reserve ?? null,
-                taxi: taxi ?? null,
-              })),
-              tradedPicks: inventory.tradedPicks ?? null,
-            },
-            offerEvidence: {
-              offer: offerTerms(offer),
-              snapshotRetrievedAt: snapshot.retrievedAt,
-              truncated: snapshot.possiblyTruncated,
-              warningCount: snapshot.warnings.length,
-              priceStatus: report.sensitivity.status,
-              assessment: report.supported
-                ? report.score.direction
-                : "withheld",
-              sensitivity: report.sensitivity.lines,
-              alternatives: snapshot.offers
-                .filter((o) => o.transactionId !== offer.transactionId)
-                .map(offerTerms),
-            },
-          },
-          journalOptions,
-        );
-        out(
-          receipt.created
-            ? "Saved decision to your private journal."
-            : "Already recorded this decision.",
-        );
-        recorded = true;
-      } catch (e) {
-        throw journalError(e);
-      }
+      pending = {
+        config,
+        rosterId: myRosterId,
+        trade,
+        observedAt: offer.observedAt ?? null,
+        retrievedAt,
+        decidedAt: nowTime,
+        decision: recording.decision,
+        reason: recording.reason,
+        report,
+        values,
+        latest,
+        valueFormat,
+        league,
+        rosters,
+        inventory,
+        offerFacts: {
+          offer: offerTerms(offer),
+          snapshotRetrievedAt: snapshot.retrievedAt,
+          truncated: snapshot.possiblyTruncated,
+          warningCount: snapshot.warnings.length,
+          alternatives: snapshot.offers
+            .filter((o) => o.transactionId !== offer.transactionId)
+            .map(offerTerms),
+        },
+        answer,
+        journalOptions,
+      };
     }
     if (report.actionable) {
       const send = trade.sides[0].sends.map((t) => t.asset);
@@ -257,11 +297,13 @@ export async function observedOffers({
       });
     }
   }
-  if (recording && !recorded)
-    throw new CliError(
-      "Did not record: requested offer was not found or its terms/availability could not be verified.",
-    );
-  compareIncoming(bids, values.asOf, flags.offer).forEach(out);
+  if (recording && !pending) {
+    const reason =
+      "Did not record: requested offer was not found or its terms/availability could not be verified.";
+    if (!answering) throw new CliError(reason);
+    recorded = { status: "failed", reason };
+  }
+  compareIncoming(bids, values.asOf, flags.offer).forEach(note);
   const displayed = flags.offer
     ? bids.filter((b) => b.id === flags.offer)
     : bids;
@@ -270,9 +312,32 @@ export async function observedOffers({
       b.sends.some((a) => commitment.keys.includes(a.key)),
     );
     if (affected.length)
-      out(
+      note(
         `Revisit ${commitment.direction} offer ${commitment.id}: it uses an asset also sent by incoming offer(s) ${affected.map((b) => b.id).join(", ")}. Check availability.`,
       );
   }
-  out(ATTRIBUTION);
+  note(ATTRIBUTION);
+  if (pending) {
+    recorded = tryRecord(pending);
+    // Text stops at the decision's place. A JSON reader still gets the answers.
+    if (recorded.status === "failed" && !answering)
+      throw new CliError(recorded.reason);
+    write(recordedLine(recorded));
+    for (const line of held) write(line);
+  }
+  return {
+    snapshot: {
+      retrievedAt: snapshot.retrievedAt,
+      total: snapshot.total,
+      possiblyTruncated: snapshot.possiblyTruncated,
+      warnings: [
+        ...(timeIssue ? [timeIssue] : []),
+        ...(skipped ? [skipped] : []),
+        ...snapshot.warnings,
+      ],
+    },
+    problems,
+    notes,
+    recorded,
+  };
 }

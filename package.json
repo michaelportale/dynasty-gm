@@ -15,6 +15,7 @@
     "recon": "node src/cli.ts recon",
     "review": "node src/cli.ts review",
     "backtest": "node src/cli.ts backtest",
+    "prices": "node src/cli.ts prices",
     "redraft": "node src/offline.ts redraft",
     "learn": "node src/offline.ts learn",
     "demo": "node scripts/demo/preview.mts"

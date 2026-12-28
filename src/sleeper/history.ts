@@ -68,6 +68,8 @@ export interface LeagueHistory {
   readonly finishes: ReadonlyMap<number, SeasonFinish>;
   /** The season each league ID in the chain belongs to. */
   readonly seasonByLeague: ReadonlyMap<string, number>;
+  /** Each season's own lineup slots, by league ID. */
+  readonly lineupByLeague?: ReadonlyMap<string, readonly string[]>;
 }
 
 export function seasonFinish(
@@ -237,12 +239,14 @@ export async function loadLeagueHistory(
   const attributionDrafts = new Map<number, AttributionDraft[]>();
   const finishes = new Map<number, SeasonFinish>();
   const seasonByLeague = new Map<string, number>();
+  const lineupByLeague = new Map<string, readonly string[]>();
   let id: string | undefined = leagueId;
   while (id !== undefined && seasons.length < MAX_SEASONS) {
     const current: string = id;
     const league = await api.league(current);
     seasons.push(Number(league.season));
     seasonByLeague.set(current, Number(league.season));
+    lineupByLeague.set(current, league.roster_positions);
     if (league.status === "complete") {
       finishes.set(
         Number(league.season),
@@ -341,6 +345,7 @@ export async function loadLeagueHistory(
     drafts,
     finishes,
     seasonByLeague,
+    lineupByLeague,
   };
 }
 

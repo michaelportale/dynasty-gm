@@ -58,7 +58,7 @@ export function readOfferSnapshot(path: string) {
     }
   })();
   const offers: ReaderOffer[] = [];
-  let malformed = 0;
+  const malformedIds: string[] = [];
   const counts = new Map<string, number>();
   for (const raw of parsed.offers) {
     const identity = z.object({ transactionId: z.string() }).safeParse(raw);
@@ -69,12 +69,17 @@ export function readOfferSnapshot(path: string) {
       );
     const item = entry.safeParse(raw);
     if (item.success) offers.push(item.data);
-    else malformed++;
+    else {
+      // Only a well-formed ID is worth repeating back.
+      const id = identity.data?.transactionId;
+      malformedIds.push(id && /^\d{1,24}$/.test(id) ? id : "unknown");
+    }
   }
   return {
     ...parsed,
     total: parsed.offers.length,
-    malformed,
+    malformed: malformedIds.length,
+    malformedIds,
     offers,
     duplicateIds: new Set(
       [...counts].filter(([, n]) => n > 1).map(([id]) => id),

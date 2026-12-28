@@ -119,28 +119,40 @@ export function publish(
   contents: string,
 ): boolean {
   const temp = join(folder, ".pending-" + randomUUID());
-  const fd = openSync(temp, "wx", 0o600);
+  let linked = false;
   try {
+    const fd = openSync(temp, "wx", 0o600);
     try {
-      writeFileSync(fd, contents);
-      fsyncSync(fd);
+      try {
+        writeFileSync(fd, contents);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      try {
+        linkSync(temp, join(folder, name));
+        linked = true;
+      } catch (e) {
+        if (missing(e, "EEXIST")) return false;
+        throw e;
+      }
+      const dirFd = openSync(folder, "r");
+      try {
+        fsyncSync(dirFd);
+      } finally {
+        closeSync(dirFd);
+      }
+      return true;
     } finally {
-      closeSync(fd);
+      unlinkSync(temp);
     }
-    try {
-      linkSync(temp, join(folder, name));
-    } catch (e) {
-      if (missing(e, "EEXIST")) return false;
-      throw e;
-    }
-    const dirFd = openSync(folder, "r");
-    try {
-      fsyncSync(dirFd);
-    } finally {
-      closeSync(dirFd);
-    }
-    return true;
-  } finally {
-    unlinkSync(temp);
+  } catch (e) {
+    if (!linked) throw e;
+    // The record is in place, so "failed" alone would be wrong. A second run
+    // finds it, or writes it if it did not survive.
+    throw new Error(
+      "The decision may have been saved. Run the same command again to check. For a hand-entered trade, do it the same day.",
+      { cause: e },
+    );
   }
 }

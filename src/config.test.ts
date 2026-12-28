@@ -295,3 +295,33 @@ describe("isPythonBlank", () => {
     assert.equal(isPythonBlank("\u0085\uFEFF"), false);
   });
 });
+
+describe("ruleNotes", () => {
+  it("is absent unless the config names it", () => {
+    assert.equal(loadLeagueConfig(writeConfig(VALID))?.ruleNotes, undefined);
+  });
+
+  it("loads season notes", () => {
+    const ruleNotes = [{ season: 2031, note: "Synthetic scoring change." }];
+    const config = loadLeagueConfig(writeConfig({ ...VALID, ruleNotes }));
+    assert.deepEqual(config?.ruleNotes, ruleNotes);
+  });
+
+  it("rejects a note it cannot use", () => {
+    for (const ruleNotes of [
+      {},
+      null,
+      [{ season: "2031", note: "x" }],
+      [{ season: 2031.5, note: "x" }],
+      [{ season: 2031, note: "  " }],
+      [{ season: 2031 }],
+    ]) {
+      assert.throws(
+        () => loadLeagueConfig(writeConfig({ ...VALID, ruleNotes })),
+        (error) =>
+          error instanceof ConfigError && error.message.includes("ruleNotes"),
+        JSON.stringify(ruleNotes),
+      );
+    }
+  });
+});

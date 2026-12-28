@@ -11,7 +11,7 @@ interface LineupInput {
   values: Pick<ValueTable, "player" | "unpriced">;
 }
 
-const eligibility: Readonly<Record<string, readonly string[]>> = {
+export const SLOT_ELIGIBILITY: Readonly<Record<string, readonly string[]>> = {
   QB: ["QB"],
   RB: ["RB"],
   WR: ["WR"],
@@ -23,7 +23,7 @@ const eligibility: Readonly<Record<string, readonly string[]>> = {
   REC_FLEX: ["WR", "TE"],
   WRRB_FLEX: ["WR", "RB"],
 };
-const knownPositions = new Set(Object.values(eligibility).flat());
+const knownPositions = new Set(Object.values(SLOT_ELIGIBILITY).flat());
 interface Slot {
   label: string;
   eligible: readonly string[];
@@ -137,14 +137,14 @@ export function compareLineups({
   for (const type of activeSlots.filter((s) => s !== "BN")) {
     const index = (counts.get(type) ?? 0) + 1;
     counts.set(type, index);
-    const supported = Object.hasOwn(eligibility, type);
+    const supported = Object.hasOwn(SLOT_ELIGIBILITY, type);
     if (!supported)
       issues.add(
         "Unsupported starting slot " + type + "; its coverage is unknown.",
       );
     slots.push({
       label: `${type} #${String(index)}`,
-      eligible: supported ? (eligibility[type] ?? []) : [],
+      eligible: supported ? (SLOT_ELIGIBILITY[type] ?? []) : [],
     });
   }
   lines.push(

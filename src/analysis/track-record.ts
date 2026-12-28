@@ -110,25 +110,29 @@ export function summarize(
   };
 }
 
+/** Owner-private directory (0o700) and file (0o600); write to a temp name, then rename. */
+export function writePrivateFile(path: string, contents: string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${String(process.pid)}.tmp`;
+  try {
+    writeFileSync(temporary, contents, { mode: 0o600 });
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+
 /**
- * Owner-private directory (0o700) and file (0o600); write to a temp name, then
- * rename. A summary that would not load is refused here, so a bad one fails
- * the backtest loudly instead of reading as "none yet" under every verdict.
+ * A summary that would not load is refused here, so a bad one fails the
+ * backtest loudly instead of reading as "none yet" under every verdict.
  */
 export function saveTrackRecord(
   path: string,
   summary: TrackRecordSummary,
 ): void {
   SummarySchema.parse(summary);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${String(process.pid)}.tmp`;
-  try {
-    writeFileSync(temporary, JSON.stringify(summary), { mode: 0o600 });
-    renameSync(temporary, path);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
+  writePrivateFile(path, JSON.stringify(summary));
 }
 
 /**

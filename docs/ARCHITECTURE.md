@@ -22,10 +22,11 @@ exchange pending offers through a private v1 snapshot
 | `src/offer-review.ts`, `src/commands/observed-offers.ts` | Parse snapshots, verify scope and freshness, check give/get direction and consent, and select journal evidence. |
 | `src/analysis/` | Trade-recommendation contracts, the evaluator (market value, with a pick priced at its slot once that slot is settled, mapped to the V0 directions; age and positional need are reported as not counted), the backtest (the same trades scored by each tested signal, and the shipped evaluator's record by margin band and by age of the trade), and decision review: transfer validity against current inventory, price sensitivity, competing offers, legal lineup coverage, draft-right vs selected-player attribution, and the private decision journal. |
 | `src/analysis/track-record.ts` | The track record shown under a verdict: saves and loads the backtest's summary by margin band, and renders the matching band's rate with its 95% interval. A cell under 30 trades prints no rate. Every record says it is agreement with the same price source later, not fantasy points. |
+| `src/analysis/league-price.ts` | The league price study: turns completed trades into value by category, fits one factor per category, and applies the pass rule in [ADR 0005](adr/0005-league-price-rule.md). Saves and loads the result, and prices one trade with it for `evaluate --json`. It never reaches the verdict. |
 | `src/values/` | DynastyProcess open data (GPL-3.0): CSV parsing, player-ID mapping, dated snapshots chosen from the repository's commit history. |
 | `src/sleeper/` | Unauthenticated public Sleeper reads (league, rosters, traded picks, drafts, transactions) and completed-trade history. |
 | `src/net.ts` | The only TypeScript module that opens a connection: GET only, fixed URL allowlist, no credentials or redirects, size cap, errors that never echo a path or body. |
-| `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest` (which also saves the track record that `evaluate` prints). |
+| `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest` (which also saves the track record that `evaluate` prints), `npm run prices` (the league price study). |
 | `scripts/dev/check_private.py` | Private-identity guard used by the pre-commit hook and CI. |
 
 Setup and credential handling for the reader: [sleeper-reader.md](sleeper-reader.md).
@@ -57,6 +58,31 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
 4. TypeScript obtains public facts and prices separately. It verifies current
    ownership and displays the market verdict with its track record. Manual
    trades and backtests work without a reader installation or session.
+5. `evaluate` records a decision on request, for an observed offer or a
+   hand-entered trade, through one path (`src/commands/record-decision.ts`).
+   Both need verified ownership. A hand-entered record is marked as such,
+   holds no offer observation and is keyed to its local decision date. `review`
+   grades each record a number of days after it, or all of them at the end of
+   one date.
+6. `evaluate --json` returns the same evaluation as one document
+   (`src/analysis/trade-answer.ts`). Only in this mode does it read weekly
+   matchups, once per run, and compare the best starting lineup before and
+   after, on this season's scored weeks or last season's until there are four.
+   The verdict still follows market value alone. A fact that cannot be
+   established reads as unavailable or withheld, unreadable offer rows are
+   listed as problems, and unreadable matchups leave the rest of the answer
+   intact. It also reads `league-prices.json` once and adds `leaguePrice` to
+   each answer. Factors are used only when the saved test passed. A missing or
+   rejected file, or an asset with no category or market value, reads as
+   unavailable with the reason; a test that showed no difference reads as
+   generic. The model stops log factors at -0.7 and 0.7. The study saves which
+   categories stopped there, since scaling hides it, and the answer names
+   those in the trade. Caveats also name categories with too few trades to
+   fit, say how the market total prices an unsettled pick, and give the age of
+   values too old for a verdict.
+   `recorded` reports the journal result; a failed save keeps the answers and
+   exits 1. The answer is stored when the record is first saved, and `already`
+   leaves the earlier record unchanged.
 
 ## Not yet verified live
 
@@ -121,10 +147,15 @@ week, week 14 when the playoffs start in week 15. Check:
   counts, so it is never committed. `evaluate` treats it as missing unless it
   matches this league, this value format and today's thresholds, and as stale
   after 30 days.
+- `npm run prices` saves `league-prices.json` in the same place, with the same
+  mode, scope hash, format check and 30-day limit. It holds trade counts and
+  factors, so it is never committed. A file whose pass does not follow from
+  its own numbers loads as missing.
 - The decision journal is opt-in and owner-private: under
   `$XDG_STATE_HOME/dynasty-gm/journal/` (or `DYNASTY_GM_JOURNAL_DIR`, absolute
   only), outside any Git repository, directories 0700 and files 0600,
-  symbolic links refused, one folder per league scope.
+  symbolic links refused, one folder per league scope. Records are immutable:
+  a repeat is reported as already recorded and a different reason is refused.
 - Verdicts are withheld when evidence is stale or incomplete: observed offers
   over 24 hours old, unverified ownership or pick rights, unpriced assets, or
   unverified roster capacity. A withheld verdict prints no track record.
@@ -187,7 +218,7 @@ git config core.hooksPath .githooks            # once per clone (needs gitleaks)
 mkdir -p .local && cp league.example.json .local/league.json
 python3 -m unittest discover -s tests/sleeper -t tests/sleeper
 npm ci && npm run check && npm audit --audit-level=high
-npm run evaluate -- --help                     # also: npm run review, npm run backtest
+npm run evaluate -- --help                     # also: npm run review, npm run backtest, npm run prices
 ```
 
 Both test commands cover [the reviewed v1 corpus](../tests/parity/reader/v1/).
