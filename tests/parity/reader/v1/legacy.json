@@ -1,0 +1,39 @@
+{
+  "leagueId": "100000000000000001",
+  "userId": "700000000000000003",
+  "myRosterId": 6,
+  "retrievedAt": "2026-11-19T11:56:00Z",
+  "possiblyTruncated": false,
+  "warnings": [],
+  "ignored": "omit-this-marker",
+  "offers": [
+    {
+      "transactionId": "7",
+      "direction": "incoming",
+      "partner": "Manager A",
+      "participantRosterIds": [6, 2],
+      "warnings": [],
+      "unresolvedFaab": [],
+      "sends": [
+        {
+          "kind": "player",
+          "playerId": "102",
+          "label": "Bravo Catcher",
+          "senderRosterId": 6,
+          "recipientRosterId": 2,
+          "ignored": "omit-this-marker"
+        }
+      ],
+      "receives": [
+        {
+          "kind": "player",
+          "playerId": "101",
+          "label": "Alpha Runner",
+          "senderRosterId": 2,
+          "recipientRosterId": 6
+        }
+      ],
+      "ignored": "omit-this-marker"
+    }
+  ]
+}

@@ -17,28 +17,24 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Routes:
-    def __init__(self, trades=None, errors=None):
+    def __init__(self, trades=None, errors=None, *, players=PLAYERS, rosters=ROSTERS, users=USERS, picks=PICKS):
         self.trades = [ALPHA_OFFER, CMC, BRAVO_OFFER] if trades is None else trades
         self.errors = errors
         self.requests = []
+        self.public = {"/players/nfl": players, "/rosters": rosters, "/users": users, "/traded_picks": picks}
 
     def open(self, request, timeout):
         self.requests.append(request)
         if request.full_url == "https://sleeper.com/graphql":
             return Response({"errors": self.errors} if self.errors else
                             {"data": {"league_transactions_filtered": self.trades}})
-        if request.full_url.endswith("/players/nfl"):
-            return Response(PLAYERS)
-        if request.full_url.endswith("/rosters"):
-            return Response(ROSTERS)
-        if request.full_url.endswith("/users"):
-            return Response(USERS)
-        if request.full_url.endswith("/traded_picks"):
-            return Response(PICKS)
+        for path, body in self.public.items():
+            if request.full_url.endswith(path):
+                return Response(body)
         raise AssertionError("Unexpected network endpoint")
 
 
-class CliTests(unittest.TestCase):
+class ReaderCliCase(unittest.TestCase):
     def setUp(self):
         self.assertTrue((ROOT / "scripts/sleeper_reader.py").exists(), "Reader CLI has not been implemented")
         self.module = importlib.import_module("sleeper_reader")
@@ -67,6 +63,8 @@ class CliTests(unittest.TestCase):
             result = self.module.main(args)
         return result, output.getvalue(), errors.getvalue(), routes
 
+
+class CliTests(ReaderCliCase):
     def test_offers_runs_real_normalization_and_private_storage(self):
         code, output, errors, routes = self.invoke(["offers"])
         self.assertEqual(code, 0, errors)

@@ -735,6 +735,91 @@ describe("main", () => {
   });
 });
 
+describe("Python reader v1 contract", () => {
+  const corpus = join(import.meta.dirname, "../tests/parity/reader/v1");
+  const input = JSON.parse(
+    readFileSync(join(corpus, "input.json"), "utf8"),
+  ) as {
+    rosters: unknown;
+    picks: unknown;
+  };
+  const id = "000012345678901234567890";
+
+  function inboxWorkspace() {
+    const { dir, env } = workspace();
+    mkdirSync(join(dir, "sleeper"));
+    env.DYNASTY_GM_JOURNAL_DIR = join(dir, "journal");
+    const fetch = fakeFetch({
+      ...routes(),
+      [`${SLEEPER}/rosters`]: input.rosters,
+      [`${SLEEPER}/traded_picks`]: input.picks,
+    });
+    const path = join(dir, "sleeper", "latest.json");
+    const body = readFileSync(join(corpus, "offers.json"), "utf8");
+    writeFileSync(path, body);
+    return { env, fetch, path, body };
+  }
+
+  it("records the exact selected ID and reports source time independently of freshness", async () => {
+    const opts = inboxWorkspace();
+    const result = await run(
+      [
+        "evaluate",
+        "--offer",
+        id,
+        "--record",
+        id,
+        "--decision",
+        "hold",
+        "--reason",
+        "Compare the acquired right",
+      ],
+      opts,
+    );
+    assert.equal(result.code, 0, result.text);
+    assert.ok(result.text.includes("offer " + id));
+    assert.match(result.text, /Saved decision/);
+    const review = await run(["review", "--roster", "6", "--days", "30"], opts);
+    assert.equal(review.code, 0, review.text);
+    assert.match(
+      review.text,
+      /Source observation 2026-11-17T10:03:00.123000Z, retrieved 2026-11-19T11:54:00.123456Z/,
+    );
+    writeFileSync(opts.path, readFileSync(join(corpus, "limited.json")));
+    const limited = await run(["evaluate", "--offers"], opts);
+    assert.match(limited.text, /may not have seen every offer/);
+    assert.doesNotMatch(limited.text, /no longer proposed/i);
+  });
+
+  it("keeps valid peers but blocks a duplicate even when the other copy is malformed", async () => {
+    const opts = inboxWorkspace();
+    const saved = JSON.parse(opts.body) as { offers: unknown[] };
+    saved.offers.push({ transactionId: id, ignored: "omit-this-marker" });
+    writeFileSync(opts.path, JSON.stringify(saved));
+    const result = await run(["evaluate", "--offers"], opts);
+    assert.equal(result.code, 0, result.text);
+    assert.match(result.text, /Skipped 1 malformed/);
+    assert.match(result.text, /Duplicate transaction ID/);
+    assert.match(result.text, /\[OUTGOING\] Manager C/);
+    assert.doesNotMatch(result.text, /omit-this-marker/);
+    const blocked = await run(
+      [
+        "evaluate",
+        "--offers",
+        "--record",
+        id,
+        "--decision",
+        "hold",
+        "--reason",
+        "Read twice",
+      ],
+      opts,
+    );
+    assert.equal(blocked.code, 1);
+    assert.match(blocked.text, /Did not record/);
+  });
+});
+
 describe("decision review", () => {
   it("withholds a verdict when the same player is listed twice or offered by a non-owner", async () => {
     for (const [gets, other] of [

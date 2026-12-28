@@ -1,0 +1,212 @@
+{
+  "schemaVersion": 1,
+  "leagueId": "100000000000000001",
+  "userId": "700000000000000003",
+  "myRosterId": 6,
+  "possiblyTruncated": false,
+  "warnings": [
+    "Public player/owner data may be cached by Sleeper; this is a timestamped observation."
+  ],
+  "sources": {
+    "pendingOffers": "https://sleeper.com/graphql",
+    "publicDecoding": "https://api.sleeper.app/v1"
+  },
+  "retrievedAt": "2026-11-19T11:54:00.123456Z",
+  "offers": [
+    {
+      "transactionId": "000012345678901234567890",
+      "status": "proposed",
+      "direction": "incoming",
+      "partner": "Manager A",
+      "observedAt": "2026-11-17T10:03:00.123000Z",
+      "retrievedAt": "2026-11-19T11:54:00.123456Z",
+      "participantRosterIds": [2, 6],
+      "consenterRosterIds": [2],
+      "warnings": [],
+      "unresolvedFaab": [],
+      "sends": [
+        {
+          "kind": "player",
+          "playerId": "102",
+          "label": "Bravo Catcher",
+          "senderRosterId": 6,
+          "recipientRosterId": 2
+        }
+      ],
+      "receives": [
+        {
+          "kind": "player",
+          "playerId": "101",
+          "label": "Alpha Runner",
+          "senderRosterId": 2,
+          "recipientRosterId": 6
+        },
+        {
+          "kind": "draft_pick",
+          "label": "Manager B's 2027 round 1",
+          "season": 2027,
+          "round": 1,
+          "originalRosterId": 1,
+          "senderRosterId": 2,
+          "recipientRosterId": 6
+        }
+      ]
+    },
+    {
+      "transactionId": "2",
+      "status": "proposed",
+      "direction": "outgoing",
+      "partner": "Manager C",
+      "observedAt": "2026-11-19T10:00:00Z",
+      "retrievedAt": "2026-11-19T11:54:00.123456Z",
+      "participantRosterIds": [6, 4],
+      "consenterRosterIds": [6],
+      "warnings": [],
+      "unresolvedFaab": [],
+      "sends": [
+        {
+          "kind": "draft_pick",
+          "label": "Manager A's 2028 round 2",
+          "season": 2028,
+          "round": 2,
+          "originalRosterId": 2,
+          "senderRosterId": 6,
+          "recipientRosterId": 4
+        }
+      ],
+      "receives": [
+        {
+          "kind": "player",
+          "playerId": "105",
+          "label": "Echo Tight",
+          "senderRosterId": 4,
+          "recipientRosterId": 6
+        }
+      ]
+    },
+    {
+      "transactionId": "3",
+      "status": "proposed",
+      "direction": "awaiting_execution",
+      "partner": "Manager A",
+      "observedAt": "2026-11-19T10:01:00Z",
+      "retrievedAt": "2026-11-19T11:54:00.123456Z",
+      "participantRosterIds": [2, 6],
+      "consenterRosterIds": [2, 6],
+      "warnings": [],
+      "unresolvedFaab": [],
+      "sends": [],
+      "receives": [
+        {
+          "kind": "draft_pick",
+          "label": "Manager B's 2027 round 1",
+          "season": 2027,
+          "round": 1,
+          "originalRosterId": 1,
+          "senderRosterId": 2,
+          "recipientRosterId": 6
+        }
+      ]
+    },
+    {
+      "transactionId": "4",
+      "status": "proposed",
+      "direction": "incoming",
+      "partner": "Manager A, Manager C",
+      "observedAt": "2026-11-19T10:01:00Z",
+      "retrievedAt": "2026-11-19T11:54:00.123456Z",
+      "participantRosterIds": [6, 2, 4],
+      "consenterRosterIds": [2, 4],
+      "warnings": [],
+      "unresolvedFaab": [],
+      "sends": [
+        {
+          "kind": "player",
+          "playerId": "102",
+          "label": "Bravo Catcher",
+          "senderRosterId": 6,
+          "recipientRosterId": 2
+        }
+      ],
+      "receives": [
+        {
+          "kind": "player",
+          "playerId": "105",
+          "label": "Echo Tight",
+          "senderRosterId": 4,
+          "recipientRosterId": 6
+        }
+      ]
+    },
+    {
+      "transactionId": "5",
+      "status": "proposed",
+      "direction": "incoming",
+      "partner": "Manager A",
+      "observedAt": "2026-11-19T10:01:00Z",
+      "retrievedAt": "2026-11-19T11:54:00.123456Z",
+      "participantRosterIds": [6, 2],
+      "consenterRosterIds": [2],
+      "warnings": [
+        "This offer also moves FAAB; verify the unresolved budget component in Sleeper."
+      ],
+      "unresolvedFaab": ["2-6-10"],
+      "sends": [
+        {
+          "kind": "player",
+          "playerId": "102",
+          "label": "Bravo Catcher",
+          "senderRosterId": 6,
+          "recipientRosterId": 2
+        }
+      ],
+      "receives": [
+        {
+          "kind": "player",
+          "playerId": "101",
+          "label": "Alpha Runner",
+          "senderRosterId": 2,
+          "recipientRosterId": 6
+        }
+      ]
+    },
+    {
+      "transactionId": "6",
+      "status": "proposed",
+      "direction": "incoming",
+      "partner": "Manager A",
+      "observedAt": "2026-11-19T10:01:00Z",
+      "retrievedAt": "2026-11-19T11:54:00.123456Z",
+      "participantRosterIds": [6, 2],
+      "consenterRosterIds": [2, 2],
+      "warnings": [],
+      "unresolvedFaab": [],
+      "sends": [
+        {
+          "kind": "player",
+          "playerId": "102",
+          "label": "Bravo Catcher",
+          "senderRosterId": 6,
+          "recipientRosterId": 2
+        }
+      ],
+      "receives": [
+        {
+          "kind": "player",
+          "playerId": "101",
+          "label": "Alpha Runner",
+          "senderRosterId": 2,
+          "recipientRosterId": 6
+        }
+      ]
+    }
+  ],
+  "changes": {
+    "baseline": true,
+    "new": ["000012345678901234567890", "2", "3", "4", "5", "6"],
+    "changed": [],
+    "noLongerProposed": [],
+    "absenceUndetermined": [],
+    "previousRetrievedAt": null
+  }
+}
