@@ -11,6 +11,8 @@ The first draft passed a league price when the 95% interval of its improvement o
 ## Decision
 
 - **Sample.** Completed two-team trades with no FAAB, every asset priced at trade time, both sides above zero and at least 500 in total (`MIN_TOTAL_VALUE`). Assets are priced as the verdict prices them, including a pick whose slot was settled at trade time.
+- **Season format.** Values are read in the league's current format, 1QB or superflex. Each season's format is derived from that season's own lineup slots, the same way the current one is. Trades from a season whose format differs, or whose lineup is empty or unknown, are left out, because a change of format would distort quarterback prices. (Added 2026-12-28, before any real run.)
+- **Duplicates.** A transaction ID counts once. Repeats are skipped before reversals are matched, so a repeated record cannot survive its own undo. (Added 2026-12-28, before any real run.)
 - **Reversals.** Drop both halves when the same two rosters send exactly the same assets back within 24 hours. Halves are matched before the other filters, so an undo does not stay in the sample because its first half had FAAB. Each trade belongs to at most one pair.
 - **Categories.** QB, RB, WR, TE, first-round picks, second-round picks, and picks from round three on.
 - **Model.** Each category gets one factor. A trade's gap is the natural log of one side's factored value over the other's. The log factors minimize the sum of squared gaps plus 3 times the sum of squared log factors, by coordinate descent from -0.7 to 0.7 in steps of 0.01 until a full pass changes nothing.
@@ -45,6 +47,7 @@ With a true RB premium of 1.3 in the same cells, the accepted rule passed:
 
 - A pass is hard to get by chance in leagues like the ones simulated. A real league can differ from all of them, so the false-pass rate is evidence, not a guarantee.
 - The test misses most real premiums of this size, and nearly all of them when the premium is not in the category that dominates trades. Expect a failure even in a league that does pay differently.
+- What is used can differ slightly from what was tested. A category with 30 to about 42 trades can be thin in the test fit, at exactly 1, and fitted in the full refit. Scaling also shifts the fitted categories relative to the thin ones, and the test fit is not scaled.
 - The rule is not changed after seeing a real result. A new rule needs a new ADR and trades it has not seen.
 - A price describes trades that managers in one league accepted. It is not a forecast, and it never moves the verdict or its margin ([ADR 0003](0003-verdict-follows-market-value.md)).
 - Factors, trade counts and the result stay in a private file beside the league config. They are never committed.
