@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-28 - Record hand-entered trades and review by date
+- Why: a trade discussed by text could not be recorded, and review had no season-end date.
+- `evaluate --give ... --get ... --decision ... --reason ...` saves a record marked hand-entered under `manual-<date>`, when ownership is verified. No offer time or status is invented.
+- `evaluate --json` has a new `recorded` field that replaces the "Saved decision" note. A failed save, including an unverified offer or a conflicting reason, now keeps the answers and exits 1. Text output for observed offers is unchanged.
+- With `--json` the printed answer is stored with the record. `review --until <date>` grades every decision at the end of that UTC day.
+- The record stays version 1 and existing records keep their identity.
+
 ## 2026-12-28 - Say what the league price did not measure
 - Why: a factor held at 1 read as an exact measurement, and one factor stopped at the model's limit went unflagged, because the penalty centres the factors and one strong premium reaches one end alone.
 - `npm run prices` saves the categories whose fit stopped at a limit and marks them in its table. A file saved without that list is rejected, so run `npm run prices` again. The rule, fit, factors and pass test are unchanged.

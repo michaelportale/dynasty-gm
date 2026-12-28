@@ -58,7 +58,13 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
 4. TypeScript obtains public facts and prices separately. It verifies current
    ownership and displays the market verdict with its track record. Manual
    trades and backtests work without a reader installation or session.
-5. `evaluate --json` returns the same evaluation as one document
+5. `evaluate` records a decision on request, for an observed offer or a
+   hand-entered trade, through one path (`src/commands/record-decision.ts`).
+   Both need verified ownership. A hand-entered record is marked as such,
+   holds no offer observation and is keyed to its UTC decision date. `review`
+   grades each record a number of days after it, or all of them at the end of
+   one date.
+6. `evaluate --json` returns the same evaluation as one document
    (`src/analysis/trade-answer.ts`). Only in this mode does it read weekly
    matchups, once per run, and compare the best starting lineup before and
    after, on this season's scored weeks or last season's until there are four.
@@ -73,6 +79,8 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
    categories stopped there, since scaling hides it, and the answer names
    those in the trade. Caveats also name categories with too few trades to
    fit and say when an unsettled pick's price assumes a slot.
+   `recorded` reports the journal result; a failed save keeps the answers and
+   exits 1, and a saved record holds the answer that was printed.
 
 ## Not yet verified live
 
@@ -144,7 +152,8 @@ week, week 14 when the playoffs start in week 15. Check:
 - The decision journal is opt-in and owner-private: under
   `$XDG_STATE_HOME/dynasty-gm/journal/` (or `DYNASTY_GM_JOURNAL_DIR`, absolute
   only), outside any Git repository, directories 0700 and files 0600,
-  symbolic links refused, one folder per league scope.
+  symbolic links refused, one folder per league scope. Records are immutable:
+  a repeat is reported as already recorded and a different reason is refused.
 - Verdicts are withheld when evidence is stale or incomplete: observed offers
   over 24 hours old, unverified ownership or pick rights, unpriced assets, or
   unverified roster capacity. A withheld verdict prints no track record.

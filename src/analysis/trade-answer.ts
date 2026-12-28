@@ -65,6 +65,10 @@ export interface TradeAnswer {
   readonly caveats: readonly string[];
   readonly report: readonly string[];
 }
+/** What became of a requested journal record. */
+export type Recorded =
+  | { readonly status: "saved" | "already"; readonly id: string }
+  | { readonly status: "failed"; readonly reason: string };
 export interface AnswerEnvelope {
   readonly version: 1;
   readonly evaluatedAt: string;
@@ -81,6 +85,8 @@ export interface AnswerEnvelope {
   }[];
   /** What the text report says across offers rather than about one. */
   readonly notes: readonly string[];
+  /** Null when no recording was asked for. */
+  readonly recorded: Recorded | null;
 }
 
 /** Season points as read, or why they could not be. */

@@ -97,7 +97,9 @@ Run the Python reader to refresh pending proposals, then use these commands. Rep
 | Which lineup slot changes if I release a player to fit the deal? | `npm run evaluate -- --offer 42 --cut "Player C"` |
 | Where does a speculative offer flip? | `npm run evaluate -- --hypothetical --with 4 --give "Player A" --get "2027 1st from roster 2"` |
 | How do I record my own decision? | `npm run evaluate -- --offers --record 42 --decision pass --reason "Keep my WR depth"` |
+| How do I record a trade that was only discussed? | `npm run evaluate -- --give "Player A" --get "Player B" --decision pass --reason "Too early"` |
 | What happened after the same 30 days for each decision? | `npm run review -- --days 30` |
+| Where did every decision stand at the end of the season? | `npm run review -- --until 2031-01-05` |
 | Who is my playoff opponent? | `npm run recon` (round 1; pass `-- --round 2` for a later round) |
 | What is the strongest legal redraft lineup in this full-PPR snapshot? | `npm run redraft -- tests/fixtures/redraft-ppr.example.json` |
 | Did a candidate improve on the same frozen decisions as the baseline? | `npm run learn -- tests/fixtures/decision-review.example.json` |
@@ -105,7 +107,7 @@ Run the Python reader to refresh pending proposals, then use these commands. Rep
 | How did trading for a pick work out, separately from selecting the rookie? | `npm run backtest -- --pick-history` |
 | Does this league pay differently from the market by position or pick round? | `npm run prices` |
 
-`--json` prints one document. Each answer holds current ownership, the market totals and verdict (or `withheld`), the change in best-lineup weekly points, caveats and the text report. A handled error prints `{"version":1,"error":"..."}` and exits 1. Weekly points never move the verdict. Optional `ruleNotes` in the league config, such as `[{"season": 2031, "note": "..."}]`, become caveats when their season is the league's season or later. Past points are not rescored.
+`--json` prints one document. Each answer holds current ownership, the market totals and verdict (or `withheld`), the change in best-lineup weekly points, caveats and the text report. A handled error prints `{"version":1,"error":"..."}` and exits 1. `recorded` is null when no recording was asked for, `{"status":"saved"}` or `{"status":"already"}` with the record `id`, or `{"status":"failed"}` with a `reason`; a failure keeps the answers and exits 1. Weekly points never move the verdict. Optional `ruleNotes` in the league config, such as `[{"season": 2031, "note": "..."}]`, become caveats when their season is the league's season or later. Past points are not rescored.
 
 `npm run prices` tests one league price per position and pick round against the newest 30% of completed trades. Its rule was fixed before any real run ([ADR 0005](docs/adr/0005-league-price-rule.md)). A failure means a premium was not shown, not that there is none: the test is strict and misses most real premiums. The factors are used only after a pass, and they never move the verdict. The output and the saved file are private.
 
@@ -114,6 +116,10 @@ For an unranked player, enter `player:<Sleeper ID>`. With a known counterparty, 
 The offer comparison checks other consenters and treats snapshots over 24 hours old as stale. It identifies real, observed alternatives; offers can change immediately after a snapshot. Outgoing and already-consented proposals are shown for context. Unknown FAAB terms require a manual check in Sleeper. The sensitivity report shows the net value missing assets must add to reach parity and varies only supported draft prices. Its points are model units, not FAAB dollars.
 
 Recording `accept`, `pass`, or `hold` saves a private receipt with terms, alternatives, reason, roster context, and the dated market baseline. Each receipt distinguishes the offer creation time supplied by Sleeper, when available, from the time the reader retrieved the offer. Recording a decision is local. The default directory is `$XDG_STATE_HOME/dynasty-gm/journal` or `~/.local/state/dynasty-gm/journal`. Override it with an absolute `DYNASTY_GM_JOURNAL_DIR` outside Git. Equal-horizon reviews use archived prices available by the cutoff and report immature or unavailable outcomes. To review a saved roster without refreshing its current owner, pass `--roster <ID>` along with the same league and account configuration. The comparison measures market movement and leaves actual execution unknown.
+
+A trade with no offer in the snapshot is recorded with `--decision` and `--reason` beside `--give` and `--get`; `--with` and `--cut` work as usual and `--hypothetical` is refused. It is saved only when current ownership is verified, under `manual-<YYYY-MM-DD>` (the UTC decision date) and marked as hand-entered, with no offer observation. The same trade, decision and reason on the same day is already recorded; a later day is a new record. With `--json`, either kind of record also stores the printed answer.
+
+`review --until <YYYY-MM-DD>` grades every decision at 23:59:59.999Z on that date instead of a number of days after each one. It cannot be combined with `--days`. Rows are immature until that moment passes, and a decision made after it stays immature.
 
 Historical pick attribution shows acquisition cost, the last supported quote by selection (or the labeled draft-start proxy), and the selected player's later movement. The report identifies missing dates, uncertain draft identity, and incomplete companion-asset comparisons. Draft execution times can be unavailable in Sleeper's history.
 

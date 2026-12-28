@@ -7,10 +7,12 @@ import { CliError, journalError, parseAssets } from "./commands/input.ts";
 export { CliError, parseAssets } from "./commands/input.ts";
 import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
 import { observedOffers } from "./commands/observed-offers.ts";
+import { recordedLine, tryRecord } from "./commands/record-decision.ts";
 import {
   buildAnswer,
   type AnswerEnvelope,
   type AnswerFacts,
+  type Recorded,
   type TradeAnswer,
   type WeeklyPoints,
 } from "./analysis/trade-answer.ts";
@@ -92,7 +94,7 @@ export async function main(
   try {
     const parsed = parseCommand(argv, out);
     if (parsed.exit !== undefined) return parsed.exit;
-    const { command, flags, recording, days, round } = parsed;
+    const { command, flags, recording, horizon, round } = parsed;
     const now = deps.now ?? (() => new Date());
     const path = configPath(deps.env);
     const config = requireLeagueConfig(path);
@@ -178,12 +180,12 @@ export async function main(
       try {
         const rows = await reviewDecisions(
           { leagueId: config.leagueId, userId: config.userId, rosterId },
-          days,
+          horizon,
           source,
           journalOptions,
         );
         out(
-          `Decision review at ${String(days)} days · ${String(rows.length)} recorded decision(s)`,
+          `Decision review at ${typeof horizon === "number" ? `${String(horizon)} days` : `the end of ${horizon.until} UTC`} · ${String(rows.length)} recorded decision(s)`,
         );
         renderDecisionReview(rows).forEach(out);
       } catch (e) {
@@ -277,7 +279,10 @@ export async function main(
     // In JSON mode the document is the only thing printed.
     const text = json ? () => undefined : out;
     const print = (
-      rest: Pick<AnswerEnvelope, "snapshot" | "problems" | "notes">,
+      rest: Pick<
+        AnswerEnvelope,
+        "snapshot" | "problems" | "notes" | "recorded"
+      >,
     ) => {
       const envelope: AnswerEnvelope = {
         version: 1,
@@ -311,7 +316,7 @@ export async function main(
         }),
       });
       if (json) print(observed);
-      return 0;
+      return observed.recorded?.status === "failed" ? 1 : 0;
     }
     if (flags.give === undefined || flags.get === undefined)
       throw new CliError(
@@ -356,25 +361,62 @@ export async function main(
     };
     const holds = flags.hypothetical ? ["Explicit hypothetical estimate."] : [];
     const report = applyProposal(trade, inventory, context, holds, flags.cut);
-    ["Proposed trade", ...report.lines, ATTRIBUTION].forEach(text);
+    ["Proposed trade", ...report.lines].forEach(text);
+    let answer: TradeAnswer | undefined;
     if (facts) {
-      answers.push(
-        buildAnswer({
-          trade,
-          inventory,
-          context,
-          report,
-          ...facts,
-          league,
-          roster: rosters.find((r) => r.roster_id === myRosterId),
-          offer: null,
-          holds,
-          ruleNotes: config.ruleNotes ?? [],
-        }),
-      );
-      print({ snapshot: null, problems: [], notes: [ATTRIBUTION] });
+      answer = buildAnswer({
+        trade,
+        inventory,
+        context,
+        report,
+        ...facts,
+        league,
+        roster: rosters.find((r) => r.roster_id === myRosterId),
+        offer: null,
+        holds,
+        ruleNotes: config.ruleNotes ?? [],
+      });
+      answers.push(answer);
     }
-    return report.validity.status === "impossible" && !flags.hypothetical
+    let recorded: Recorded | null = null;
+    if (recording) {
+      recorded = report.actionable
+        ? tryRecord({
+            config,
+            rosterId: myRosterId,
+            // Dated, so that a later second look is its own record.
+            trade: { ...trade, id: `manual-${nowTime.slice(0, 10)}` },
+            observedAt: null,
+            decidedAt: nowTime,
+            decision: recording.decision,
+            reason: recording.reason,
+            report,
+            values,
+            latest,
+            valueFormat,
+            league,
+            rosters,
+            inventory,
+            offerFacts: { source: "hand-entered" },
+            answer,
+            journalOptions,
+          })
+        : {
+            status: "failed",
+            reason: `Did not record: ownership is not verified. ${report.validity.reasons.join(" ")}`,
+          };
+      text(recordedLine(recorded));
+    }
+    text(ATTRIBUTION);
+    if (json)
+      print({
+        snapshot: null,
+        problems: [],
+        notes: [ATTRIBUTION],
+        recorded,
+      });
+    return recorded?.status === "failed" ||
+      (report.validity.status === "impossible" && !flags.hypothetical)
       ? 1
       : 0;
   } catch (error) {

@@ -2,13 +2,13 @@ import { format, type EvaluationContext } from "../analysis/evaluator.ts";
 import {
   buildAnswer,
   type AnswerFacts,
+  type Recorded,
   type TradeAnswer,
 } from "../analysis/trade-answer.ts";
 import {
   compareIncoming,
   type ComparableBid,
 } from "../analysis/competing-offers.ts";
-import { saveDecision } from "../analysis/journal.ts";
 import { assetKey, type ProposalInventory } from "../analysis/validity.ts";
 import type { Asset } from "../domain/types.ts";
 import {
@@ -24,9 +24,10 @@ import { ATTRIBUTION, type ValueFormat } from "../values/dynastyprocess.ts";
 import type { Snapshot } from "../values/source.ts";
 import type { SleeperRoster, SleeperLeague } from "../sleeper/public.ts";
 import type { LeagueConfig } from "../config.ts";
-import { CliError, journalError } from "./input.ts";
+import { CliError } from "./input.ts";
 import type { ParsedCommand } from "./options.ts";
 import type { EvaluateProposal } from "./evaluate-proposal.ts";
+import { recordedLine, tryRecord } from "./record-decision.ts";
 function offerTerms(o: ReaderOffer) {
   const terms = (items: ReaderOffer["sends"]) =>
     items.map((a) => ({
@@ -123,7 +124,7 @@ export async function observedOffers({
   };
   const bids: ComparableBid[] = [];
   const commitments: { id: string; direction: string; keys: string[] }[] = [];
-  let recorded = false;
+  let recorded: Recorded | null = null;
   // A malformed row is present but unreadable, so a JSON reader gets it as a
   // problem and is not told the offer is gone. Nothing can be recorded for it.
   const unreadable =
@@ -196,10 +197,11 @@ export async function observedOffers({
         ? flags.cut
         : undefined,
     );
+    let answer: TradeAnswer | undefined;
     if (selected) {
       report.lines.forEach(out);
-      answering?.collect(
-        buildAnswer({
+      if (answering) {
+        answer = buildAnswer({
           trade,
           inventory,
           context: offerContext,
@@ -218,8 +220,9 @@ export async function observedOffers({
           },
           holds: warnings,
           ruleNotes: config.ruleNotes ?? [],
-        }),
-      );
+        });
+        answering.collect(answer);
+      }
     }
     if (
       offer.direction !== "incoming" &&
@@ -234,69 +237,38 @@ export async function observedOffers({
       });
     }
     if (offer.transactionId === recording?.id && report.actionable) {
-      try {
-        const receipt = saveDecision(
-          {
-            leagueId: config.leagueId,
-            userId: config.userId,
-            rosterId: myRosterId,
-          },
-          {
-            trade,
-            observedAt: offer.observedAt ?? null,
-            retrievedAt,
-            decidedAt: nowTime,
-            decision: recording.decision,
-            reason: recording.reason,
-            unresolvedFaab: [],
-            assessment: {
-              status: report.supported ? "supported" : "withheld",
-              cuts: report.cuts,
-              ...(values.picksAsOf && { picksAsOf: values.picksAsOf }),
-            },
-            baseline: report.score,
-            market: {
-              snapshot: latest,
-              format: valueFormat,
-              asOf: values.asOf,
-            },
-            rosterEvidence: {
-              retrievedAt: nowTime,
-              rosterPositions: league.roster_positions,
-              rosters: rosters.map(({ roster_id, players, reserve, taxi }) => ({
-                roster_id,
-                players: players ?? null,
-                reserve: reserve ?? null,
-                taxi: taxi ?? null,
-              })),
-              tradedPicks: inventory.tradedPicks ?? null,
-            },
-            offerEvidence: {
-              offer: offerTerms(offer),
-              snapshotRetrievedAt: snapshot.retrievedAt,
-              truncated: snapshot.possiblyTruncated,
-              warningCount: snapshot.warnings.length,
-              priceStatus: report.sensitivity.status,
-              assessment: report.supported
-                ? report.score.direction
-                : "withheld",
-              sensitivity: report.sensitivity.lines,
-              alternatives: snapshot.offers
-                .filter((o) => o.transactionId !== offer.transactionId)
-                .map(offerTerms),
-            },
-          },
-          journalOptions,
-        );
-        note(
-          receipt.created
-            ? "Saved decision to your private journal."
-            : "Already recorded this decision.",
-        );
-        recorded = true;
-      } catch (e) {
-        throw journalError(e);
-      }
+      recorded = tryRecord({
+        config,
+        rosterId: myRosterId,
+        trade,
+        observedAt: offer.observedAt ?? null,
+        retrievedAt,
+        decidedAt: nowTime,
+        decision: recording.decision,
+        reason: recording.reason,
+        report,
+        values,
+        latest,
+        valueFormat,
+        league,
+        rosters,
+        inventory,
+        offerFacts: {
+          offer: offerTerms(offer),
+          snapshotRetrievedAt: snapshot.retrievedAt,
+          truncated: snapshot.possiblyTruncated,
+          warningCount: snapshot.warnings.length,
+          alternatives: snapshot.offers
+            .filter((o) => o.transactionId !== offer.transactionId)
+            .map(offerTerms),
+        },
+        answer,
+        journalOptions,
+      });
+      // Text stops here, as before. A JSON reader still gets the answers.
+      if (recorded.status === "failed" && !answering)
+        throw new CliError(recorded.reason);
+      out(recordedLine(recorded));
     }
     if (report.actionable) {
       const send = trade.sides[0].sends.map((t) => t.asset);
@@ -316,10 +288,12 @@ export async function observedOffers({
       });
     }
   }
-  if (recording && !recorded)
-    throw new CliError(
-      "Did not record: requested offer was not found or its terms/availability could not be verified.",
-    );
+  if (recording && !recorded) {
+    const reason =
+      "Did not record: requested offer was not found or its terms/availability could not be verified.";
+    if (!answering) throw new CliError(reason);
+    recorded = { status: "failed", reason };
+  }
   compareIncoming(bids, values.asOf, flags.offer).forEach(note);
   const displayed = flags.offer
     ? bids.filter((b) => b.id === flags.offer)
@@ -347,5 +321,6 @@ export async function observedOffers({
     },
     problems,
     notes,
+    recorded,
   };
 }
