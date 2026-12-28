@@ -51,3 +51,4 @@ With a true RB premium of 1.3 in the same cells, the accepted rule passed:
 - The rule is not changed after seeing a real result. A new rule needs a new ADR and trades it has not seen.
 - A price describes trades that managers in one league accepted. It is not a forecast, and it never moves the verdict or its margin ([ADR 0003](0003-verdict-follows-market-value.md)).
 - Factors, trade counts and the result stay in a private file beside the league config. They are never committed.
+- The study also reports which fitted factors stopped at either end of the allowed range (-0.7 to 0.7 in log terms). This is reporting only. It is not part of the rule and does not change the fit, the test or what passes. (Added 2026-12-28.)
