@@ -57,6 +57,14 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
 4. TypeScript obtains public facts and prices separately. It verifies current
    ownership and displays the market verdict with its track record. Manual
    trades and backtests work without a reader installation or session.
+5. `evaluate --json` returns the same evaluation as one document
+   (`src/analysis/trade-answer.ts`). Only in this mode does it read weekly
+   matchups, once per run, and compare the best starting lineup before and
+   after, on this season's scored weeks or last season's until there are four.
+   The verdict still follows market value alone. A fact that cannot be
+   established reads as unavailable or withheld, unreadable offer rows are
+   listed as problems, and unreadable matchups leave the rest of the answer
+   intact.
 
 ## Not yet verified live
 

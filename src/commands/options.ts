@@ -6,6 +6,7 @@ export const USAGE = `Usage:
   npm run evaluate -- --offers                    compare observed incoming offers with holding
   npm run evaluate -- --offer <ID> [--cut "Player C, Player D"]
   npm run evaluate -- --offers --record <ID> --decision accept|pass|hold --reason "..."
+  npm run evaluate -- --offers --json             one JSON document, also with --offer or --give/--get
   npm run review -- --days 30 [--roster <ID>]      review journaled decisions at the same horizon
   npm run recon -- [--round <number>]            read-only playoff opponent and seeding
   npm run backtest -- --pick-history              separate traded picks from rookie outcomes
@@ -39,6 +40,7 @@ export function parseCommand(
       days: { type: "string" },
       roster: { type: "string" },
       round: { type: "string" },
+      json: { type: "boolean" },
     },
   });
   if (flags.help) {
@@ -52,6 +54,8 @@ export function parseCommand(
     command !== "review" &&
     command !== "recon"
   ) {
+    // A program reading the output cannot take usage text for an answer.
+    if (flags.json) throw new CliError("Unknown command. See usage.");
     out(USAGE);
     return { exit: command === undefined ? 0 : 2 } as const;
   }
@@ -63,8 +67,16 @@ export function parseCommand(
   else if (command === "recon") allowed = ["round"];
   else if (command === "backtest") allowed = ["pick-history"];
   else if (flags.offers || flags.offer !== undefined)
-    allowed = ["offers", "offer", "record", "reason", "decision", "cut"];
-  else allowed = ["give", "get", "with", "cut", "hypothetical"];
+    allowed = [
+      "offers",
+      "offer",
+      "record",
+      "reason",
+      "decision",
+      "cut",
+      "json",
+    ];
+  else allowed = ["give", "get", "with", "cut", "hypothetical", "json"];
   if (Object.keys(flags).some((key) => !allowed.includes(key)))
     throw new CliError("Incompatible options for this command. See usage.");
   if (flags.offer !== undefined && !/^\d{1,24}$/.test(flags.offer))

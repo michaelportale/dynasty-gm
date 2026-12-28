@@ -22,6 +22,7 @@ import {
   type TrackRecordSummary,
 } from "./analysis/track-record.ts";
 import { CliError, main, parseAssets } from "./cli.ts";
+import type { AnswerEnvelope } from "./analysis/trade-answer.ts";
 import { trackRecordTable } from "./commands/backtest.ts";
 import {
   fakeFetch,
@@ -1743,5 +1744,291 @@ describe("playoff recon", () => {
       assert.match(result.text, /^Opponent unavailable/);
       assert.ok(!fetch.calls.includes("https://api.sleeper.app/v1/state/nfl"));
     }
+  });
+});
+
+describe("evaluate --json", () => {
+  const trade = [
+    "evaluate",
+    "--give",
+    "Bravo Catcher",
+    "--get",
+    "alpha runner, 2027 1st",
+  ];
+
+  /** SYNTHETIC points: ten scored weeks of the current season. */
+  function matchupRoutes() {
+    return {
+      "https://api.sleeper.app/v1/state/nfl": {
+        season: "2026",
+        week: 11,
+        leg: 11,
+        season_type: "regular",
+      },
+      ...Object.fromEntries(
+        Array.from({ length: 10 }, (_, i) => [
+          `${SLEEPER}/matchups/${String(i + 1)}`,
+          [{ roster_id: 6, players_points: { "101": 18, "102": 12 } }],
+        ]),
+      ),
+    };
+  }
+  const scored = () => fakeFetch({ ...routes(), ...matchupRoutes() });
+
+  async function answered(
+    args: readonly string[],
+    options: Parameters<typeof run>[1] = {},
+  ) {
+    const { code, text } = await run([...args, "--json"], {
+      fetch: scored(),
+      ...options,
+    });
+    assert.equal(text.split("\n").length, 1, text);
+    return { code, body: JSON.parse(text) as AnswerEnvelope };
+  }
+
+  /** A workspace whose config and offer snapshot are the ones given. */
+  function inbox(offers: readonly unknown[], retrievedAt: string) {
+    const { dir, env } = workspace();
+    mkdirSync(join(dir, "sleeper"));
+    writeFileSync(
+      join(dir, "sleeper", "latest.json"),
+      JSON.stringify({
+        leagueId: LEAGUE,
+        userId: USER,
+        myRosterId: 6,
+        retrievedAt,
+        possiblyTruncated: false,
+        warnings: ["Public player data may be cached."],
+        offers,
+      }),
+    );
+    return { dir, env };
+  }
+
+  const offer = (transactionId: string) => ({
+    transactionId,
+    direction: "incoming",
+    partner: "Manager A",
+    participantRosterIds: [6, 2],
+    warnings: ["Synthetic offer warning."],
+    unresolvedFaab: [],
+    sends: [
+      {
+        kind: "player",
+        label: "Bravo Catcher",
+        playerId: "102",
+        senderRosterId: 6,
+        recipientRosterId: 2,
+      },
+    ],
+    receives: [
+      {
+        kind: "player",
+        label: "Alpha Runner",
+        playerId: "101",
+        senderRosterId: 2,
+        recipientRosterId: 6,
+      },
+    ],
+  });
+
+  it("prints one JSON answer for a hand-entered trade", async () => {
+    const { code, body } = await answered(trade);
+    assert.equal(code, 0);
+    assert.equal(body.version, 1);
+    assert.equal(body.evaluatedAt, "2026-11-19T12:00:00.000Z");
+    assert.equal(body.snapshot, null);
+    assert.deepEqual(body.problems, []);
+    assert.deepEqual(body.notes, [ATTRIBUTION]);
+    assert.equal(body.answers.length, 1);
+    const [answer] = body.answers;
+    assert.ok(answer);
+    assert.equal(answer.offer, null);
+    assert.equal(answer.ownership.status, "verified");
+    assert.deepEqual(
+      answer.ownership.assets.map((a) => [a.side, a.currentOwnerRosterId]),
+      [
+        ["give", 6],
+        ["get", 2],
+        ["get", 2],
+      ],
+    );
+    assert.equal(answer.weeklyPoints.status, "ok");
+    assert.ok(answer.report.some((line) => line.startsWith("Verdict: ")));
+  });
+
+  it("prints every readable offer and lists the rest as problems", async () => {
+    const { env } = inbox(
+      [
+        offer("71"),
+        { ...offer("72"), direction: "outgoing" },
+        { ...offer("73"), participantRosterIds: [6, 2, 3] },
+        offer("74"),
+        offer("74"),
+        { transactionId: "75" },
+        {},
+      ],
+      "2026-10-01T12:00:00Z",
+    );
+    const { code, body } = await answered(["evaluate", "--offers"], { env });
+    assert.equal(code, 0);
+    assert.deepEqual(
+      body.answers.map((a) => [a.offer?.id, a.offer?.direction]),
+      [
+        ["71", "incoming"],
+        ["72", "outgoing"],
+      ],
+    );
+    assert.deepEqual(
+      body.problems.map((p) => p.offerId),
+      ["75", "unknown", "73", "74"],
+    );
+    assert.equal(body.snapshot?.total, 7);
+    assert.match(body.snapshot.warnings.join("\n"), /stale/);
+    assert.match(body.snapshot.warnings.join("\n"), /2 malformed/);
+    assert.ok(
+      body.snapshot.warnings.includes("Public player data may be cached."),
+    );
+    const caveats = body.answers[0]?.caveats.join("\n") ?? "";
+    assert.match(caveats, /Synthetic offer warning\./);
+    assert.match(caveats, /stale/);
+    assert.equal(body.answers[0]?.market.direction, "withheld");
+
+    const one = await answered(["evaluate", "--offer", "72"], { env });
+    assert.deepEqual(
+      one.body.answers.map((a) => a.offer?.id),
+      ["72"],
+    );
+    assert.deepEqual(
+      one.body.problems.map((p) => p.offerId),
+      [],
+    );
+  });
+
+  it("keeps competing offers, revisit notices and saved decisions", async () => {
+    const quiet = { warnings: [], consenterRosterIds: [2] };
+    const { dir, env } = inbox(
+      [
+        { ...offer("71"), ...quiet },
+        { ...offer("72"), ...quiet },
+        {
+          ...offer("73"),
+          ...quiet,
+          direction: "outgoing",
+          consenterRosterIds: [6],
+        },
+      ],
+      "2026-11-19T11:00:00Z",
+    );
+    env.DYNASTY_GM_JOURNAL_DIR = join(dir, "journal");
+    const { body } = await answered(
+      [
+        "evaluate",
+        "--offers",
+        "--record",
+        "71",
+        "--decision",
+        "pass",
+        "--reason",
+        "Keep WR depth.",
+      ],
+      { env },
+    );
+    const notes = body.notes.join("\n");
+    assert.match(notes, /Competing incoming offers/);
+    assert.match(notes, /Revisit outgoing offer 73/);
+    assert.match(notes, /Saved decision/);
+    assert.ok(body.notes.includes(ATTRIBUTION));
+  });
+
+  it("matches the text verdict", async () => {
+    const text = (await run(trade, { fetch: scored() })).text;
+    const market = (await answered(trade)).body.answers[0]?.market;
+    assert.ok(market);
+    assert.equal(market.direction, "strong_accept");
+    assert.match(text, /^Verdict: Strong accept \(\+40% at market value\)$/m);
+    assert.equal(Math.round(market.margin * 100), 40);
+    assert.equal(market.give, 6000);
+    assert.equal(market.asOf, "2026-11-13");
+  });
+
+  it("still answers when matchups cannot be read", async () => {
+    const { code, body } = await answered(trade, {
+      fetch: fakeFetch(routes()),
+    });
+    assert.equal(code, 0);
+    const [answer] = body.answers;
+    assert.equal(answer?.market.direction, "strong_accept");
+    assert.deepEqual(answer.weeklyPoints, {
+      status: "unavailable",
+      reason: "Weekly matchups could not be read. Retry later.",
+      missing: [],
+    });
+  });
+
+  it("warns when the league season is complete", async () => {
+    const all = routes();
+    const { body } = await answered(trade, {
+      fetch: fakeFetch({
+        ...all,
+        ...matchupRoutes(),
+        [SLEEPER]: { ...all[SLEEPER], status: "complete" },
+      }),
+    });
+    assert.ok(
+      body.answers[0]?.caveats.includes(
+        "This league season is complete. If Sleeper has created next season's league, update leagueId before trusting ownership.",
+      ),
+    );
+  });
+
+  it("adds rule notes for this season and later, not earlier", async () => {
+    const { dir, env } = workspace();
+    writeFileSync(
+      join(dir, "league.json"),
+      JSON.stringify({
+        leagueId: LEAGUE,
+        userId: USER,
+        account: "manager_l",
+        ruleNotes: [
+          { season: 2025, note: "Old synthetic rule." },
+          { season: 2026, note: "Current synthetic rule." },
+          { season: 2027, note: "Next synthetic rule." },
+        ],
+      }),
+    );
+    const { body } = await answered(trade, { env });
+    const caveats = body.answers[0]?.caveats.join("\n") ?? "";
+    assert.match(caveats, /Current synthetic rule\./);
+    assert.match(caveats, /Next synthetic rule\./);
+    assert.doesNotMatch(caveats, /Old synthetic rule/);
+  });
+
+  it("prints a JSON error and exits 1", async () => {
+    for (const [args, message] of [
+      [["evaluate"], /Give both --give and --get/],
+      [["evaluate", "--bogus"], /Unknown option '--bogus'/],
+      [["evaluate", "--offers"], /No readable offer snapshot/],
+      [["review"], /Incompatible options/],
+      [["recon"], /Incompatible options/],
+      [["backtest"], /Incompatible options/],
+      [["nonsense"], /Unknown command/],
+    ] as const) {
+      const { code, text } = await run([...args, "--json"]);
+      assert.equal(code, 1, args.join(" "));
+      assert.equal(text.split("\n").length, 1);
+      const body = JSON.parse(text) as { version: number; error: string };
+      assert.equal(body.version, 1);
+      assert.match(body.error, message);
+    }
+    assert.match((await run(["evaluate", "--json", "--help"])).text, /^Usage:/);
+  });
+
+  it("reads no matchups without --json", async () => {
+    const fetch = scored();
+    await run(trade, { fetch });
+    assert.ok(!fetch.calls.some((url) => url.includes("/matchups/")));
+    assert.ok(!fetch.calls.some((url) => url.includes("/state/nfl")));
   });
 });

@@ -1,5 +1,10 @@
 import { format, type EvaluationContext } from "../analysis/evaluator.ts";
 import {
+  buildAnswer,
+  type TradeAnswer,
+  type WeeklyPoints,
+} from "../analysis/trade-answer.ts";
+import {
   compareIncoming,
   type ComparableBid,
 } from "../analysis/competing-offers.ts";
@@ -57,6 +62,8 @@ interface ObservedOptions {
   applyProposal: EvaluateProposal;
   journalOptions: { now: Date; directory?: string };
   out: (line: string) => void;
+  weekly?: WeeklyPoints;
+  collect?: (answer: TradeAnswer) => void;
 }
 export async function observedOffers({
   snapshotPath,
@@ -73,6 +80,8 @@ export async function observedOffers({
   applyProposal,
   journalOptions,
   out,
+  weekly,
+  collect,
 }: ObservedOptions) {
   const { rosterId: myRosterId, values } = context;
   const snapshot = readOfferSnapshot(snapshotPath);
@@ -92,11 +101,27 @@ export async function observedOffers({
   if (timeIssue) out(timeIssue);
   if (snapshot.possiblyTruncated)
     out("Warning: the reader may not have seen every offer.");
-  if (snapshot.malformed)
-    out(
-      `Skipped ${String(snapshot.malformed)} malformed offer(s). Refresh the reader.`,
-    );
+  const skipped = snapshot.malformed
+    ? `Skipped ${String(snapshot.malformed)} malformed offer(s). Refresh the reader.`
+    : undefined;
+  if (skipped) out(skipped);
   for (const warning of snapshot.warnings) out("Warning: " + warning);
+  const problems = snapshot.malformedIds
+    .filter((id) => flags.offer === undefined || id === flags.offer)
+    .map((offerId) => ({
+      offerId,
+      reason: "Malformed offer row. Refresh the reader.",
+    }));
+  const problem = (offerId: string, reason: string) => {
+    out(reason);
+    if (!problems.some((p) => p.offerId === offerId && p.reason === reason))
+      problems.push({ offerId, reason });
+  };
+  const notes: string[] = [];
+  const note = (line: string) => {
+    notes.push(line);
+    out(line);
+  };
   const bids: ComparableBid[] = [];
   const commitments: { id: string; direction: string; keys: string[] }[] = [];
   let recorded = false;
@@ -113,12 +138,16 @@ export async function observedOffers({
         `[${offer.direction.toUpperCase()}] ${offer.partner} · offer ${offer.transactionId}`,
       );
     if (snapshot.duplicateIds.has(offer.transactionId)) {
-      if (selected) out("Duplicate transaction ID. Refresh the reader.");
+      if (selected)
+        problem(
+          offer.transactionId,
+          "Duplicate transaction ID. Refresh the reader.",
+        );
       continue;
     }
     const trade = fromOffer(offer, myRosterId, config.leagueId, nowTime);
     if (typeof trade === "string") {
-      if (selected) out(trade);
+      if (selected) problem(offer.transactionId, trade);
       continue;
     }
     const assets = [...offer.sends, ...offer.receives];
@@ -161,7 +190,30 @@ export async function observedOffers({
         ? flags.cut
         : undefined,
     );
-    if (selected) report.lines.forEach(out);
+    if (selected) {
+      report.lines.forEach(out);
+      collect?.(
+        buildAnswer({
+          trade,
+          inventory,
+          context: offerContext,
+          report,
+          points: weekly?.points,
+          ...(weekly?.issue && { issue: weekly.issue }),
+          league,
+          roster: rosters.find((r) => r.roster_id === myRosterId),
+          offer: {
+            id: offer.transactionId,
+            direction: offer.direction,
+            partner: offer.partner,
+            observedAt: offer.observedAt ?? null,
+            retrievedAt,
+          },
+          holds: warnings,
+          ruleNotes: config.ruleNotes ?? [],
+        }),
+      );
+    }
     if (
       offer.direction !== "incoming" &&
       !timeIssue &&
@@ -229,7 +281,7 @@ export async function observedOffers({
           },
           journalOptions,
         );
-        out(
+        note(
           receipt.created
             ? "Saved decision to your private journal."
             : "Already recorded this decision.",
@@ -261,7 +313,7 @@ export async function observedOffers({
     throw new CliError(
       "Did not record: requested offer was not found or its terms/availability could not be verified.",
     );
-  compareIncoming(bids, values.asOf, flags.offer).forEach(out);
+  compareIncoming(bids, values.asOf, flags.offer).forEach(note);
   const displayed = flags.offer
     ? bids.filter((b) => b.id === flags.offer)
     : bids;
@@ -270,9 +322,23 @@ export async function observedOffers({
       b.sends.some((a) => commitment.keys.includes(a.key)),
     );
     if (affected.length)
-      out(
+      note(
         `Revisit ${commitment.direction} offer ${commitment.id}: it uses an asset also sent by incoming offer(s) ${affected.map((b) => b.id).join(", ")}. Check availability.`,
       );
   }
-  out(ATTRIBUTION);
+  note(ATTRIBUTION);
+  return {
+    snapshot: {
+      retrievedAt: snapshot.retrievedAt,
+      total: snapshot.total,
+      possiblyTruncated: snapshot.possiblyTruncated,
+      warnings: [
+        ...(timeIssue ? [timeIssue] : []),
+        ...(skipped ? [skipped] : []),
+        ...snapshot.warnings,
+      ],
+    },
+    problems,
+    notes,
+  };
 }

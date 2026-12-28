@@ -96,6 +96,15 @@ export function assessProposal(
         ? `  ${a.label}: unpriced`
         : `  ${a.label.padEnd(38)}${format(a.market).padStart(7)}  ${a.notes.join(", ")}`.trimEnd(),
     );
+  // Why there is no verdict, when there is none.
+  const withheld = supported
+    ? undefined
+    : !actionable
+      ? "Verdict withheld. Resolve the offer terms or ownership before making a decision."
+      : (rosterVerdict ??
+        (kickerOrDefense
+          ? "Verdict withheld: this trade includes a kicker or team defense, and the value source prices neither."
+          : "Verdict withheld: the market evidence does not establish one direction."));
   const lines = [
     `Package: ${validity.status}.`,
     ...reasons.map((s) => "  " + s),
@@ -107,7 +116,7 @@ export function assessProposal(
     ...shapeLines(score.shape),
     "",
   ];
-  if (supported) {
+  if (withheld === undefined) {
     // The record was measured on margins priced the way the displayed one
     // is, so its band always counts. Scenario bands are added only when a
     // pick's slot is unsettled: `supported` means those scenarios are stable,
@@ -156,14 +165,7 @@ export function assessProposal(
       );
     }
   } else {
-    lines.push(
-      !actionable
-        ? "Verdict withheld. Resolve the offer terms or ownership before making a decision."
-        : (rosterVerdict ??
-            (kickerOrDefense
-              ? "Verdict withheld: this trade includes a kicker or team defense, and the value source prices neither."
-              : "Verdict withheld: the market evidence does not establish one direction.")),
-    );
+    lines.push(withheld);
   }
   lines.push(
     "Assumptions:",
@@ -173,5 +175,13 @@ export function assessProposal(
     "Price sensitivity:",
     ...sensitivity.lines.map((s) => "  - " + s),
   );
-  return { validity, score, sensitivity, actionable, supported, lines };
+  return {
+    validity,
+    score,
+    sensitivity,
+    actionable,
+    supported,
+    withheld,
+    lines,
+  };
 }

@@ -92,6 +92,7 @@ Run the Python reader to refresh pending proposals, then use these commands. Rep
 | Question | Command |
 | --- | --- |
 | Which incoming offers spend the same player or original pick? | `npm run evaluate -- --offers` |
+| Can a program or agent read the answer? | `npm run --silent evaluate -- --offers --json` (also with `--offer` or `--give`/`--get`) |
 | Which alternatives would accepting one offer rule out? | `npm run evaluate -- --offer 42` |
 | Which lineup slot changes if I release a player to fit the deal? | `npm run evaluate -- --offer 42 --cut "Player C"` |
 | Where does a speculative offer flip? | `npm run evaluate -- --hypothetical --with 4 --give "Player A" --get "2027 1st from roster 2"` |
@@ -102,6 +103,8 @@ Run the Python reader to refresh pending proposals, then use these commands. Rep
 | Did a candidate improve on the same frozen decisions as the baseline? | `npm run learn -- tests/fixtures/decision-review.example.json` |
 | Try all three workflows without provider accounts | `mkdir -p .local && npm run demo -- .local/preview.html` (choose a new filename, then open it locally; `.local/` is ignored by git and the format check) |
 | How did trading for a pick work out, separately from selecting the rookie? | `npm run backtest -- --pick-history` |
+
+`--json` prints one document. Each answer holds current ownership, the market totals and verdict (or `withheld`), the change in best-lineup weekly points, caveats and the text report. A handled error prints `{"version":1,"error":"..."}` and exits 1. Weekly points never move the verdict. Optional `ruleNotes` in the league config, such as `[{"season": 2031, "note": "..."}]`, become caveats when their season is the league's season or later. Past points are not rescored.
 
 For an unranked player, enter `player:<Sleeper ID>`. With a known counterparty, a pick written without an origin denotes that team's original pick. Include `from roster <ID>` for an acquired right. Multiple active cuts can be supplied as a comma-separated list. The report includes their foregone market value and shows the projected roster membership. Slot coverage uses listed positions, with kickers from the same source's player ID file and team defenses from their Sleeper abbreviation, and assumes incoming players are active. An over-limit trade can go through, but lineup edits and free-agent adds can be locked until the roster fits. [Sleeper’s roster rules](https://support.sleeper.com/en/articles/3956140-can-a-team-go-over-the-roster-limit)
 

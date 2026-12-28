@@ -7,6 +7,13 @@ export { CliError, parseAssets } from "./commands/input.ts";
 import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
 import { observedOffers } from "./commands/observed-offers.ts";
 import {
+  buildAnswer,
+  type AnswerEnvelope,
+  type TradeAnswer,
+  type WeeklyPoints,
+} from "./analysis/trade-answer.ts";
+import { loadSeasonPoints } from "./analysis/weekly-points.ts";
+import {
   resolveOwnership,
   loadProposalInventory,
   type ProposalInventory,
@@ -24,7 +31,11 @@ import { isEntry } from "./entry.ts";
 import type { Asset, Trade } from "./domain/types.ts";
 import { NetworkError, type Fetch } from "./net.ts";
 import { TradeDataError } from "./sleeper/history.ts";
-import { hasCompleteRosters, SleeperPublic } from "./sleeper/public.ts";
+import {
+  hasCompleteRosters,
+  SleeperPublic,
+  type SleeperLeague,
+} from "./sleeper/public.ts";
 import { ValueDataError } from "./values/csv.ts";
 import { ATTRIBUTION, type ValueFormat } from "./values/dynastyprocess.ts";
 import { ValueSource } from "./values/source.ts";
@@ -49,6 +60,21 @@ function accountRoster(
     );
   return mine[0].roster_id;
 }
+async function weeklyPoints(
+  api: SleeperPublic,
+  league: SleeperLeague,
+): Promise<WeeklyPoints> {
+  try {
+    return { points: await loadSeasonPoints(api, league) };
+  } catch (e) {
+    if (!(e instanceof NetworkError)) throw e;
+    return {
+      points: undefined,
+      issue: "Weekly matchups could not be read. Retry later.",
+    };
+  }
+}
+
 export async function main(
   argv: readonly string[],
   deps: CliDeps = {},
@@ -58,6 +84,8 @@ export async function main(
     ((line: string) => {
       console.log(line);
     });
+  // Read before parsing, so that an argument error is JSON too.
+  const json = argv.some((a) => a === "--json" || a.startsWith("--json="));
   try {
     const parsed = parseCommand(argv, out);
     if (parsed.exit !== undefined) return parsed.exit;
@@ -221,8 +249,23 @@ export async function main(
       myRosterId,
       trackRecord,
     );
+    const weekly = json ? await weeklyPoints(api, league) : undefined;
+    const answers: TradeAnswer[] = [];
+    // In JSON mode the document is the only thing printed.
+    const text = json ? () => undefined : out;
+    const print = (
+      rest: Pick<AnswerEnvelope, "snapshot" | "problems" | "notes">,
+    ) => {
+      const envelope: AnswerEnvelope = {
+        version: 1,
+        evaluatedAt: nowTime,
+        answers,
+        ...rest,
+      };
+      out(JSON.stringify(envelope));
+    };
     if (flags.offers || flags.offer) {
-      await observedOffers({
+      const observed = await observedOffers({
         snapshotPath: join(directory, "sleeper", "latest.json"),
         config,
         context,
@@ -236,8 +279,13 @@ export async function main(
         inventoryFor,
         applyProposal,
         journalOptions,
-        out,
+        out: text,
+        ...(weekly && {
+          weekly,
+          collect: (answer: TradeAnswer) => answers.push(answer),
+        }),
       });
+      if (json) print(observed);
       return 0;
     }
     if (flags.give === undefined || flags.get === undefined)
@@ -281,14 +329,26 @@ export async function main(
         },
       ],
     };
-    const report = applyProposal(
-      trade,
-      inventory,
-      context,
-      flags.hypothetical ? ["Explicit hypothetical estimate."] : [],
-      flags.cut,
-    );
-    ["Proposed trade", ...report.lines, ATTRIBUTION].forEach(out);
+    const holds = flags.hypothetical ? ["Explicit hypothetical estimate."] : [];
+    const report = applyProposal(trade, inventory, context, holds, flags.cut);
+    ["Proposed trade", ...report.lines, ATTRIBUTION].forEach(text);
+    if (weekly) {
+      answers.push(
+        buildAnswer({
+          trade,
+          inventory,
+          context,
+          report,
+          ...weekly,
+          league,
+          roster: rosters.find((r) => r.roster_id === myRosterId),
+          offer: null,
+          holds,
+          ruleNotes: config.ruleNotes ?? [],
+        }),
+      );
+      print({ snapshot: null, problems: [], notes: [ATTRIBUTION] });
+    }
     return report.validity.status === "impossible" && !flags.hypothetical
       ? 1
       : 0;
@@ -305,7 +365,11 @@ export async function main(
         typeof error.code === "string" &&
         error.code.startsWith("ERR_PARSE_ARGS"))
     ) {
-      out(error.message);
+      out(
+        json
+          ? JSON.stringify({ version: 1, error: error.message })
+          : error.message,
+      );
       return 1;
     }
     throw error;

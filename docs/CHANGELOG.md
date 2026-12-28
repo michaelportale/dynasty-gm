@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-28 - Return one structured trade answer with --json
+- Why: an agent consuming the evaluator had to parse report text to learn who owns what, whether there is a verdict and why.
+- `evaluate --json` prints one versioned document with ownership, market totals, the weekly-points change, caveats and the text report. Unreadable offers are listed as problems, cross-offer notices as notes, and errors are JSON too.
+- The league config accepts optional `ruleNotes`, shown as caveats from the league's season on. Text output is unchanged and reads no matchups.
+
 ## 2026-12-28 - Use last season until four weeks are scored
 - Why: with one to three scored weeks no player has 4 games, so the comparison was unavailable for the first month of every season.
 - Weekly points now read the previous season until the current one has 4 scored weeks, and keep the short current season only when there is nothing earlier. One unreadable player score no longer drops the rest of its row.
