@@ -15,10 +15,15 @@ CONFIG_PATH = Path(os.environ.get("DYNASTY_GM_CONFIG") or DEFAULT_PATH).absolute
 def _load():
     path = CONFIG_PATH
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        # Pin the parent before reading identity. A link to the file itself
+        # still keeps the inbox beside the link.
+        parent_is_link = path.parent.is_symlink()
+        directory = path.parent.resolve(strict=True)
+        identity = directory.stat()
+        data = json.loads((directory / path.name).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
+        return None, path.parent, None, False
+    except (OSError, RuntimeError, ValueError):
         raise SystemExit(f"League config at {path} is unreadable or not valid JSON.")
     for key in ("leagueId", "userId", "account"):
         if not isinstance(data.get(key), str) or not data[key].strip():
@@ -27,15 +32,22 @@ def _load():
     if not isinstance(names, dict):
         raise SystemExit(f"League config at {path} has an invalid 'managerNames'.")
     data["managerNames"] = {str(k).lower(): str(v) for k, v in names.items()}
-    return data
+    return data, directory, identity, parent_is_link
 
 
-_CONFIG = _load()
+_CONFIG, CONFIG_DIRECTORY, _DIRECTORY_STAT, PARENT_IS_LINK = _load()
 CONFIGURED = _CONFIG is not None
 LEAGUE_ID = _CONFIG["leagueId"] if CONFIGURED else None
 USER_ID = _CONFIG["userId"] if CONFIGURED else None
 ACCOUNT = _CONFIG["account"] if CONFIGURED else None
 MANAGER_NAMES = _CONFIG["managerNames"] if CONFIGURED else {}
+
+
+def directory_unchanged():
+    try:
+        return _DIRECTORY_STAT is not None and os.path.samestat(_DIRECTORY_STAT, CONFIG_DIRECTORY.stat())
+    except OSError:
+        return False
 
 
 def require():

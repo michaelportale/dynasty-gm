@@ -14,15 +14,25 @@ ROOT = Path(__file__).resolve().parents[2]
 # Use fresh interpreter state for each account. Stub only credential and HTTP I/O.
 READ_EMPTY = """
 import sys
+from pathlib import Path
 sys.path.insert(0, 'scripts')
 from unittest.mock import patch
 import sleeper_reader as reader
+
+def players():
+    if len(sys.argv) > 1:
+        current = Path("current")
+        if not current.is_symlink():
+            current.rename("previous")
+        Path(sys.argv[1]).replace(current)
+    return {}
+
 with (patch.object(reader.Keychain, 'read', return_value='synthetic'),
       patch.object(reader, 'SleeperClient') as client):
     api = client.return_value
     api.rosters.return_value = [{'roster_id': 6, 'owner_id': reader.USER_ID}]
     api.pending.return_value = []
-    api.players.return_value = {}
+    api.players.side_effect = players
     api.users.return_value = []
     api.picks.return_value = []
     raise SystemExit(reader.main(['offers']))
@@ -47,9 +57,12 @@ class SnapshotPathTests(unittest.TestCase):
         path.write_text(json.dumps({"leagueId": "1", "userId": user, "account": "alias-" + user}))
         return path
 
-    def read(self, override=None):
+    def read(self, override=None, *, switch_to=None):
         env = {} if override is None else {"DYNASTY_GM_CONFIG": str(override)}
-        return subprocess.run([sys.executable, "-B", "-c", READ_EMPTY], cwd=self.root, env=env,
+        command = [sys.executable, "-B", "-c", READ_EMPTY]
+        if switch_to is not None:
+            command.append(str(switch_to))
+        return subprocess.run(command, cwd=self.root, env=env,
                               check=False, capture_output=True, text=True, timeout=10)
 
     def test_git_ignores_relocated_inbox_files_but_not_source_or_fixtures(self):
@@ -131,3 +144,40 @@ class SnapshotPathTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((link.parent / "sleeper/latest.json").is_file())
         self.assertFalse((config.parent / "sleeper").exists())
+
+    def test_profile_link_switch_during_retrieval_cannot_redirect_publication(self):
+        for name, user in (("first", "10"), ("second", "11")):
+            (self.root / name).mkdir()
+            self.config(f"{name}/profile", user)
+        current = self.root / "current"
+        current.symlink_to(self.root / "first", target_is_directory=True)
+        switch = self.root / "switch"
+        switch.symlink_to(self.root / "second", target_is_directory=True)
+        result = self.read("current/profile/league.json", switch_to=switch)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(current.resolve(), self.root / "second")
+        self.assertFalse((self.root / "second/profile/sleeper").exists())
+        latest = self.root / "first/profile/sleeper/latest.json"
+        self.assertEqual(json.loads(latest.read_text())["userId"], "10")
+        self.assertIn(str(latest), result.stdout)
+
+    def test_physical_parent_replaced_during_retrieval_aborts_without_writes(self):
+        for name, user in (("current", "10"), ("second", "11")):
+            (self.root / name).mkdir()
+            self.config(f"{name}/profile", user)
+        switch = self.root / "switch"
+        switch.symlink_to(self.root / "second", target_is_directory=True)
+        result = self.read("current/profile/league.json", switch_to=switch)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("directory changed", result.stderr)
+        self.assertFalse((self.root / "second/profile/sleeper").exists())
+        self.assertFalse((self.root / "previous/profile/sleeper").exists())
+
+    def test_default_symlinked_storage_parent_is_still_refused(self):
+        target = self.config("profile", "10").parent
+        (self.root / ".local").symlink_to(target, target_is_directory=True)
+        result = self.read()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("symlinked", result.stderr)
+        self.assertFalse((target / "sleeper").exists())

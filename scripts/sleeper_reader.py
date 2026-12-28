@@ -11,7 +11,7 @@ from sleeper_local import config
 from sleeper_local.offers import USER_ID, ReaderError, normalize_offers, resolve_roster
 from sleeper_local.snapshots import publish_snapshot
 
-SNAPSHOT_DIRECTORY = config.CONFIG_PATH.parent / "sleeper"
+SNAPSHOT_DIRECTORY = config.CONFIG_DIRECTORY / "sleeper"
 
 
 class SafeParser(argparse.ArgumentParser):
@@ -78,6 +78,9 @@ def _run(args):
         print("Live API access not checked; run offers to verify it.")
         return 0
 
+    # Resolving the config parent must not bypass the storage link checks.
+    if config.PARENT_IS_LINK and (config.CONFIG_PATH.parent.name == ".local" or not SNAPSHOT_DIRECTORY.exists()):
+        raise ReaderError("Refusing symlinked snapshot storage.")
     client = SleeperClient()
     rosters = client.rosters()
     roster_id = resolve_roster(rosters, USER_ID)
@@ -88,6 +91,8 @@ def _run(args):
     if len(trades) >= LIMIT:
         report["possiblyTruncated"] = True
         report["warnings"].append("The query limit was reached; the offer list may be truncated.")
+    if not config.directory_unchanged():
+        raise ReaderError("The league config directory changed during retrieval. Run offers again.")
     report = publish_snapshot(report, SNAPSHOT_DIRECTORY)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
