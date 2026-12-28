@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-28 - Maintainer's Claude settings; build plan removed
+- Why: the maintainer wants this project to use the same Claude settings as their other work, and the offseason trade plan is finished.
+- `.claude/settings.json` is now a copy of those settings. Claude no longer runs the Stop checks or the design detector here, asks before a force-push instead of refusing, and is not blocked from reading `.local/`. Codex reads the same deny list, so its guard changes too; it keeps its own Stop checks.
+- Removed the finished build plan. Its decisions are in ADR 0005, the architecture notes and the entries below.
+
 ## 2026-12-28 - Give the real reason in a trade answer
 - Why: a final review found caveats in `evaluate --json` that were missing or gave the wrong cause, and a second look the next day that was refused.
 - A caveat names each pick without a settled slot and how the market total prices it, with or without a saved league price. When values are over 14 days old, a caveat gives their dates and ages in place of the general "does not establish one direction". A `--hypothetical` sketch gets its own reason.
