@@ -1547,6 +1547,8 @@ it("documents the decision commands without a network request", async () => {
     "--pick-history",
     "--days",
     "--hypothetical",
+    // \`npm run\` would print lines of its own around the document.
+    "node src/cli.ts evaluate --offers --json",
   ])
     assert.ok(r.text.includes(token), token);
 });
@@ -2205,17 +2207,26 @@ describe("evaluate --json", () => {
 
   it("says which cut players the totals include", async () => {
     const all = routes();
-    const { body } = await answered([...trade, "--cut", "Delta Thrower"], {
-      fetch: fakeFetch({
-        ...all,
-        ...matchupRoutes(),
-        [`${SLEEPER}/rosters`]: all[`${SLEEPER}/rosters`].map((r) =>
-          r.roster_id === 6 ? { ...r, players: ["102", "104"] } : r,
-        ),
-      }),
+    const rostered = {
+      ...all,
+      [`${SLEEPER}/rosters`]: all[`${SLEEPER}/rosters`].map((r) =>
+        r.roster_id === 6 ? { ...r, players: ["102", "104"] } : r,
+      ),
+    };
+    // The cut player needs games, or there are no weekly points to speak of.
+    const weeks = Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [
+        `${SLEEPER}/matchups/${String(i + 1)}`,
+        [{ roster_id: 6, players_points: { "101": 18, "102": 12, "104": 9 } }],
+      ]),
+    );
+    const command = [...trade, "--cut", "Delta Thrower"];
+    const { body } = await answered(command, {
+      fetch: fakeFetch({ ...rostered, ...matchupRoutes(), ...weeks }),
     });
     const [answer] = body.answers;
     assert.equal(answer?.market.give, 10_000);
+    assert.equal(answer.weeklyPoints.status, "ok");
     assert.ok(
       answer.caveats.includes(
         "Includes cutting Delta Thrower: the give total, margin and weekly points count each cut as given up.",
@@ -2223,6 +2234,15 @@ describe("evaluate --json", () => {
     );
     const uncut = (await answered(trade)).body.answers[0];
     assert.doesNotMatch(uncut?.caveats.join("\n") ?? "", /cutting/);
+    const gameless = await answered(command, {
+      fetch: fakeFetch({ ...rostered, ...matchupRoutes() }),
+    });
+    assert.equal(gameless.body.answers[0]?.weeklyPoints.status, "unavailable");
+    assert.ok(
+      gameless.body.answers[0].caveats.includes(
+        "Includes cutting Delta Thrower: the give total and margin count each cut as given up.",
+      ),
+    );
   });
 
   it("keeps competing offers, revisit notices and saved decisions", async () => {

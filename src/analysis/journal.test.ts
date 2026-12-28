@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -622,4 +623,65 @@ test("reads a decision saved before this change", async (t) => {
     saveDecision(scope, { ...input, trade: { ...trade, id: "41" } }, o),
     { id, created: false },
   );
+});
+
+for (const [step, method, failing] of [
+  ["the directory sync", "fsyncSync", 2],
+  ["removing the temporary file", "unlinkSync", 1],
+] as const)
+  test(`says a decision may have been saved when ${step} fails`, (t) => {
+    const o = sandbox(t);
+    const real = fs[method] as (target: unknown) => void;
+    let calls = 0;
+    const mocked = t.mock.method(fs, method, (target: unknown) => {
+      if (++calls === failing)
+        throw Object.assign(new Error("Synthetic fault."), { code: "EIO" });
+      real(target);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(
+        () => saveDecision(scope, input, o),
+        (e) =>
+          e instanceof Error &&
+          // A code would turn the reason into the generic journal message.
+          !("code" in e) &&
+          e.message ===
+            "The decision may have been saved. Run the same command again to check.",
+      );
+    } finally {
+      mocked.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(saveDecision(scope, input, o).created, false);
+  });
+
+test("keeps the cause of a failure that happened before anything was saved", (t) => {
+  const o = sandbox(t);
+  const mocked = t.mock.method(fs, "fsyncSync", () => {
+    throw new Error("Synthetic fault.");
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(
+      () => saveDecision(scope, input, o),
+      /^Error: Synthetic fault/,
+    );
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(readDecisions(scope, o).length, 0);
+});
+
+test("review says a hand-entered record had no observed offer", async (t) => {
+  const o = sandbox(t);
+  saveDecision(
+    scope,
+    { ...input, observedAt: null, offerEvidence: { source: "hand-entered" } },
+    o,
+  );
+  const text = await reviewText(o);
+  assert.match(text, /^Hand-entered; no offer was observed\.$/m);
+  assert.doesNotMatch(text, /Recorded observation|retrieval time/);
 });

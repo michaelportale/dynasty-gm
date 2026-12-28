@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-28 - Tighten what an agent can misread
+- Why: an agent repeats `evaluate --json` as fact, and a few outputs could be read as saying more than was known.
+- A requested decision is now saved after every offer is evaluated, so an error cannot be reported for a record that exists. Text output and line order are unchanged.
+- When publishing fails after the record is in place, the reason says it may have been saved and to run the same command again.
+- A caveat names the season when weekly points come from an earlier one. The cut caveat mentions weekly points only when there are some.
+- `review` says a hand-entered record had no observed offer. The `--json` usage line calls `node` directly.
+
 ## 2026-12-28 - Record hand-entered trades and review by date
 - Why: a trade discussed by text could not be recorded, and review had no season-end date.
 - `evaluate --give ... --get ... --decision ... --reason ...` saves a record marked hand-entered under `manual-<date>`, when ownership is verified. No offer time or status is invented.

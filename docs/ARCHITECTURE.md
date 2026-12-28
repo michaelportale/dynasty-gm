@@ -80,7 +80,8 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
    those in the trade. Caveats also name categories with too few trades to
    fit and say when an unsettled pick's price assumes a slot.
    `recorded` reports the journal result; a failed save keeps the answers and
-   exits 1, and a saved record holds the answer that was printed.
+   exits 1. The answer is stored when the record is first saved, and `already`
+   leaves the earlier record unchanged.
 
 ## Not yet verified live
 

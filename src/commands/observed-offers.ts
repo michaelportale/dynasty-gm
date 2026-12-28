@@ -27,7 +27,11 @@ import type { LeagueConfig } from "../config.ts";
 import { CliError } from "./input.ts";
 import type { ParsedCommand } from "./options.ts";
 import type { EvaluateProposal } from "./evaluate-proposal.ts";
-import { recordedLine, tryRecord } from "./record-decision.ts";
+import {
+  recordedLine,
+  tryRecord,
+  type RecordInput,
+} from "./record-decision.ts";
 function offerTerms(o: ReaderOffer) {
   const terms = (items: ReaderOffer["sends"]) =>
     items.map((a) => ({
@@ -80,10 +84,19 @@ export async function observedOffers({
   inventoryFor,
   applyProposal,
   journalOptions,
-  out,
+  out: write,
   answering,
 }: ObservedOptions) {
   const { rosterId: myRosterId, values } = context;
+  // The decision is saved only after everything that can throw, so that an
+  // error is never reported for a record that exists. Lines that follow the
+  // saved decision's place in the text are held until then.
+  let pending: RecordInput | undefined;
+  const held: string[] = [];
+  const out = (line: string) => {
+    if (pending) held.push(line);
+    else write(line);
+  };
   const snapshot = readOfferSnapshot(snapshotPath);
   if (
     snapshot.leagueId !== config.leagueId ||
@@ -237,7 +250,7 @@ export async function observedOffers({
       });
     }
     if (offer.transactionId === recording?.id && report.actionable) {
-      recorded = tryRecord({
+      pending = {
         config,
         rosterId: myRosterId,
         trade,
@@ -264,11 +277,7 @@ export async function observedOffers({
         },
         answer,
         journalOptions,
-      });
-      // Text stops here, as before. A JSON reader still gets the answers.
-      if (recorded.status === "failed" && !answering)
-        throw new CliError(recorded.reason);
-      out(recordedLine(recorded));
+      };
     }
     if (report.actionable) {
       const send = trade.sides[0].sends.map((t) => t.asset);
@@ -288,7 +297,7 @@ export async function observedOffers({
       });
     }
   }
-  if (recording && !recorded) {
+  if (recording && !pending) {
     const reason =
       "Did not record: requested offer was not found or its terms/availability could not be verified.";
     if (!answering) throw new CliError(reason);
@@ -308,6 +317,14 @@ export async function observedOffers({
       );
   }
   note(ATTRIBUTION);
+  if (pending) {
+    recorded = tryRecord(pending);
+    // Text stops at the decision's place. A JSON reader still gets the answers.
+    if (recorded.status === "failed" && !answering)
+      throw new CliError(recorded.reason);
+    write(recordedLine(recorded));
+    for (const line of held) write(line);
+  }
   return {
     snapshot: {
       retrievedAt: snapshot.retrievedAt,

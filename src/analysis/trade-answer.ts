@@ -189,7 +189,12 @@ export function buildAnswer({
     ...leaguePriceCaveats(leaguePrice, prices, openPick),
     ...(cuts.length
       ? [
-          `Includes cutting ${cuts.join(", ")}: the give total, margin and weekly points count each cut as given up.`,
+          `Includes cutting ${cuts.join(", ")}: the give total${compared.status === "ok" ? ", margin and weekly points" : " and margin"} count each cut as given up.`,
+        ]
+      : []),
+    ...(compared.status === "ok" && compared.season < Number(league.season)
+      ? [
+          `Weekly points are from the ${String(compared.season)} season, not ${league.season}.`,
         ]
       : []),
     ...(report.withheld ? [report.withheld] : []),

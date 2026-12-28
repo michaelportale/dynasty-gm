@@ -91,6 +91,19 @@ describe("buildAnswer", () => {
     );
   });
 
+  it("says when weekly points come from an earlier season", () => {
+    const points = seasonPoints({ "101": 8, "102": 8 });
+    assert.ok(
+      answer("102", "101", { ...points, season: 2025 }).caveats.includes(
+        "Weekly points are from the 2025 season, not 2026.",
+      ),
+    );
+    assert.doesNotMatch(
+      answer("102", "101", points).caveats.join("\n"),
+      /Weekly points are from/,
+    );
+  });
+
   it("compares no points for a trade that cannot happen", () => {
     const result = answer("101", "102");
     assert.equal(result.ownership.status, "impossible");

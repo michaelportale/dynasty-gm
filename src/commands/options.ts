@@ -8,7 +8,7 @@ export const USAGE = `Usage:
   npm run evaluate -- --offer <ID> [--cut "Player C, Player D"]
   npm run evaluate -- --offers --record <ID> --decision accept|pass|hold --reason "..."
   npm run evaluate -- --give ... --get ... --decision accept|pass|hold --reason "..."
-  npm run evaluate -- --offers --json             one JSON document, also with --offer or --give/--get
+  node src/cli.ts evaluate --offers --json         one JSON document, also with --offer or --give/--get
   npm run review -- --days 30 [--roster <ID>]      review journaled decisions at the same horizon
   npm run review -- --until <YYYY-MM-DD>           review them all at the end of that UTC day
   npm run recon -- [--round <number>]            read-only playoff opponent and seeding

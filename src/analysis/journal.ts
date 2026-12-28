@@ -448,15 +448,18 @@ function initialBaseline(r: Entry): string {
       : "included the old age and need adjustments";
   return `Initial baseline (${basis}): ${r.baseline.direction}; market receive ${String(r.baseline.marketGet)}, give ${String(r.baseline.marketGive)}. ${r.baseline.summary}`;
 }
+const handEntered = z.object({ source: z.literal("hand-entered") });
 export function renderDecisionReview(rows: readonly ReviewRow[]): string[] {
   if (!rows.length)
     return ["No saved decisions for this league, account and roster."];
   return rows.flatMap((r) => [
     `Offer ${r.record.offerId} • ${r.record.decision} on ${r.record.decidedAt} • cutoff ${r.cutoff} • ${r.grade ?? r.status}. ${r.detail} Actual outcome unknown.`,
     `Reason: ${r.record.reason}`,
-    r.record.retrievedAt
-      ? `Source observation ${r.record.observedAt ?? "unavailable"}, retrieved ${r.record.retrievedAt}.`
-      : `Recorded observation ${r.record.observedAt ?? "unavailable"}. Separate retrieval time unavailable.`,
+    handEntered.safeParse(r.record.offerEvidence).success
+      ? "Hand-entered; no offer was observed."
+      : r.record.retrievedAt
+        ? `Source observation ${r.record.observedAt ?? "unavailable"}, retrieved ${r.record.retrievedAt}.`
+        : `Recorded observation ${r.record.observedAt ?? "unavailable"}. Separate retrieval time unavailable.`,
     `Initial market: DynastyProcess ${r.record.market.format} • player quotes ${r.record.market.asOf}${r.record.assessment?.picksAsOf ? ", pick quotes " + r.record.assessment.picksAsOf : ""} (${r.record.market.snapshot.sha}).`,
     initialBaseline(r.record),
     ...(r.record.assessment?.cuts.length
