@@ -250,10 +250,12 @@ def _atomic_json(inbox, name, payload, *, verify, expected=None):
         raise
 
 
-def publish_snapshot(report, directory, *, expected_parent=None):
-    """Return this writer's selected report, even if another writer subsequently replaces latest."""
+def publish_snapshot(report, directory, *, expected_parent=None, notices: list[str] | None = None):
+    """Return this writer's report and keep post-save notices out of the snapshot."""
     selected = sanitize_report(report)
     directory = Path(directory).absolute()
+    committed = False
+    notice = None
     try:
         with (_open_inbox(directory, expected_parent) as (parent, inbox),
               _writer_lock(inbox, selected) as lock):
@@ -273,10 +275,23 @@ def publish_snapshot(report, directory, *, expected_parent=None):
             stamp = selected["retrievedAt"].replace(":", "")
             _atomic_json(inbox, f"snapshot-{stamp}-{uuid.uuid4().hex}.json", payload, verify=verify)
             _atomic_json(inbox, "latest.json", payload, verify=verify, expected=version)
+            # The baseline has advanced. Retrying would hide this report's changes.
+            committed = True
             verify()
-            return selected
-    except (OSError, ValueError, UnicodeError):
-        raise ReaderError("Could not save the private snapshot; the previous latest snapshot was preserved.") from None
+    except ReaderError:
+        if not committed:
+            raise
+        notice = "Snapshot saved in the original inbox. Check the selected profile before using latest.json."
+    except (OSError, ValueError):
+        if not committed:
+            raise ReaderError(
+                "Could not save the private snapshot. The previous latest snapshot was preserved."
+            ) from None
+        notice = "Snapshot saved, but the reader could not finish closing the inbox."
+
+    if notice and notices is not None:
+        notices.append(notice)
+    return selected
 
 
 def save_snapshot(report, directory):

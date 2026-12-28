@@ -46,7 +46,8 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
    It refuses older reads and checks the size of the JSON including changes.
    It then tightens permissions and atomically replaces each file in order,
    history then latest, checking the directory and lock before each replacement.
-   The CLI renders the report returned by the writer. A capped read leaves
+   Replacing latest commits the report. The CLI renders it even if the final
+   location check or cleanup raises a warning. A capped read leaves
    missing offers uncertain. Even a complete read cannot establish execution.
 3. `evaluate --offers` reads `sleeper/latest.json` beside the selected config
    (default `.local/sleeper/latest.json`). It checks league, user and current

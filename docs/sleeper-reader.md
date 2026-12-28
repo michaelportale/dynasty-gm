@@ -161,13 +161,21 @@ history and latest untouched.
 The reader verifies the config directory and keeps the inbox open through
 locking, both writes and temporary file cleanup. Renaming a directory cannot
 redirect those operations into a replacement profile. The reader checks the
-directory and lock before each atomic replacement. If it detects a change,
-check the selected profile before retrying. If replacing latest fails, the
-prior latest remains and a new history file may already exist. A busy writer
-fails promptly and can be retried. Text and `--json` use that command's published
-report even if another writer immediately refreshes latest. Labels are
-limited to 150 characters after filtering control characters. An alias
-left blank by filtering or clipping displays as `Unknown manager`.
+directory and lock before each atomic replacement. If either check fails
+before replacing latest, check the selected profile before retrying. A failed
+replacement leaves the prior latest intact, though a new history file may
+already exist. A busy writer fails promptly and can be retried.
+
+Replacing `latest.json` completes the save. If the final path or lock check
+fails or the reader has trouble closing the inbox, `offers` still exits
+successfully and prints the saved report. It warns on stderr and omits the
+path. Check the selected profile before using that inbox. A retry would
+compare against the report just saved.
+
+Text and `--json` use that command's published report even if another writer
+immediately refreshes latest. Labels are limited to 150 characters after
+filtering control characters. An alias left blank by filtering or clipping
+displays as `Unknown manager`.
 
 New proposal IDs must be strings of 1 to 24 ASCII digits. Keep every digit,
 including leading zeros. The [public transaction examples](https://docs.sleeper.com/#get-transactions)

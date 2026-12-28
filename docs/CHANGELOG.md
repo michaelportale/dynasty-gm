@@ -2,6 +2,9 @@
 
 Newest first.
 
+## 2026-12-27 - Preserve the change summary after a successful save
+- Once the reader replaces `latest.json`, it returns the saved report even if the profile moves or closing the inbox fails. In those cases the CLI warns on stderr and omits the path. The first run shows the changes before a retry advances the baseline again.
+
 ## 2026-12-27 - Keep snapshot writes and interrupted history with one account
 - The reader holds the verified directories open throughout publication. Swapping a profile cannot redirect permission changes, history, latest or temporary file cleanup into another inbox.
 - When latest is missing, the reader checks remaining reports against the league, user and roster. Retrying an interrupted first write preserves compatible history and starts a new baseline.

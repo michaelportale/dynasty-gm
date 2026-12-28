@@ -91,12 +91,18 @@ def _run(args):
     if len(trades) >= LIMIT:
         report["possiblyTruncated"] = True
         report["warnings"].append("The query limit was reached; the offer list may be truncated.")
-    report = publish_snapshot(report, SNAPSHOT_DIRECTORY, expected_parent=config.CONFIG_DIRECTORY_STAT)
+    notices = []
+    report = publish_snapshot(
+        report, SNAPSHOT_DIRECTORY, expected_parent=config.CONFIG_DIRECTORY_STAT, notices=notices
+    )
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
         print(render_report(report))
-        print(f"\nSaved privately: {SNAPSHOT_DIRECTORY / 'latest.json'}")
+        if not notices:
+            print(f"\nSaved privately: {SNAPSHOT_DIRECTORY / 'latest.json'}")
+    for notice in notices:
+        print(f"Warning: {notice}", file=sys.stderr)
     return 0
 
 

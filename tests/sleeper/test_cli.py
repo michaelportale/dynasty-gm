@@ -2,6 +2,7 @@ import contextlib
 import importlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -140,6 +141,69 @@ class CliTests(ReaderCliCase):
         self.assertEqual(json.loads((self.directory / "latest.json").read_text())["offers"], [])
         self.assertEqual(len(json.loads(output)["offers"]), 1)
         self.assertIn(output, [p.read_text() for p in self.directory.glob("snapshot-*.json")])
+
+    def test_profile_move_at_latest_replacement_returns_the_saved_changes(self):
+        for phase, args in (("before", ["offers"]), ("after", ["offers", "--json"])):
+            with self.subTest(phase=phase):
+                root = Path(self.temporary.name) / phase
+                profile, moved, other = root / "active", root / "moved", root / "other"
+                self.directory = profile / "sleeper"
+                profile.mkdir(parents=True)
+                code, _, errors, _ = self.invoke(["offers"], Routes([ALPHA_OFFER]))
+                self.assertEqual(code, 0, errors)
+                latest = self.directory / "latest.json"
+                foreign = json.dumps(dict(json.loads(latest.read_text()), userId="9"))
+                (other / "sleeper").mkdir(parents=True)
+                (other / "sleeper/latest.json").write_text(foreign)
+                replace = os.replace
+
+                def switch_profile():
+                    profile.rename(moved)
+                    other.rename(profile)
+
+                def move_at_replace(source, destination, **kwargs):
+                    if destination == "latest.json" and phase == "before":
+                        switch_profile()
+                    replace(source, destination, **kwargs)
+                    if destination == "latest.json" and phase == "after":
+                        switch_profile()
+
+                with patch.object(os, "replace", move_at_replace):
+                    code, output, errors, _ = self.invoke(args, Routes([]))
+                original = moved / "sleeper"
+                saved = (original / "latest.json").read_text()
+                self.assertEqual(json.loads(saved)["changes"]["noLongerProposed"], [ALPHA_OFFER["transaction_id"]])
+                self.assertIn(saved, [p.read_text() for p in original.glob("snapshot-*.json")])
+                self.assertFalse(list(original.glob(".pending-*")))
+                self.assertEqual(latest.read_text(), foreign)
+                self.assertEqual(list(self.directory.iterdir()), [latest])
+                self.assertEqual(code, 0, errors)
+                self.assertIn("saved", errors.lower())
+                self.assertIn("profile", errors.lower())
+                self.assertNotIn("retry", errors.lower())
+                self.assertNotIn(str(latest), output + errors)
+                if "--json" in args:
+                    self.assertEqual(output, saved)
+                else:
+                    self.assertIn("No longer proposed: " + ALPHA_OFFER["transaction_id"], output)
+
+    def test_lock_close_error_after_publication_keeps_json_and_reports_success(self):
+        close = os.close
+        lock = self.directory / ".lock"
+
+        def close_with_error(fd):
+            is_lock = lock.exists() and os.path.samestat(os.fstat(fd), lock.stat())
+            close(fd)
+            if is_lock:
+                raise OSError("synthetic-secret")
+
+        with patch.object(os, "close", close_with_error):
+            code, output, errors, _ = self.invoke(["offers", "--json"])
+        saved = (self.directory / "latest.json").read_text()
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(output, saved)
+        self.assertIn("saved", errors.lower())
+        self.assertNotIn("synthetic-secret", output + errors)
 
     def test_failed_read_preserves_snapshot_and_outputs_no_secret(self):
         self.invoke(["offers"])
