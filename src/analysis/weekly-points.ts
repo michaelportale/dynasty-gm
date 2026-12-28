@@ -58,7 +58,10 @@ async function readSeason(
   };
 }
 
-/** This season's completed weeks, or last season's before any are played. */
+/**
+ * This season's completed weeks, or last season's until MIN_GAMES are scored:
+ * before then no player could have enough games to be compared.
+ */
 export async function loadSeasonPoints(
   api: SleeperPublic,
   league: SleeperLeague,
@@ -72,8 +75,10 @@ export async function loadSeasonPoints(
   const current = await readSeason(api, league, lastWeek);
   const previous = league.previous_league_id;
   // Sleeper marks a first-year league with "0" as well as with nothing.
-  if (current || !previous || previous === "0") return current;
-  return readSeason(api, await api.league(previous), LAST_WEEK);
+  if ((current?.weeks ?? 0) >= MIN_GAMES || !previous || previous === "0")
+    return current;
+  const earlier = await readSeason(api, await api.league(previous), LAST_WEEK);
+  return earlier ?? current;
 }
 
 export type PointsChange =
@@ -177,9 +182,12 @@ export function comparePoints({
   if (sides.some((ids) => ids.length > 64))
     return unavailable("Weekly points can weigh at most 64 players.");
   const before = best(sides[0] ?? []);
-  if (before.status !== "ok") return unavailable(before.reason);
   const traded = best(sides[1] ?? []);
-  if (traded.status !== "ok") return unavailable(traded.reason);
+  // The solver words its reasons for a live lineup call, which this is not.
+  if (before.status !== "ok" || traded.status !== "ok")
+    return unavailable(
+      "Weekly points could not set a starting lineup: no rostered player with enough games fits a starting slot.",
+    );
   return {
     status: "ok",
     season: points.season,

@@ -13,9 +13,9 @@ const RosterId = z.number().int().positive();
 const NumericId = z.string().regex(/^\d{1,24}$/);
 
 /**
- * Playoff recon reads a few fields no other command needs. These schemas are
- * shared, so a value recon cannot use must never fail the read for everyone
- * else: it reads as absent, and recon declines to project.
+ * For fields only some commands read, such as playoff recon and weekly points.
+ * These schemas are shared, so a value one command cannot use must never fail
+ * the read for everyone else: it reads as absent, and that command declines.
  */
 const reconOnly = <T extends z.ZodType>(schema: T) =>
   schema.optional().catch(undefined);
@@ -91,7 +91,10 @@ const WeeklyScore = z.object({
   roster_id: RosterId,
   points: z.number().nullish(),
   custom_points: z.number().nullish(),
-  players_points: reconOnly(z.record(z.string(), z.number().nullable())),
+  // One unreadable score must not cost the row's other players theirs.
+  players_points: reconOnly(
+    z.record(z.string(), z.number().nullable().catch(null)),
+  ),
 });
 export type SleeperWeeklyScore = z.infer<typeof WeeklyScore>;
 

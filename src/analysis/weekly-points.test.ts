@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { NetworkError } from "../net.ts";
 import { SleeperPublic, type SleeperLeague } from "../sleeper/public.ts";
 import { fakeFetch } from "../testing/fixtures.ts";
 import {
@@ -133,6 +134,68 @@ describe("loadSeasonPoints", () => {
     assert.equal(points.byPlayer.get("r1")?.average, 12);
   });
 
+  it("uses the previous season until four weeks are scored", async () => {
+    const routes = (scored: number) => ({
+      ...state("2031", scored + 1),
+      ...weeks(
+        "200",
+        Array.from({ length: scored }, () => ({ r1: 30 })),
+      ),
+      [`${ROOT}/league/100`]: league("100", "2030"),
+      ...weeks("100", [{ r1: 12 }]),
+    });
+    const load = (scored: number) =>
+      loadSeasonPoints(
+        new SleeperPublic(fakeFetch(routes(scored))),
+        league("200", "2031", "100"),
+      );
+    assert.equal((await load(3))?.season, 2030);
+    const current = await load(4);
+    assert.equal(current?.season, 2031);
+    assert.equal(current.byPlayer.get("r1")?.average, 30);
+  });
+
+  it("keeps a short current season when there is nothing better", async () => {
+    const routes = {
+      ...state("2031", 2),
+      ...weeks("200", [{ r1: 30 }]),
+      [`${ROOT}/league/100`]: league("100", "2030"),
+      ...weeks("100", []),
+    };
+    for (const previous of [undefined, "0", "100"]) {
+      const points = await loadSeasonPoints(
+        new SleeperPublic(fakeFetch(routes)),
+        league("200", "2031", previous),
+      );
+      assert.equal(points?.season, 2031, String(previous));
+      assert.equal(points.weeks, 1);
+    }
+  });
+
+  it("keeps a row's other points when one value is unreadable", async () => {
+    const points = await loadSeasonPoints(
+      new SleeperPublic(
+        fakeFetch({
+          ...state("2031", 0, "off"),
+          ...weeks("100", []),
+          [`${ROOT}/league/100/matchups/1`]: [
+            { roster_id: 1, players_points: { r1: "10", r2: 7, w1: {} } },
+          ],
+        }),
+      ),
+      league("100", "2030"),
+    );
+    assert.deepEqual([...(points?.byPlayer.keys() ?? [])], ["r2"]);
+  });
+
+  it("rejects when a week cannot be read", async () => {
+    const api = new SleeperPublic(fakeFetch(state("2031", 0, "off")));
+    await assert.rejects(
+      loadSeasonPoints(api, league("100", "2030")),
+      NetworkError,
+    );
+  });
+
   it("goes back one season only", async () => {
     const fetch = fakeFetch({
       ...state("2031", 0, "off"),
@@ -178,8 +241,7 @@ describe("comparePoints", () => {
     );
   });
 
-  it("keeps taxi and reserve players as candidates", () => {
-    // The caller passes the whole roster, so a stashed player can step in.
+  it("lets a player outside the best lineup replace a cut starter", () => {
     const result = compare({
       points: season({ r1: 20, r2: 15, w1: 10 }),
       players: ["r1", "w1", "r2"],
@@ -196,6 +258,36 @@ describe("comparePoints", () => {
     });
     assert.equal(result.status, "unavailable");
     assert.deepEqual(result.missing, ["r2"]);
+  });
+
+  it("counts a traded player with exactly 4 games", () => {
+    const result = compare({
+      points: season({ r1: 20, w1: 10, r2: 11 }, { r2: 4 }),
+      give: ["r1"],
+      receive: ["r2"],
+    });
+    assert.equal(result.status === "ok" && result.after, 21);
+  });
+
+  it("ignores IR and taxi slots", () => {
+    const result = compare({
+      points: season({ r1: 20, w1: 10 }),
+      rosterPositions: ["RB", "WR", "BN", "IR", "TAXI"],
+    });
+    assert.equal(result.status === "ok" && result.before, 30);
+  });
+
+  it("says in its own words that no lineup could be set", () => {
+    const result = compare({
+      points: season({ r1: 20, w1: 10 }),
+      rosterPositions: ["QB"],
+    });
+    assert.deepEqual(result, {
+      status: "unavailable",
+      reason:
+        "Weekly points could not set a starting lineup: no rostered player with enough games fits a starting slot.",
+      missing: [],
+    });
   });
 
   it("gives no change when a traded or cut player has no position", () => {

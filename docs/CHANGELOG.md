@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-28 - Use last season until four weeks are scored
+- Why: with one to three scored weeks no player has 4 games, so the comparison was unavailable for the first month of every season.
+- Weekly points now read the previous season until the current one has 4 scored weeks, and keep the short current season only when there is nothing earlier. One unreadable player score no longer drops the rest of its row.
+
 ## 2026-12-28 - Compare weekly starting points before and after a trade
 - Why: market value alone misses a trade that moves one star into two players who start for fewer points.
 - A new module averages each player's points in the league's own scoring over completed weeks, or last season's before any are played, and compares the best starting lineup before and after. It is not wired into the CLI yet.
