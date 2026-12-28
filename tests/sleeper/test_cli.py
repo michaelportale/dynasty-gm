@@ -170,6 +170,27 @@ class CliTests(ReaderCliCase):
         self.assertEqual(routes.requests, [])
         self.assertFalse(self.directory.exists())
 
+    def test_oversized_publication_preserves_a_refreshable_inbox(self):
+        code, _, errors, _ = self.invoke(["offers", "--json"])
+        self.assertEqual(code, 0, errors)
+        latest = self.directory / "latest.json"
+        previous = latest.read_bytes()
+        history = set(self.directory.glob("snapshot-*.json"))
+        # The response fits the network cap, but the selected, indented report
+        # exceeds the limit for reading it back on the next refresh.
+        budget = ["2-6-" + "1" * 96] * 192
+        rows = [dict(CMC, transaction_id=str(i), waiver_budget=budget) for i in range(200)]
+        code, output, errors, _ = self.invoke(["offers", "--json"], Routes(rows))
+        self.assertEqual(code, 1)
+        self.assertFalse(output)
+        self.assertIn("oversized", errors)
+        self.assertEqual(latest.read_bytes(), previous)
+        self.assertEqual(set(self.directory.glob("snapshot-*.json")), history)
+        self.assertFalse(list(self.directory.glob(".pending-*")))
+        code, output, errors, _ = self.invoke(["offers", "--json"], Routes([]))
+        self.assertEqual(code, 0, errors)
+        self.assertFalse(json.loads(output)["changes"]["baseline"])
+
     def test_possible_truncation_is_visible(self):
         trades = []
         for number in range(200):

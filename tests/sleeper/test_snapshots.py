@@ -20,12 +20,12 @@ def publish_with_pause(report, directory, ready, resume):
     from sleeper_local import snapshots
     write = snapshots._atomic_json
 
-    def pause_before_latest(path, selected):
+    def pause_before_latest(path, payload):
         if path.name == "latest.json":
             ready.set()
             if not resume.wait(10):
                 raise TimeoutError("Timed out waiting for competing writer")
-        write(path, selected)
+        write(path, payload)
 
     with patch.object(snapshots, "_atomic_json", side_effect=pause_before_latest):
         snapshots.save_snapshot(report, directory)
@@ -55,6 +55,29 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
         for file in history + [self.directory / "latest.json", self.directory / ".lock"]:
             self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+
+    def test_snapshot_limit_counts_complete_json_in_characters_including_final_newline(self):
+        self.report["offers"][0]["partner"] = "Café"
+        self.module.publish_snapshot(self.report, self.directory)
+        payload = (self.directory / "latest.json").read_text(encoding="utf-8")
+        self.assertIn('"changes"', payload)
+        self.assertTrue(payload.endswith("\n"))
+        self.assertGreater(len(payload.encode("utf-8")), len(payload))
+
+        other = Path(self.temporary.name) / "other" / "sleeper"
+        with patch.object(self.module, "MAX_SNAPSHOT_CHARS", len(payload) - 1):
+            with self.assertRaisesRegex(self.module.ReaderError, "oversized"):
+                self.module.publish_snapshot(self.report, other)
+            self.assertFalse(list(other.glob("*.json")))
+            self.assertFalse(list(other.glob(".pending-*")))
+            with self.assertRaisesRegex(self.module.ReaderError, "prior snapshot is oversized"):
+                self.module.publish_snapshot(dict(self.report, offers=[]), self.directory)
+
+        with patch.object(self.module, "MAX_SNAPSHOT_CHARS", len(payload)):
+            self.module.publish_snapshot(self.report, other)
+            self.assertEqual((other / "latest.json").read_text(encoding="utf-8"), payload)
+            removed = self.module.save_snapshot(dict(self.report, offers=[]), other)
+            self.assertEqual(len(removed["noLongerProposed"]), 3)
 
     def test_diff_ignores_fetch_time_but_detects_trade_terms(self):
         self.module.save_snapshot(self.report, self.directory)

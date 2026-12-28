@@ -11,6 +11,8 @@ import uuid
 
 from .offers import LEAGUE_ID, USER_ID, ReaderError, positive_int, safe_name, valid_transaction_id
 
+MAX_SNAPSHOT_CHARS = 4 * 1024 * 1024
+
 
 def _instant(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -140,8 +142,8 @@ def _latest(path, current):
     with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
         if not _owned_file(handle.fileno()):
             raise ReaderError("Refusing an unsafe latest snapshot.")
-        body = handle.read(4 * 1024 * 1024 + 1)
-    if len(body) > 4 * 1024 * 1024:
+        body = handle.read(MAX_SNAPSHOT_CHARS + 1)
+    if len(body) > MAX_SNAPSHOT_CHARS:
         raise ReaderError("The prior snapshot is oversized; it was not overwritten.")
     try:
         # Prior v1 writers allowed all Python digit strings. Keep those IDs for the diff only.
@@ -156,12 +158,11 @@ def _latest(path, current):
     return prior
 
 
-def _atomic_json(path, report):
+def _atomic_json(path, payload):
     descriptor, temporary = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
     try:
-        with os.fdopen(descriptor, "w") as handle:
-            json.dump(report, handle, indent=2, ensure_ascii=False, allow_nan=False)
-            handle.write("\n")
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
         if path.is_symlink():
@@ -193,13 +194,17 @@ def publish_snapshot(report, directory):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             previous = _latest(latest, selected)
             selected["changes"] = proposal_diff(selected, previous)
+            # Both files must be readable as the next refresh's baseline.
+            payload = json.dumps(selected, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+            if len(payload) > MAX_SNAPSHOT_CHARS:
+                raise ReaderError("The new snapshot is oversized. No snapshot was published.")
             for path in managed:
                 path.chmod(0o700)
             os.fchmod(lock.fileno(), 0o600)
             stamp = selected["retrievedAt"].replace(":", "")
             history = directory / f"snapshot-{stamp}-{uuid.uuid4().hex}.json"
-            _atomic_json(history, selected)
-            _atomic_json(latest, selected)
+            _atomic_json(history, payload)
+            _atomic_json(latest, payload)
             return selected
     except (OSError, ValueError, UnicodeError):
         raise ReaderError("Could not save the private snapshot; the previous latest snapshot was preserved.") from None
