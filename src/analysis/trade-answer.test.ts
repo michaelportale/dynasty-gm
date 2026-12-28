@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { Trade } from "../domain/types.ts";
+import type { Asset, Trade } from "../domain/types.ts";
 import { assessProposal } from "../proposal-report.ts";
 import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
 import { kickerTable } from "../testing/fixtures.ts";
@@ -125,6 +125,7 @@ describe("buildAnswer", () => {
       improvement: { mean: 0.1, low: 0.05, high: 0.15 },
       unfactoredGap: 0.3,
       categories,
+      atLimit: ["RB", "WR"],
     };
     return { status, prices };
   }
@@ -148,6 +149,88 @@ describe("buildAnswer", () => {
     );
     assert.match(added.join("\n"), /RB, WR.*further out.*rough guide/);
     assert.doesNotMatch(added.join("\n"), /2026-10-01/);
+  });
+
+  it("says which factors were never fitted", () => {
+    const fitted = answer("102", "101", undefined, saved(true, "ok"));
+    assert.doesNotMatch(fitted.caveats.join("\n"), /too few trades/);
+    const loaded = saved(true, "ok");
+    const thin = answer("102", "101", undefined, {
+      ...loaded,
+      prices: {
+        ...loaded.prices,
+        categories: {
+          ...loaded.prices.categories,
+          WR: { factor: 1, low: 1, high: 1, trades: 29 },
+        },
+        atLimit: [],
+      },
+    });
+    assert.match(
+      thin.caveats.join("\n"),
+      /for WR is held at market value.*too few trades.*not measured/,
+    );
+  });
+
+  it("names unpriced assets by key in the caveat", () => {
+    assert.match(
+      answer("102", "201").caveats.join("\n"),
+      /No price for Kilo Kicker \(K\) \[player:201\]/,
+    );
+  });
+
+  it("says an unsettled pick's league price assumes a slot", () => {
+    const pick: Asset = {
+      kind: "draft_pick",
+      season: 2026,
+      round: 1,
+      originalRosterId: 2,
+    };
+    const trade: Trade = {
+      id: "hand-entered",
+      leagueId: "100",
+      completedAt: context.evaluationTime,
+      sides: [
+        {
+          rosterId: 1,
+          sends: [
+            { asset: { kind: "player", playerId: "102" }, toRosterId: 2 },
+          ],
+        },
+        { rosterId: 2, sends: [{ asset: pick, toRosterId: 1 }] },
+      ],
+    };
+    const settled: ProposalInventory = {
+      ...inventory,
+      tradedPicks: [],
+      currentDraftRounds: 4,
+      pickSeasons: new Map([[2026, "open"]]),
+      currentOrder: {
+        format: "linear",
+        slotByOrigin: new Map([
+          [2, 1],
+          [1, 2],
+        ]),
+      },
+    };
+    const caveats = (held: ProposalInventory, passed = true) =>
+      buildAnswer({
+        trade,
+        inventory: held,
+        context,
+        report: { ...assessProposal(trade, held, context), cuts: [] },
+        points: undefined,
+        league,
+        roster: rosters[0],
+        offer: null,
+        holds: [],
+        ruleNotes: [],
+        prices: saved(passed, "ok"),
+      }).caveats.join("\n");
+    const assumed = /same assumed slot as the market total.*could change/;
+    assert.match(caveats(inventory), assumed);
+    assert.doesNotMatch(caveats(settled), assumed);
+    assert.doesNotMatch(caveats(inventory, false), assumed);
   });
 
   it("dates a stale league price", () => {

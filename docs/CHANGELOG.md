@@ -2,10 +2,15 @@
 
 Newest first.
 
+## 2026-12-28 - Say what the league price did not measure
+- Why: a factor held at 1 read as an exact measurement, and one factor stopped at the model's limit went unflagged, because the penalty centres the factors and one strong premium reaches one end alone.
+- `npm run prices` saves the categories whose fit stopped at a limit and marks them in its table. A file saved without that list is rejected, so run `npm run prices` again. The rule, fit, factors and pass test are unchanged.
+- Caveats now name factors never fitted and say an unsettled pick's league price assumes a slot. Unpriced assets are named with their key, so two alike can be told apart.
+
 ## 2026-12-28 - Show the league price beside market value in --json
 - Why: an agent answering about an offer could not see what the saved league price says about it.
 - Each `evaluate --json` answer now has `leaguePrice`: the totals at this league's factors, "generic" when the test showed no difference, or "unavailable" with the reason. An unpriced asset gives no league price instead of counting as zero.
-- A stale file, and a factor at either end of the model's full range, are named in the caveats. The verdict, market totals and text output are unchanged.
+- A stale file, and a factor at the model's limit, are named in the caveats. The verdict, market totals and text output are unchanged.
 
 ## 2026-12-28 - Leave other formats and repeated records out of the league price
 - Why: a season played in 1QB prices quarterbacks differently from a superflex one, and a repeated trade record could survive its own undo.

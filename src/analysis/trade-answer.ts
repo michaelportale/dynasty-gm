@@ -11,12 +11,15 @@ import type { EvaluationContext } from "./evaluator.ts";
 import {
   applyLeaguePrice,
   CATEGORY_LABEL,
+  MIN_CATEGORY_TRADES,
+  sideAssets,
   type LeaguePriceAnswer,
   type LoadedLeaguePrices,
 } from "./league-price.ts";
 import type { RecommendationDirection } from "./trade-recommendation.ts";
 import {
   assetKey,
+  currentPickTier,
   resolveOwnership,
   type ProposalInventory,
   type ProposalValidity,
@@ -158,18 +161,26 @@ export function buildAnswer({
         })
       : { status: "unavailable", reason: noComparison, missing: [] };
 
-  const unpriced = [...score.gives, ...score.gets]
-    .filter((a) => a.notes.includes("no value"))
-    .map((a) => a.label);
-  const leaguePrice = applyLeaguePrice(trade, score, values, prices, {
-    rosterId,
-    cuts: report.cuts,
+  const own = { rosterId, cuts: report.cuts };
+  const ordered = sideAssets(trade, own);
+  const inScoreOrder = [...ordered.give, ...ordered.get];
+  const unpriced = [...score.gives, ...score.gets].flatMap((a, index) => {
+    const held = inScoreOrder[index];
+    return held && a.notes.includes("no value")
+      ? [`${a.label} [${assetKey(held.asset)}]`]
+      : [];
   });
+  const leaguePrice = applyLeaguePrice(trade, score, values, prices, own);
+  const openPick = inScoreOrder.some(
+    ({ asset }) =>
+      asset.kind === "draft_pick" &&
+      currentPickTier(asset, inventory) === undefined,
+  );
   // The totals count a cut as given up, but `assets` lists only the trade.
   const cuts = report.cuts.map(name);
   const caveats = [
     ...holds,
-    ...leaguePriceCaveats(leaguePrice, prices),
+    ...leaguePriceCaveats(leaguePrice, prices, openPick),
     ...(cuts.length
       ? [
           `Includes cutting ${cuts.join(", ")}: the give total, margin and weekly points count each cut as given up.`,
@@ -222,14 +233,29 @@ export function buildAnswer({
 function leaguePriceCaveats(
   answer: LeaguePriceAnswer,
   loaded: LoadedLeaguePrices,
+  /** Whether the trade holds a pick whose slot is not settled. */
+  openPick: boolean,
 ): string[] {
   if (answer.status !== "ok" || loaded.status === "missing") return [];
   const limited = answer.atLimit.map((c) => CATEGORY_LABEL[c]);
+  const thin = answer.basis
+    .filter((b) => b.trades < MIN_CATEGORY_TRADES)
+    .map((b) => CATEGORY_LABEL[b.category]);
   return [
     "League price compares accepted trades in this league with this value source. It is not a forecast, and it does not change the verdict.",
     ...(answer.stale
       ? [
           `League price dates from ${loaded.prices.producedAt.slice(0, 10)}, more than ${String(STALE_SUMMARY_DAYS)} days ago. Run \`npm run prices\` to refresh it.`,
+        ]
+      : []),
+    ...(thin.length
+      ? [
+          `The league price factor for ${thin.join(", ")} is held at market value because there were too few trades. It was not measured.`,
+        ]
+      : []),
+    ...(openPick
+      ? [
+          "League price uses the same assumed slot as the market total for an unsettled pick, so its margin could change with the slot.",
         ]
       : []),
     ...(limited.length

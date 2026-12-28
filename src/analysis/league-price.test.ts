@@ -646,6 +646,16 @@ describe("league price file", () => {
     );
   });
 
+  it("rejects a file saved without its at-limit list", () => {
+    const path = write(
+      "old.json",
+      JSON.stringify({ ...prices, atLimit: undefined }),
+    );
+    assert.deepEqual(loadLeaguePrices(path, expected, now), {
+      status: "missing",
+    });
+  });
+
   it("rejects a pass that its own numbers do not support", () => {
     const { improvement } = prices;
     const missing = { status: "missing" };
@@ -727,6 +737,7 @@ describe("applyLeaguePrice", () => {
       improvement: { mean: 0.1, low: 0.05, high: 0.15 },
       unfactoredGap: 0.3,
       categories,
+      atLimit: [],
       ...over,
     };
     return { status, prices };
@@ -736,7 +747,7 @@ describe("applyLeaguePrice", () => {
     loaded: Parameters<typeof applyLeaguePrice>[3],
     give: readonly Asset[] = [runner],
     get: readonly Asset[] = [first],
-    score = even,
+    score: Parameters<typeof applyLeaguePrice>[1] = even,
   ) => applyLeaguePrice(trade(give, get), score, values, loaded, mine);
 
   it("prices each side with the league's factors", () => {
@@ -808,7 +819,10 @@ describe("applyLeaguePrice", () => {
       gets: [unvalued("Kilo Kicker (K)"), unvalued("2027 round 1 pick")],
     });
     assert.ok(result.status === "unavailable");
-    assert.match(result.reason, /Kilo Kicker \(K\), 2027 round 1 pick/);
+    assert.match(
+      result.reason,
+      /Kilo Kicker \(K\) \[player:201\], 2027 round 1 pick \[pick:2027:1:2\]/,
+    );
   });
 
   it("is unavailable for a priced asset with no category", () => {
@@ -824,7 +838,7 @@ describe("applyLeaguePrice", () => {
   it("tells you to run prices when there is no file", () => {
     const result = apply({ status: "missing" });
     assert.ok(result.status === "unavailable");
-    assert.match(result.reason, /npm run prices/);
+    assert.match(result.reason, /npm run prices` again/);
   });
 
   it("marks stale prices", () => {
@@ -832,27 +846,90 @@ describe("applyLeaguePrice", () => {
     assert.equal(result.status === "ok" && result.stale, true);
   });
 
-  it("names the categories at either end of the model's full range", () => {
-    // Scaling moves both ends together, so only their spread shows a limit.
-    const k = 1.1;
-    const result = apply(
-      saved({
-        RB: k * Math.exp(0.7),
-        R1: k * Math.exp(-0.7),
-        WR: k,
-      }),
-      [runner, catcher],
-      [first],
-      { gives: [priced(1000), priced(1000)], gets: [priced(1000)] },
-    );
-    assert.deepEqual(result.status === "ok" && result.atLimit, ["RB", "R1"]);
+  it("returns the saved at-limit categories that are in this trade", () => {
+    const result = apply(saved({ RB: 1.2 }, { atLimit: ["QB", "RB"] }));
+    assert.deepEqual(result.status === "ok" && result.atLimit, ["RB"]);
   });
 
-  it("names no category when the fitted spread is narrower", () => {
-    const narrower = apply(saved({ RB: Math.exp(0.7), R1: Math.exp(-0.69) }));
-    assert.deepEqual(narrower.status === "ok" && narrower.atLimit, []);
-    // A thin category sits at 1 unfitted, so it widens no range.
-    const thin = apply(saved({ RB: Math.exp(1.45), WR: Math.exp(0.1) }));
-    assert.deepEqual(thin.status === "ok" && thin.atLimit, []);
+  it("adds up a category that is on both sides", () => {
+    const veteran: Asset = { kind: "player", playerId: "103" };
+    const result = applyLeaguePrice(
+      trade([runner], [veteran]),
+      { gives: [priced(1000)], gets: [priced(400)] },
+      table(),
+      saved({ RB: 1.5 }),
+      mine,
+    );
+    assert.ok(result.status === "ok");
+    assert.deepEqual(
+      [result.give, result.get, result.basis.map((b) => b.category)],
+      [1500, 600, ["RB"]],
+    );
+  });
+
+  it("prices a pick at the same slot as the market total, settled or not", () => {
+    const sent = trade([runner], [first]);
+    const context = { values, rosterId: 1, evaluationTime: sent.completedAt };
+    const early = scoreTrade(sent, { ...context, pickTier: () => "early" });
+    const open = scoreTrade(sent, context);
+    assert.notEqual(early.marketGet, open.marketGet);
+    for (const score of [early, open]) {
+      const result = apply(saved({ R1: 0.5 }), [runner], [first], score);
+      assert.equal(
+        result.status === "ok" && result.get,
+        Math.round(score.marketGet * 0.5),
+      );
+    }
+  });
+
+  it("names unpriced assets apart, by key", () => {
+    const stranger = (playerId: string): Asset => ({
+      kind: "player",
+      playerId,
+    });
+    const pickFrom = (originalRosterId: number): Asset => ({
+      kind: "draft_pick",
+      season: 2025,
+      round: 1,
+      originalRosterId,
+    });
+    const give = [stranger("998"), stranger("999")];
+    const get = [pickFrom(2), pickFrom(3)];
+    const sent = trade(give, get);
+    const score = scoreTrade(sent, {
+      values,
+      rosterId: 1,
+      evaluationTime: sent.completedAt,
+    });
+    const result = apply(saved({}), give, get, score);
+    assert.ok(result.status === "unavailable");
+    for (const key of [
+      "player:998",
+      "player:999",
+      "pick:2025:1:2",
+      "pick:2025:1:3",
+    ]) {
+      assert.ok(result.reason.includes(key), key);
+    }
+  });
+});
+
+describe("categories at the model's limit", () => {
+  /** RB against one other category at a time, the RB side priced `rb`. */
+  const rows = (rb: number): PriceRow[] =>
+    Array.from({ length: 120 }, (_, n) => ({
+      at: at(n),
+      a: { RB: 1000 },
+      b: { [(["QB", "WR", "TE"] as const)[n % 3] ?? "QB"]: 1000 * rb },
+    }));
+
+  it("records only the category with the strong premium", () => {
+    // The penalty centres the logs, so one end is reached and not the other.
+    assert.deepEqual(studyPrices(rows(2.7), meta).atLimit, ["RB"]);
+    assert.deepEqual(studyPrices(rows(1 / 2.7), meta).atLimit, ["RB"]);
+  });
+
+  it("records none when every factor is inside the range", () => {
+    assert.deepEqual(studyPrices(rows(1.2), meta).atLimit, []);
   });
 });

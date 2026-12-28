@@ -69,8 +69,10 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
    each answer. Factors are used only when the saved test passed. A missing or
    rejected file, or an asset with no category or market value, reads as
    unavailable with the reason; a test that showed no difference reads as
-   generic. The model stops log factors at -0.7 and 0.7, so when the fitted
-   ones span that whole range the answer names the categories at either end.
+   generic. The model stops log factors at -0.7 and 0.7. The study saves which
+   categories stopped there, since scaling hides it, and the answer names
+   those in the trade. Caveats also name categories with too few trades to
+   fit and say when an unsettled pick's price assumes a slot.
 
 ## Not yet verified live
 

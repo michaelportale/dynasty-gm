@@ -29,6 +29,7 @@ import {
   type TradeScore,
 } from "./evaluator.ts";
 import { STALE_SUMMARY_DAYS, writePrivateFile } from "./track-record.ts";
+import { assetKey } from "./validity.ts";
 
 /** R3 is round 3 or later. */
 export const CATEGORIES = ["QB", "RB", "WR", "TE", "R1", "R2", "R3"] as const;
@@ -72,6 +73,11 @@ export interface LeaguePrices {
   readonly unfactoredGap: number;
   /** For use only when `passed`. */
   readonly categories: Readonly<Record<Category, CategoryPrice>>;
+  /**
+   * Fitted categories whose fit stopped at either end of the model's range.
+   * Only the study can tell, because scaling moves a factor off that end.
+   */
+  readonly atLimit: readonly Category[];
 }
 
 /** A category in fewer trades than this keeps a factor of 1. */
@@ -104,11 +110,6 @@ export function categoryOf(
   const position = values.player(asset.playerId)?.position;
   return CATEGORIES.slice(0, 4).find((category) => category === position);
 }
-
-const assetKey = (asset: Asset) =>
-  asset.kind === "player"
-    ? `player:${asset.playerId}`
-    : `pick:${String(asset.season)}:${String(asset.round)}:${String(asset.originalRosterId)}`;
 
 /** Both halves of every two-team trade undone within 24 hours. */
 function reversedTrades(
@@ -162,7 +163,8 @@ function sideValues(
     const priced = scored[index];
     const category = categoryOf(asset, values);
     if (!priced || !category || priced.notes.includes("no value"))
-      unpriced.push(priced?.label ?? assetKey(asset));
+      // Labels repeat, as for two unlisted players, so the key goes with it.
+      unpriced.push(`${priced?.label ?? "Unknown asset"} [${assetKey(asset)}]`);
     else side[category] = (side[category] ?? 0) + priced.market;
   }
   return { side, unpriced };
@@ -460,6 +462,7 @@ export function studyPrices(
       ...interval(refits.map((refit) => refit[c])),
       trades: tradesWith(ordered, c),
     })),
+    atLimit: fitted.filter((c) => Math.abs(full[c]) >= GRID_LIMIT),
   };
 }
 
@@ -484,6 +487,7 @@ const PricesSchema = z
       .refine(({ low, high }) => low <= high),
     unfactoredGap: z.number().nonnegative(),
     categories: z.object(each(() => PriceSchema)),
+    atLimit: z.array(z.enum(CATEGORIES)),
   })
   // A pass must follow from the numbers beside it under today's rule.
   .refine((prices) => prices.passed === passes(prices));
@@ -543,24 +547,27 @@ export type LeaguePriceAnswer =
   | { readonly status: "generic"; readonly reason: string }
   | { readonly status: "unavailable"; readonly reason: string };
 
-/** Scaled factors lose their position on the grid, so only the spread tells. */
-function atLimit(
-  prices: LeaguePrices,
-  present: readonly Category[],
-): Category[] {
-  const fitted = CATEGORIES.filter(
-    (c) => prices.categories[c].trades >= MIN_CATEGORY_TRADES,
-  );
-  const log = (c: Category) => Math.log(prices.categories[c].factor);
-  const highest = Math.max(...fitted.map(log));
-  const lowest = Math.min(...fitted.map(log));
-  const rounding = 1e-9;
-  if (!(highest - lowest >= (2 * GRID_LIMIT) / 100 - rounding)) return [];
-  return present.filter(
-    (c) =>
-      fitted.includes(c) &&
-      (log(c) >= highest - rounding || log(c) <= lowest + rounding),
-  );
+/** Whose side is "give", and the player IDs cut to fit the trade. */
+export interface Mine {
+  readonly rosterId: Trade["sides"][number]["rosterId"];
+  readonly cuts: readonly string[];
+}
+
+/** Each side's assets in the order of `score.gives` and `score.gets`. */
+export function sideAssets(trade: Trade, { rosterId, cuts }: Mine) {
+  return {
+    give: [
+      ...trade.sides
+        .filter((side) => side.rosterId === rosterId)
+        .flatMap((side) => side.sends),
+      ...cuts.map((playerId) => ({
+        asset: { kind: "player" as const, playerId },
+      })),
+    ],
+    get: trade.sides
+      .flatMap((side) => side.sends)
+      .filter((transfer) => transfer.toRosterId === rosterId),
+  };
 }
 
 export function applyLeaguePrice(
@@ -568,17 +575,13 @@ export function applyLeaguePrice(
   score: Pick<TradeScore, "gives" | "gets">,
   values: ValueTable,
   loaded: LoadedLeaguePrices,
-  /** Whose side is "give", and the player IDs cut to fit the trade. */
-  mine: {
-    readonly rosterId: Trade["sides"][number]["rosterId"];
-    readonly cuts: readonly string[];
-  },
+  mine: Mine,
 ): LeaguePriceAnswer {
   if (loaded.status === "missing") {
     return {
       status: "unavailable",
       reason:
-        "No usable league price is saved: there is none yet, or the file was rejected or could not be read. Run `npm run prices`.",
+        "No usable league price is saved: there is none yet, or the saved file was rejected, is from an older version or could not be read. Run `npm run prices` again.",
     };
   }
   const { prices } = loaded;
@@ -588,20 +591,9 @@ export function applyLeaguePrice(
       reason: `The league price test of ${prices.producedAt.slice(0, 10)} did not show that this league pays differently from the market, so only market value applies. It does not mean the league pays the same.`,
     };
   }
-  // The same order as `score.gives` and `score.gets`, cuts last.
-  const sent = [
-    ...trade.sides
-      .filter((side) => side.rosterId === mine.rosterId)
-      .flatMap((side) => side.sends),
-    ...mine.cuts.map((playerId) => ({
-      asset: { kind: "player" as const, playerId },
-    })),
-  ];
-  const received = trade.sides
-    .flatMap((side) => side.sends)
-    .filter((transfer) => transfer.toRosterId === mine.rosterId);
-  const give = sideValues(sent, score.gives, values);
-  const get = sideValues(received, score.gets, values);
+  const assets = sideAssets(trade, mine);
+  const give = sideValues(assets.give, score.gives, values);
+  const get = sideValues(assets.get, score.gets, values);
   const unpriced = [...give.unpriced, ...get.unpriced];
   if (unpriced.length) {
     return {
@@ -626,6 +618,6 @@ export function applyLeaguePrice(
       category,
       ...prices.categories[category],
     })),
-    atLimit: atLimit(prices, present),
+    atLimit: present.filter((c) => prices.atLimit.includes(c)),
   };
 }

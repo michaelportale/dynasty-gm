@@ -751,6 +751,7 @@ describe("prices", () => {
     assert.match(text, /^ {2}RB +1\.\d\d +1\.\d\d to 1\.\d\d +100$/m);
     assert.match(text, /^ {2}QB +1\.00 +under 30 trades +0$/m);
     assert.doesNotMatch(text, /not used/i);
+    assert.doesNotMatch(text, /limit/);
     assert.match(text, /private/i);
     assert.match(text, /never moves the verdict/);
     assert.ok(text.endsWith(ATTRIBUTION));
@@ -761,6 +762,31 @@ describe("prices", () => {
     const saved = readFileSync(path, "utf8");
     assert.equal(saved.includes(LEAGUE), false);
     assert.equal(saved.includes(USER), false);
+  });
+
+  it("marks a factor at the limit of the model's range", async () => {
+    // Golf (RB, 1,000) for Bravo (WR, 6,000): more than the range can hold.
+    const all = routes();
+    const fetch = fakeFetch({
+      ...all,
+      [`${SLEEPER}/transactions/3`]: Array.from({ length: 40 }, (_, n) => ({
+        type: "trade",
+        status: "complete",
+        transaction_id: String(9000000000000000001n + BigInt(n)),
+        status_updated: Date.UTC(2025, 5, 1 + n),
+        roster_ids: [6, 2],
+        adds: { "107": 6, "102": 2 },
+        drops: { "107": 2, "102": 6 },
+        draft_picks: [],
+        waiver_budget: [],
+      })),
+    });
+    const { code, text } = await run(["prices"], { fetch });
+    assert.equal(code, 0, text);
+    assert.match(text, /^ {2}RB .*40 \*$/m);
+    assert.match(text, /^ {2}WR .*40 \*$/m);
+    assert.match(text, /^ {2}QB .*0$/m);
+    assert.match(text, /^\* At the limit .*further out\.$/m);
   });
 
   it("says a failure is not proof of no premium, and does not use the factors", async () => {
@@ -2259,6 +2285,7 @@ describe("evaluate --json", () => {
       improvement: { mean: 0.1, low: 0.05, high: 0.15 },
       unfactoredGap: 0.3,
       categories,
+      atLimit: [],
     });
   }
 

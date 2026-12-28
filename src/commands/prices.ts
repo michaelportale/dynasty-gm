@@ -58,8 +58,14 @@ function report(
         trades < MIN_CATEGORY_TRADES
           ? `under ${String(MIN_CATEGORY_TRADES)} trades`
           : `${low.toFixed(2)} to ${high.toFixed(2)}`;
-      return `  ${CATEGORY_LABEL[category].padEnd(16)}${factor.toFixed(2).padEnd(9)}${range.padEnd(19)}${String(trades)}`;
+      const mark = result.atLimit.includes(category) ? " *" : "";
+      return `  ${CATEGORY_LABEL[category].padEnd(16)}${factor.toFixed(2).padEnd(9)}${range.padEnd(19)}${String(trades)}${mark}`;
     }),
+    ...(result.atLimit.length
+      ? [
+          "* At the limit of the range the model allows, so the true value could be further out.",
+        ]
+      : []),
     "",
   ];
 }
