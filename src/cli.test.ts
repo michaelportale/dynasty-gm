@@ -810,6 +810,29 @@ describe("Python reader v1 contract", () => {
     assert.doesNotMatch(limited.text, /no longer proposed/i);
   });
 
+  it("keeps outgoing, consented, multi-team, FAAB and ambiguous offers out of the journal", async () => {
+    const opts = inboxWorkspace();
+    for (const selected of ["2", "3", "4", "5", "6"]) {
+      const result = await run(
+        [
+          "evaluate",
+          "--offer",
+          selected,
+          "--record",
+          selected,
+          "--decision",
+          "hold",
+          "--reason",
+          "Review eligibility",
+        ],
+        opts,
+      );
+      assert.equal(result.code, 1, result.text);
+      assert.match(result.text, /Did not record/);
+      assert.doesNotMatch(result.text, /Saved decision/);
+    }
+  });
+
   it("keeps valid peers but blocks a duplicate even when the other copy is malformed", async () => {
     const opts = inboxWorkspace();
     const saved = JSON.parse(opts.body) as { offers: unknown[] };
@@ -836,6 +859,12 @@ describe("Python reader v1 contract", () => {
     );
     assert.equal(blocked.code, 1);
     assert.match(blocked.text, /Did not record/);
+    saved.offers[saved.offers.length - 1] = saved.offers[0];
+    writeFileSync(opts.path, JSON.stringify(saved));
+    const copies = await run(["evaluate", "--offer", id], opts);
+    assert.equal(copies.code, 0, copies.text);
+    assert.equal(copies.text.match(/Duplicate transaction ID/g)?.length, 2);
+    assert.doesNotMatch(copies.text, /malformed/);
   });
 });
 

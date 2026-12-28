@@ -95,3 +95,17 @@ class ReaderContractTests(ReaderCliCase):
                 self.assertIn(reason, error)
                 self.assertEqual(self.latest.read_bytes(), prior)
                 self.assertFalse(list(self.directory.glob("snapshot-*.json")))
+
+    def test_consumer_only_legacy_files_and_corrupt_ids_cannot_become_diff_baselines(self):
+        self.directory.mkdir()
+        corrupt = fixture("offers")
+        corrupt["offers"][0]["transactionId"] = "not-an-id"
+        for saved in (fixture("legacy"), corrupt):
+            with self.subTest(version=saved.get("schemaVersion")):
+                prior = json.dumps(saved).encode()
+                self.latest.write_bytes(prior)
+                code, output, error = self.publish([], "2026-11-19T11:56:00Z")
+                self.assertEqual((code, output), (1, ""))
+                self.assertIn("unreadable", error)
+                self.assertEqual(self.latest.read_bytes(), prior)
+                self.assertFalse(list(self.directory.glob("snapshot-*.json")))

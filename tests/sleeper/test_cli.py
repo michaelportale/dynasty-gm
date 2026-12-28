@@ -105,6 +105,7 @@ class CliTests(ReaderCliCase):
         self.assertEqual(received[-1]["label"], "Unknown manager's 2027 round 1")
 
     def test_publication_selects_fields_for_both_disk_and_cli(self):
+        from sleeper_local import snapshots
         normalize = self.module.normalize_offers
 
         def with_unexpected_fields(*args):
@@ -115,8 +116,10 @@ class CliTests(ReaderCliCase):
             offer["sends"][0]["ignored"] = "omit-this-marker"
             return report
 
-        with patch.object(self.module, "normalize_offers", side_effect=with_unexpected_fields):
+        with patch.object(self.module, "normalize_offers", side_effect=with_unexpected_fields), \
+                patch.object(snapshots, "sanitize_report", wraps=snapshots.sanitize_report) as select:
             code, output, errors, _ = self.invoke(["offers", "--json"])
+            select.assert_called_once()
         self.assertEqual(code, 0, errors)
         self.assertNotIn("omit-this-marker", output + errors)
         self.assertEqual(output, (self.directory / "latest.json").read_text())
