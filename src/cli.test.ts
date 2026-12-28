@@ -6,6 +6,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -757,7 +758,7 @@ describe("Python reader v1 contract", () => {
     const path = join(dir, "sleeper", "latest.json");
     const body = readFileSync(join(corpus, "offers.json"), "utf8");
     writeFileSync(path, body);
-    return { env, fetch, path, body };
+    return { dir, env, fetch, path, body };
   }
 
   it("reads only the config's sibling inbox with either relative or absolute config paths", async () => {
@@ -777,6 +778,37 @@ describe("Python reader v1 contract", () => {
     assert.equal(missing.code, 1);
     assert.match(missing.text, /No readable offer snapshot/);
     assert.doesNotMatch(missing.text, /Manager A/);
+  });
+
+  it("resolves a parent after a directory link as the config read does", async () => {
+    const intended = inboxWorkspace();
+    const other = inboxWorkspace();
+    writeFileSync(other.path, readFileSync(join(corpus, "empty.json")));
+    const child = join(intended.dir, "child");
+    mkdirSync(child);
+    const link = join(other.dir, "link");
+    symlinkSync(child, link, "dir");
+    const result = await run(["evaluate", "--offer", id], {
+      env: { DYNASTY_GM_CONFIG: `${link}/../league.json` },
+      fetch: intended.fetch,
+    });
+    assert.equal(result.code, 0, result.text);
+    assert.ok(result.text.includes(id));
+    assert.ok(readdirSync(intended.dir).includes("values"));
+    assert.ok(!readdirSync(other.dir).includes("values"));
+  });
+
+  it("keeps the inbox beside a link to the config file", async () => {
+    const intended = inboxWorkspace();
+    const target = workspace();
+    const link = join(intended.dir, "linked.json");
+    symlinkSync(join(target.dir, "league.json"), link);
+    const result = await run(["evaluate", "--offer", id], {
+      env: { DYNASTY_GM_CONFIG: link },
+      fetch: intended.fetch,
+    });
+    assert.equal(result.code, 0, result.text);
+    assert.ok(result.text.includes(id));
   });
 
   it("records the exact selected ID and reports source time independently of freshness", async () => {

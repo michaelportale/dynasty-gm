@@ -91,3 +91,24 @@ class SnapshotPathTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(latest.read_bytes(), before)
         self.assertEqual(len(list(latest.parent.glob("snapshot-*.json"))), 1)
+
+    def test_parent_after_a_link_uses_the_directory_that_supplied_the_config(self):
+        intended = self.config("intended", "10")
+        self.config(".", "11")
+        child = intended.parent / "child"
+        child.mkdir()
+        (self.root / "link").symlink_to(child, target_is_directory=True)
+        result = self.read("link/../league.json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "sleeper").exists())
+        latest = intended.parent / "sleeper/latest.json"
+        self.assertEqual(json.loads(latest.read_text())["userId"], "10")
+
+    def test_link_to_a_config_file_keeps_the_inbox_beside_the_link(self):
+        config = self.config("config", "10")
+        link = self.root / "league.json"
+        link.symlink_to(config)
+        result = self.read(link)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((link.parent / "sleeper/latest.json").is_file())
+        self.assertFalse((config.parent / "sleeper").exists())

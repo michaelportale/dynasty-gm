@@ -115,6 +115,11 @@ the same absolute config path. Keep each league/account in its own private
 directory outside Git or under the ignored `.local/` tree. Two config files
 in the same directory share an inbox.
 
+The config's parent directory follows the filesystem's interpretation of
+directory links and `..`. A link to the config file itself keeps the inbox
+beside that link. The reader refuses a symlinked `sleeper/` or `latest.json`.
+Use a real private directory for the config and snapshots.
+
 **If you previously relocated the config**, the reader used to write to
 the repository default even though the evaluator looked beside the config.
 No files are moved, searched for or imported. Keep the old history where it

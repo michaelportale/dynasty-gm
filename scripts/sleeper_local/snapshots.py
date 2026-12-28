@@ -154,6 +154,9 @@ def publish_snapshot(report, directory):
     directory = Path(directory).absolute()
     try:
         _private_directory(directory)
+        # mkstemp collapses ".." before opening the path. Resolve the parent
+        # after the storage link checks so the temporary file stays beside latest.
+        directory = directory.parent.resolve(strict=True) / directory.name
         descriptor = os.open(directory / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "a+") as lock:
             if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):

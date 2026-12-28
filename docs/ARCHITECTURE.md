@@ -101,7 +101,9 @@ week, week 14 when the playoffs start in week 15. Check:
   Sleeper endpoints, the DynastyProcess commit list on `api.github.com`, and
   files at a pinned commit on `raw.githubusercontent.com`. It never reads or
   sends the reader's session.
-- Value files are cached in git-ignored `.local/values/` (files at a commit
+- The value cache, track record and inbox use the selected config's directory.
+  Both commands resolve directory links before interpreting a following `..`.
+  Value files are cached by default in git-ignored `.local/values/` (files at a commit
   forever, the commit index for a day; a download that fails to parse is not
   cached). They are never committed.
 - The track-record summary is saved by `npm run backtest` beside the league

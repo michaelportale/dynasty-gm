@@ -5,7 +5,8 @@
  * The default path is <repo>/.local/league.json. Set
  * DYNASTY_GM_CONFIG to override it. See league.example.json for the shape.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
@@ -69,6 +70,15 @@ export function configPath(env: NodeJS.ProcessEnv = process.env): string {
   return override === undefined || override === ""
     ? DEFAULT_CONFIG_PATH
     : override;
+}
+
+/** Resolve the parent as the OS did for the config, before join can collapse a link followed by "..". */
+export function configDirectory(path: string): string {
+  try {
+    return realpathSync.native(dirname(path));
+  } catch {
+    throw new ConfigError("Could not resolve the league config directory.");
+  }
 }
 
 /** Returns undefined when no config file exists; throws ConfigError if invalid. */

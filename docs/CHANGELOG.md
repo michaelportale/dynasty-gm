@@ -4,7 +4,7 @@ Newest first.
 
 ## 2026-12-27 - Keep the Python reader and TypeScript evaluator
 - [ADR 0004](adr/0004-reader-snapshot-boundary.md) closes the migration. League inventory can proceed in TypeScript with the authenticated reader isolated in Python.
-- The reader now writes beside the selected config, matching the evaluator. The default is unchanged. For a relocated config, run `offers` again to refresh that inbox. No history moves automatically.
+- The reader now writes beside the selected config, matching the evaluator. The default is unchanged. For a relocated config, run `offers` again to refresh that inbox. No history moves automatically. If a directory link precedes `..`, snapshots, cached values and the track record follow the actual config directory.
 - New proposal IDs must be strings of 1 to 24 ASCII digits. The reader retains prior v1 digit IDs for change tracking. The CLI renders the same selected report it publishes, including a stable fallback for blank aliases.
 - Both suites exercise reviewed synthetic v1 files. Tests cover partial reads, invalid and duplicate proposals, legacy recovery, competing writers and failed replacement. History and proposal checks share participant and transfer rules, while pending direction, consent and current ownership remain separate.
 
