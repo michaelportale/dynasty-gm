@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-28 - Compare weekly starting points before and after a trade
+- Why: market value alone misses a trade that moves one star into two players who start for fewer points.
+- A new module averages each player's points in the league's own scoring over completed weeks, or last season's before any are played, and compares the best starting lineup before and after. It is not wired into the CLI yet.
+- Sleeper does not separate a zero from a bye or an absence, so zeros are not games. A traded or cut player with fewer than 4 games or no listed position gives no number.
+
 ## 2026-12-27 - Preserve the change summary after a successful save
 - Once the reader replaces `latest.json`, it returns the saved report even if the profile moves or closing the inbox fails. In those cases the CLI warns on stderr and omits the path. The first run shows the changes before a retry advances the baseline again.
 

@@ -91,6 +91,7 @@ const WeeklyScore = z.object({
   roster_id: RosterId,
   points: z.number().nullish(),
   custom_points: z.number().nullish(),
+  players_points: reconOnly(z.record(z.string(), z.number().nullable())),
 });
 export type SleeperWeeklyScore = z.infer<typeof WeeklyScore>;
 
