@@ -48,6 +48,7 @@ function answer(
   get: string,
   points: SeasonPoints | undefined = seasonPoints({ "101": 8, "102": 8 }),
   prices: Parameters<typeof buildAnswer>[0]["prices"] = { status: "missing" },
+  roster = rosters[0],
 ) {
   const trade: Trade = {
     id: "hand-entered",
@@ -72,7 +73,7 @@ function answer(
     report: { ...report, cuts: [] },
     points,
     league,
-    roster: rosters[0],
+    roster,
     offer: null,
     holds: [],
     ruleNotes: [],
@@ -89,6 +90,20 @@ describe("buildAnswer", () => {
       short.weeklyPoints.status === "unavailable" && short.weeklyPoints.missing,
       ["Alpha Runner"],
     );
+  });
+
+  it("names the rostered players weekly points did not count", () => {
+    assert.ok(
+      answer("102", "101").caveats.includes(
+        "Weekly points do not count Echo Tight, 999 in either lineup: too few games (under 4) or no known position.",
+      ),
+    );
+    const all = answer("102", "101", undefined, undefined, {
+      roster_id: 1,
+      players: ["102"],
+    });
+    assert.equal(all.weeklyPoints.status, "ok");
+    assert.doesNotMatch(all.caveats.join("\n"), /do not count/);
   });
 
   it("says when weekly points come from an earlier season", () => {

@@ -581,6 +581,21 @@ describe("evaluate", () => {
     }
   });
 
+  it("does not blame --with for sides that are both yours", async () => {
+    const { code, text } = await run([
+      "evaluate",
+      "--give",
+      "Alpha Runner",
+      "--get",
+      "Bravo Catcher",
+    ]);
+    assert.equal(code, 1);
+    assert.equal(
+      text,
+      "You already own what you would get. Check the sides, or name the other team with --with.",
+    );
+  });
+
   it("requires the account to own exactly one roster", async () => {
     const all = routes();
     const { code, text } = await run(

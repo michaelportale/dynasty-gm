@@ -26,6 +26,7 @@ import {
 } from "./validity.ts";
 import {
   comparePoints,
+  MIN_GAMES,
   type PointsChange,
   type SeasonPoints,
 } from "./weekly-points.ts";
@@ -190,6 +191,12 @@ export function buildAnswer({
     ...(cuts.length
       ? [
           `Includes cutting ${cuts.join(", ")}: the give total${compared.status === "ok" ? ", margin and weekly points" : " and margin"} count each cut as given up.`,
+        ]
+      : []),
+    // "ok" all the same, though a likely starter can be among them.
+    ...(compared.status === "ok" && compared.leftOut.length
+      ? [
+          `Weekly points do not count ${compared.leftOut.map(name).join(", ")} in either lineup: too few games (under ${String(MIN_GAMES)}) or no known position.`,
         ]
       : []),
     ...(compared.status === "ok" && compared.season < Number(league.season)

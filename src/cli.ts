@@ -341,6 +341,11 @@ export async function main(
       throw new CliError(
         "Specify --with <roster ID> for an ambiguous counterparty.",
       );
+    // Without --with the other team came from what you would get.
+    if (flags.with === undefined && other === myRosterId)
+      throw new CliError(
+        "You already own what you would get. Check the sides, or name the other team with --with.",
+      );
     if (other === myRosterId || !rosters.some((r) => r.roster_id === other))
       throw new CliError("--with must be another roster ID in this league.");
     const gets = parseAssets(flags.get, values, other);

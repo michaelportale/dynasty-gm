@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 2026-12-28 - Name who weekly points did not count
+- Why: review found that an answer could ignore a likely starter, and that the guide and one error could mislead an agent.
+- A caveat names the rostered players left out of both lineups for too few games or no known position.
+- A hand-entered trade whose "get" side is already yours no longer blames `--with` when none was given.
+- The agent guide explains `leftOut`, `missing`, a `null` owner, the `even` grade, that `--cut` only simulates, and a conflicting reason under `failed`.
+
 ## 2026-12-28 - Add the agent guide for trade answers
 - Why: an agent with no knowledge of this repository has to run the evaluator and repeat its answer without adding facts.
 - `docs/agent-guide.md` covers the commands, the document's fields, the reply order, recording a decision and what stays private.
