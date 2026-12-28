@@ -33,13 +33,16 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
 
 ## Data flow
 
-1. Python resolves the configured user's roster and reads pending offers with
-   a fixed query. The session lives in a dedicated macOS Keychain item and
-   never appears in arguments, logs, errors, fixtures or snapshots. Public
-   reads for labels and ownership carry no session.
+1. Python resolves the config directory before loading the account and keeps
+   that location for the entire read. It resolves the user's roster and reads
+   pending offers with a fixed query. The session lives in a dedicated macOS
+   Keychain item and never appears in arguments, logs, errors, fixtures or
+   snapshots. Public reads for labels and ownership carry no session.
 2. The reader validates the batch and selects allowed fields once. Under a
-   nonblocking lock it validates the previous report independently, computes
-   changes and atomically replaces each file in order, history then latest.
+   nonblocking lock it checks the previous report's scope and retrieval time.
+   It refuses out-of-order publication. It computes changes and checks that
+   the complete JSON fits the reader's size limit before tightening permissions
+   and atomically replacing each file in order, history then latest.
    The CLI renders the report returned by the writer. A capped read leaves
    missing offers uncertain. Even a complete read cannot establish execution.
 3. `evaluate --offers` reads `sleeper/latest.json` beside the selected config
@@ -169,7 +172,8 @@ Evidence ── supports / contradicts ── Assessment ── informs ── R
 - Known intentional divergences of `src/config.ts` from `config.py` are pinned
   in `src/config.test.ts` (stricter handling of non-string manager names,
   invalid JSON extensions, and Unicode-version lowercasing differences).
-- Privacy: real league data stays in git-ignored `.local/`; CI's
+- Keep real league data under git-ignored `.local/` or outside Git. The
+  repository ignores reader artifacts in relocated inboxes. CI's
   `private-identity` job scans the tree and full history against a secret denylist.
 
 ## Build, test, run

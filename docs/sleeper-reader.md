@@ -113,12 +113,18 @@ The default remains the ignored `.local/sleeper/`. An empty or unset
 process working directory. Run both commands from the repository root or use
 the same absolute config path. Keep each league/account in its own private
 directory outside Git or under the ignored `.local/` tree. Two config files
-in the same directory share an inbox.
+in the same directory share an inbox. This repository also ignores the
+reader's latest, history, lock and temporary files in relocated `sleeper/`
+directories. Other repositories and custom config filenames need their own
+privacy protections.
 
 The config's parent directory follows the filesystem's interpretation of
-directory links and `..`. A link to the config file itself keeps the inbox
-beside that link. The reader refuses a symlinked `sleeper/` or `latest.json`.
-Use a real private directory for the config and snapshots.
+directory links and `..`. The reader resolves that directory before loading
+the account. Switching a profile link during a read leaves publication in the
+original directory. If the resolved directory itself has been replaced when
+the read finishes, the reader stops. A link to the config file itself keeps
+the inbox beside the link. Use a real private directory for the config and
+snapshots. The reader refuses a symlinked `sleeper/`, `.lock` or `latest.json`.
 
 **If you previously relocated the config**, the reader used to write to
 the repository default even though the evaluator looked beside the config.
@@ -131,8 +137,21 @@ for a different league, user or roster blocks publication and evaluation.
 - `snapshot-*.json`: individual successful observations with unique names.
 - `.lock`: serializes concurrent snapshot writes.
 
-The reader selects the fields once for each new report. It validates the
-previous file separately, then publishes history and latest under one lock.
+Use a dedicated inbox. The reader checks ownership and validates the previous
+file before tightening permissions. A different account, an unreadable prior
+report or an unrelated nonempty directory on first use blocks publication.
+The lock must be empty. The lock and latest must each be regular files with
+one link.
+
+The reader selects the fields once for each new report. Under the lock it
+validates the prior report and compares the two `retrievedAt` times. An older
+pending read cannot replace a newer one, even if decoding finishes later.
+Equal instants are allowed. Retry `offers` to get a fresh read. The same limit
+of 4,194,304 characters applies on read and write, including changes,
+indentation and the final newline. An older or oversized report leaves both
+history and latest untouched.
+
+The reader publishes history and latest under the same lock.
 Each file replacement is atomic. If replacing latest fails, the prior latest
 remains and a new history file may already exist. A busy writer fails
 promptly and can be retried. Text and `--json` use that command's published
@@ -156,8 +175,10 @@ the version, status, consent or per-offer times. Missing consent cannot
 establish an actionable offer. The reader requires a complete, valid prior
 v1 report for changes and refuses to replace an unreadable latest file.
 
-The snapshot directory is mode 0700 and files are 0600. Headers/credentials/unrelated manager
-metadata are excluded. A failed query or validation does not replace `latest`.
+Successful publication sets the snapshot directory and its `.local` parent,
+if present, to mode 0700. New files and the lock use 0600. Headers, credentials
+and unrelated manager metadata are excluded. A failed query or validation
+does not replace `latest`.
 History is not automatically deleted. A proposal disappearing from a later
 snapshot means only **no longer proposed**. Its final disposition is unknown.
 When a read hits the query limit, missing IDs go in `absenceUndetermined`

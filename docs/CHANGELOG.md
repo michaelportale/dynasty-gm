@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-27 - Protect relocated inboxes and reject stale or oversized reads
+- Git ignores reader files in relocated inboxes. Changing a profile link while a request is in flight can no longer send the result to a different account's directory.
+- The reader checks storage ownership and prior identity before tightening permissions. It refuses to take over an unrelated directory on first use.
+- A delayed read cannot replace a newer pending snapshot or report its offers as missing. The reader checks the full JSON against the same limit it uses on the next refresh before publishing either file.
+
 ## 2026-12-27 - Keep the Python reader and TypeScript evaluator
 - [ADR 0004](adr/0004-reader-snapshot-boundary.md) closes the migration. League inventory can proceed in TypeScript with the authenticated reader isolated in Python.
 - The reader now writes beside the selected config, matching the evaluator. The default is unchanged. For a relocated config, run `offers` again to refresh that inbox. No history moves automatically. If a directory link precedes `..`, snapshots, cached values and the track record follow the actual config directory.
