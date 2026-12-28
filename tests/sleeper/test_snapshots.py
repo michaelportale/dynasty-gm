@@ -183,7 +183,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(list(self.directory.glob(".pending-*")), [])
 
     def test_profile_swap_under_lock_never_modifies_the_other_account(self):
-        for phase in ("after validation", "after history"):
+        for phase in ("after validation", "during history flush", "after history", "during latest flush"):
             with self.subTest(phase=phase):
                 root = Path(self.temporary.name) / phase
                 profile, other, moved = root / ".local", root / "other", root / "moved"
@@ -206,6 +206,8 @@ class SnapshotTests(unittest.TestCase):
                     other.rename(profile)
 
                 diff, replace = self.module.proposal_diff, self.module.os.replace
+                fsync = self.module.os.fsync
+                flushed = 0
 
                 def after_validation(*args):
                     changes = diff(*args)
@@ -218,9 +220,18 @@ class SnapshotTests(unittest.TestCase):
                     if phase == "after history" and Path(destination).name.startswith("snapshot-"):
                         switch_profile()
 
+                def during_flush(descriptor):
+                    nonlocal flushed
+                    fsync(descriptor)
+                    flushed += 1
+                    if ((phase == "during history flush" and flushed == 1)
+                            or (phase == "during latest flush" and flushed == 2)):
+                        switch_profile()
+
                 before = state(other)
                 with (open(foreign / ".lock", "r+") as lock,
                       patch.object(self.module, "proposal_diff", after_validation),
+                      patch.object(self.module.os, "fsync", during_flush),
                       patch.object(self.module.os, "replace", after_history)):
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     with self.assertRaises(self.module.ReaderError):
@@ -228,6 +239,8 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(state(profile), before)
                 self.assertEqual((moved / "sleeper/latest.json").read_bytes(), original)
                 self.assertFalse(list((moved / "sleeper").glob(".pending-*")))
+                expected = 2 if phase in ("after history", "during latest flush") else 1
+                self.assertEqual(len(list((moved / "sleeper").glob("snapshot-*.json"))), expected)
 
     def test_inbox_swap_during_failed_replace_cleans_only_the_original_temp_file(self):
         self.module.publish_snapshot(self.report, self.directory)

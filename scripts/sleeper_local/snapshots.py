@@ -3,6 +3,7 @@
 from contextlib import contextmanager, suppress
 from datetime import datetime
 import fcntl
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -229,7 +230,7 @@ def _file_version(inbox, name):
     return info.st_dev, info.st_ino, info.st_ctime_ns
 
 
-def _atomic_json(inbox, name, payload, *, expected=None):
+def _atomic_json(inbox, name, payload, *, verify, expected=None):
     # Keep creation, replacement and failure cleanup in the locked directory
     # even if it is renamed while a write is in flight.
     temporary = f".pending-{uuid.uuid4().hex}"
@@ -239,6 +240,7 @@ def _atomic_json(inbox, name, payload, *, expected=None):
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
+        verify()
         if _file_version(inbox, name) != expected:
             raise ReaderError("The snapshot destination changed during publication. Check the profile and retry.")
         os.replace(temporary, name, src_dir_fd=inbox, dst_dir_fd=inbox)
@@ -262,16 +264,16 @@ def publish_snapshot(report, directory, *, expected_parent=None):
             payload = json.dumps(selected, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
             if len(payload) > MAX_SNAPSHOT_CHARS:
                 raise ReaderError("The new snapshot is oversized. No snapshot was published.")
-            _check_location(directory, parent, inbox, lock)
+            verify = partial(_check_location, directory, parent, inbox, lock)
+            verify()
             if directory.parent.name == ".local":
                 os.fchmod(parent, 0o700)
             os.fchmod(inbox, 0o700)
             os.fchmod(lock, 0o600)
             stamp = selected["retrievedAt"].replace(":", "")
-            _atomic_json(inbox, f"snapshot-{stamp}-{uuid.uuid4().hex}.json", payload)
-            _check_location(directory, parent, inbox, lock)
-            _atomic_json(inbox, "latest.json", payload, expected=version)
-            _check_location(directory, parent, inbox, lock)
+            _atomic_json(inbox, f"snapshot-{stamp}-{uuid.uuid4().hex}.json", payload, verify=verify)
+            _atomic_json(inbox, "latest.json", payload, verify=verify, expected=version)
+            verify()
             return selected
     except (OSError, ValueError, UnicodeError):
         raise ReaderError("Could not save the private snapshot; the previous latest snapshot was preserved.") from None
