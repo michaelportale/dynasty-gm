@@ -1,0 +1,93 @@
+"""Exercise config-at-import and the CLI with both possible destinations isolated."""
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Use fresh interpreter state for each account. Stub only credential and HTTP I/O.
+READ_EMPTY = """
+import sys
+sys.path.insert(0, 'scripts')
+from unittest.mock import patch
+import sleeper_reader as reader
+with (patch.object(reader.Keychain, 'read', return_value='synthetic'),
+      patch.object(reader, 'SleeperClient') as client):
+    api = client.return_value
+    api.rosters.return_value = [{'roster_id': 6, 'owner_id': reader.USER_ID}]
+    api.pending.return_value = []
+    api.players.return_value = {}
+    api.users.return_value = []
+    api.picks.return_value = []
+    raise SystemExit(reader.main(['offers']))
+"""
+
+
+class SnapshotPathTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        # Even a regression to the old hard-coded destination stays inside this sandbox.
+        scripts = self.root / "scripts"
+        (scripts / "sleeper_local").mkdir(parents=True)
+        for source in (ROOT / "scripts/sleeper_local").glob("*.py"):
+            shutil.copyfile(source, scripts / "sleeper_local" / source.name)
+        shutil.copyfile(ROOT / "scripts/sleeper_reader.py", scripts / "sleeper_reader.py")
+
+    def config(self, folder, user):
+        path = self.root / folder / "league.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"leagueId": "1", "userId": user, "account": "alias-" + user}))
+        return path
+
+    def read(self, override=None):
+        env = {} if override is None else {"DYNASTY_GM_CONFIG": str(override)}
+        return subprocess.run([sys.executable, "-B", "-c", READ_EMPTY], cwd=self.root, env=env,
+                              check=False, capture_output=True, text=True, timeout=10)
+
+    def test_default_and_empty_override_use_private_repo_directory(self):
+        config = self.config(".local", "10")
+        for override in (None, ""):
+            result = self.read(override)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(str(config.parent / "sleeper/latest.json"), result.stdout)
+
+    def test_relative_and_absolute_overrides_isolate_storage_without_moving_old_data(self):
+        original = self.config(".local", "10")
+        self.assertEqual(self.read().returncode, 0)
+        old = original.parent / "sleeper/latest.json"
+        before = old.read_bytes()
+        for folder, user in [("one", "11"), ("two", "12")]:
+            config = self.config(folder, user)
+            directory = config.parent / "sleeper"
+            self.assertFalse(directory.exists())
+            for override in (config.relative_to(self.root), config):
+                result = self.read(override)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                latest = directory / "latest.json"
+                self.assertEqual(json.loads(latest.read_text())["userId"], user)
+                self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(latest.stat().st_mode), 0o600)
+            self.assertEqual(len(list(directory.glob("snapshot-*.json"))), 2)
+        self.assertEqual(old.read_bytes(), before)
+        self.assertEqual(len(list(old.parent.glob("snapshot-*.json"))), 1)
+
+    def test_reusing_directory_for_another_account_preserves_prior_latest(self):
+        config = self.config("shared", "10")
+        self.assertEqual(self.read(config).returncode, 0)
+        latest = config.parent / "sleeper/latest.json"
+        self.assertTrue(latest.exists())
+        before = latest.read_bytes()
+        self.config("shared", "11")
+        result = self.read(config)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(latest.read_bytes(), before)
+        self.assertEqual(len(list(latest.parent.glob("snapshot-*.json"))), 1)

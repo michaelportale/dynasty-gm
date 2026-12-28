@@ -104,7 +104,20 @@ decoded without signature verification and are explicitly labeled unverified.
 
 ## Saved snapshots
 
-Private local data are stored in ignored `.local/sleeper/`:
+Both commands use the `sleeper/` directory beside the selected league config.
+The default remains the ignored `.local/sleeper/`. An empty or unset
+`DYNASTY_GM_CONFIG` selects the default. A relative override starts at the
+process working directory. Run both commands from the repository root or use
+the same absolute config path. Keep each league/account in its own private
+directory outside Git or under the ignored `.local/` tree. Two config files
+in the same directory share an inbox.
+
+**If you previously relocated the config**, the reader used to write to
+the repository default even though the evaluator looked beside the config.
+No files are moved, searched for or imported. Keep the old history where it
+is and run `offers` with the intended config to start or refresh its inbox.
+An empty destination starts a new change baseline. A prior latest snapshot
+for a different league, user or roster blocks publication and evaluation.
 
 - `latest.json`: last successfully saved decoded report and change summary.
 - `snapshot-*.json`: individual successful observations with unique names.
@@ -112,7 +125,7 @@ Private local data are stored in ignored `.local/sleeper/`:
 
 A busy writer causes a prompt retryable failure instead of an indefinite wait.
 
-Directories are mode 0700 and files 0600. Headers/credentials/unrelated manager
+The snapshot directory is mode 0700 and files are 0600. Headers/credentials/unrelated manager
 metadata are excluded. A failed query or validation does not replace `latest`.
 History is not automatically deleted. A proposal disappearing from a later
 snapshot means only **no longer proposed**; its final disposition is unknown.

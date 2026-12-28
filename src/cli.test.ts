@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { LONG_HORIZON_DAYS, MIN_TOTAL_VALUE } from "./analysis/backtest.ts";
@@ -759,6 +759,25 @@ describe("Python reader v1 contract", () => {
     writeFileSync(path, body);
     return { env, fetch, path, body };
   }
+
+  it("reads only the config's sibling inbox with either relative or absolute config paths", async () => {
+    const loaded = inboxWorkspace();
+    const config = loaded.env.DYNASTY_GM_CONFIG;
+    assert.ok(config);
+    for (const path of [relative(process.cwd(), config), config]) {
+      const result = await run(["evaluate", "--offer", id], {
+        env: { DYNASTY_GM_CONFIG: path },
+        fetch: loaded.fetch,
+      });
+      assert.equal(result.code, 0, result.text);
+      assert.ok(result.text.includes(id));
+    }
+    const other = workspace();
+    const missing = await run(["evaluate", "--offers"], other);
+    assert.equal(missing.code, 1);
+    assert.match(missing.text, /No readable offer snapshot/);
+    assert.doesNotMatch(missing.text, /Manager A/);
+  });
 
   it("records the exact selected ID and reports source time independently of freshness", async () => {
     const opts = inboxWorkspace();

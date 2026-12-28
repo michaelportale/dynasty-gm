@@ -9,14 +9,11 @@ import os
 from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / ".local" / "league.json"
-
-
-def _path():
-    return Path(os.environ.get("DYNASTY_GM_CONFIG") or DEFAULT_PATH)
+CONFIG_PATH = Path(os.environ.get("DYNASTY_GM_CONFIG") or DEFAULT_PATH).absolute()
 
 
 def _load():
-    path = _path()
+    path = CONFIG_PATH
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -44,5 +41,5 @@ MANAGER_NAMES = _CONFIG["managerNames"] if CONFIGURED else {}
 def require():
     if not CONFIGURED:
         raise SystemExit(
-            f"No league config found at {_path()}. Copy league.example.json there and fill it in."
+            f"No league config found at {CONFIG_PATH}. Copy league.example.json there and fill it in."
         )

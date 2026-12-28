@@ -4,7 +4,6 @@
 import argparse
 from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sys
 
 from sleeper_local.client import Keychain, LIMIT, SleeperClient, token_hint
@@ -12,7 +11,7 @@ from sleeper_local import config
 from sleeper_local.offers import USER_ID, ReaderError, normalize_offers, resolve_roster
 from sleeper_local.snapshots import sanitize_report, save_snapshot
 
-SNAPSHOT_DIRECTORY = Path(__file__).resolve().parent.parent / ".local" / "sleeper"
+SNAPSHOT_DIRECTORY = config.CONFIG_PATH.parent / "sleeper"
 
 
 class SafeParser(argparse.ArgumentParser):
