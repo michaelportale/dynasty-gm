@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -10,6 +12,34 @@ import {
 
 const corpus = join(import.meta.dirname, "../tests/parity/reader/v1");
 const now = "2026-11-19T12:00:00Z";
+
+test("v1 recovers valid peers without coercing transaction IDs", (t) => {
+  const { accepted, rejected } = JSON.parse(
+    readFileSync(join(corpus, "transaction-ids.json"), "utf8"),
+  ) as { accepted: string[]; rejected: unknown[] };
+  const saved = JSON.parse(
+    readFileSync(join(corpus, "offers.json"), "utf8"),
+  ) as {
+    offers: [object, ...object[]];
+  };
+  const dir = mkdtempSync(join(tmpdir(), "reader-ids-"));
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const path = join(dir, "latest.json");
+  const offers = [...rejected, ...accepted].map((transactionId) => ({
+    ...saved.offers[0],
+    transactionId,
+  }));
+  writeFileSync(path, JSON.stringify({ ...saved, offers }));
+  const inbox = readOfferSnapshot(path);
+  assert.equal(inbox.malformed, rejected.length);
+  assert.equal(inbox.duplicateIds.size, 0);
+  assert.deepEqual(
+    inbox.offers.map((o) => o.transactionId),
+    accepted,
+  );
+});
 
 test("v1 preserves opaque IDs, both clocks and the original roster of an acquired pick", () => {
   const inbox = readOfferSnapshot(join(corpus, "offers.json"));

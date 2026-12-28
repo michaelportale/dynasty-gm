@@ -125,6 +125,15 @@ for a different league, user or roster blocks publication and evaluation.
 
 A busy writer causes a prompt retryable failure instead of an indefinite wait.
 
+New proposal IDs must be strings of 1 to 24 ASCII digits. Keep every digit,
+including leading zeros. The [public transaction examples](https://docs.sleeper.com/#get-transactions)
+show decimal strings. The 24-digit limit is a local compatibility policy
+shared with the evaluator, `--offer` and `--record`. Sleeper does not document
+that limit for pending offers. An incompatible new ID fails the whole read
+before publication. The reader still accepts the broader digit strings from
+older v1 files when computing changes. The evaluator skips incompatible rows
+and reports the malformed count while retaining readable peers.
+
 The snapshot directory is mode 0700 and files are 0600. Headers/credentials/unrelated manager
 metadata are excluded. A failed query or validation does not replace `latest`.
 History is not automatically deleted. A proposal disappearing from a later

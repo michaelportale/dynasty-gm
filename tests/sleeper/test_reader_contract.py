@@ -49,6 +49,32 @@ class ReaderContractTests(ReaderCliCase):
                     self.assertEqual(json.loads(path.read_text(encoding="utf-8")), expected)
                 history = current
 
+    def test_transaction_ids_round_trip_as_strings_and_incompatible_rows_reject_the_batch(self):
+        ids = fixture("transaction-ids")
+        rows = [dict(self.trades[0], transaction_id=value) for value in ids["accepted"]]
+        code, output, error = self.publish(rows, "2026-11-19T11:55:00Z")
+        self.assertEqual(code, 0, error)
+        self.assertEqual([row["transactionId"] for row in json.loads(output)["offers"]], ids["accepted"])
+        prior = self.latest.read_bytes()
+        for value in ids["rejected"]:
+            with self.subTest(value=value):
+                invalid = dict(self.trades[0], transaction_id=value)
+                code, output, error = self.publish([rows[0], invalid], "2026-11-19T11:56:00Z")
+                self.assertEqual((code, output), (1, ""))
+                self.assertIn("proposal", error)
+                self.assertEqual(self.latest.read_bytes(), prior)
+        self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 1)
+
+    def test_old_digit_ids_remain_readable_for_changes_only(self):
+        self.directory.mkdir()
+        prior = fixture("offers")
+        old_ids = ["١٢", "1234567890123456789012345"]
+        prior["offers"] = [dict(prior["offers"][0], transactionId=value) for value in old_ids]
+        self.latest.write_text(json.dumps(prior))
+        code, output, error = self.publish([], "2026-11-19T11:56:00Z")
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(output)["changes"]["noLongerProposed"], sorted(old_ids))
+
     def test_invalid_peer_or_wrong_scope_never_replaces_the_inbox(self):
         self.directory.mkdir()
         first, second = self.trades[:2]

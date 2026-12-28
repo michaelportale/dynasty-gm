@@ -9,7 +9,7 @@ import stat
 import tempfile
 import uuid
 
-from .offers import LEAGUE_ID, USER_ID, ReaderError, positive_int, safe_name
+from .offers import LEAGUE_ID, USER_ID, ReaderError, positive_int, safe_name, valid_transaction_id
 
 
 def _timestamp(value):
@@ -24,7 +24,7 @@ def _timestamp(value):
     return value
 
 
-def sanitize_report(report):
+def sanitize_report(report, *, allow_legacy_ids=False):
     """Select known non-secret fields, including at nested asset boundaries."""
     try:
         if (report["schemaVersion"] != 1 or report["leagueId"] != LEAGUE_ID
@@ -40,7 +40,7 @@ def sanitize_report(report):
         for offer in report["offers"]:
             if (offer["status"] != "proposed" or offer["direction"] not in
                     ("incoming", "outgoing", "awaiting_execution")
-                    or not isinstance(offer["transactionId"], str) or not offer["transactionId"].isdigit()):
+                    or not valid_transaction_id(offer["transactionId"], allow_legacy=allow_legacy_ids)):
                 raise ValueError
             selected = {"transactionId": offer["transactionId"], "status": "proposed",
                         "direction": offer["direction"], "partner": safe_name(offer["partner"], "Unknown manager"),
@@ -126,7 +126,8 @@ def _latest(path):
     if len(body) > 4 * 1024 * 1024:
         raise ReaderError("The prior snapshot is oversized; it was not overwritten.")
     try:
-        return sanitize_report(json.loads(body))
+        # Prior v1 writers allowed all Python digit strings. Keep those IDs for the diff only.
+        return sanitize_report(json.loads(body), allow_legacy_ids=True)
     except (ValueError, UnicodeError, ReaderError):
         raise ReaderError("The prior snapshot is unreadable; it was not overwritten.") from None
 

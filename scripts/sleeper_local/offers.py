@@ -22,6 +22,12 @@ def positive_int(value):
     return value
 
 
+def valid_transaction_id(value, *, allow_legacy=False):
+    """New IDs must also pass the evaluator's snapshot and CLI checks."""
+    return (isinstance(value, str) and value.isdigit()
+            and (allow_legacy or (value.isascii() and len(value) <= 24)))
+
+
 def resolve_roster(rosters, user_id):
     if not isinstance(rosters, list):
         raise ReaderError("Sleeper returned invalid roster data.")
@@ -74,8 +80,10 @@ def normalize_offers(trades, players, rosters, users, traded_picks, my_roster_id
         if any(field not in trade for field in ("adds", "drops", "draft_picks", "waiver_budget")):
             raise ReaderError("Sleeper omitted asset fields; the offer list was not interpreted as complete.")
         identifier = trade.get("transaction_id")
-        if not isinstance(identifier, str) or not identifier.isdigit() or identifier in seen:
-            raise ReaderError("Sleeper returned invalid or duplicate proposal identifiers.")
+        if not valid_transaction_id(identifier):
+            raise ReaderError("Expected a proposal ID string of 1 to 24 ASCII digits.")
+        if identifier in seen:
+            raise ReaderError("Sleeper returned duplicate proposal identifiers.")
         seen.add(identifier)
         participants, consenters = trade.get("roster_ids"), trade.get("consenter_ids")
         if (not isinstance(participants, list) or len(participants) < 2

@@ -67,6 +67,14 @@ class SnapshotTests(unittest.TestCase):
         for file in self.directory.glob("*.json"):
             self.assertNotIn("synthetic-secret", file.read_text())
 
+    def test_writer_rejects_incompatible_new_ids_even_after_normalization(self):
+        for identifier in ["١٢", "1" * 25]:
+            with self.subTest(identifier=identifier):
+                self.report["offers"][0]["transactionId"] = identifier
+                with self.assertRaises(self.module.ReaderError):
+                    self.module.save_snapshot(self.report, self.directory)
+                self.assertFalse((self.directory / "latest.json").exists())
+
     def test_bad_report_preserves_latest(self):
         self.module.save_snapshot(self.report, self.directory)
         prior = (self.directory / "latest.json").read_bytes()
