@@ -95,7 +95,7 @@ def proposal_diff(current, previous):
             "previousRetrievedAt": previous["retrievedAt"] if previous else None}
 
 
-def _private_directory(directory):
+def _prepare_directories(directory):
     missing, cursor = [], directory
     while not cursor.exists():
         if cursor.is_symlink():
@@ -104,32 +104,50 @@ def _private_directory(directory):
         cursor = cursor.parent
     if cursor.is_symlink() or not cursor.is_dir():
         raise ReaderError("Refusing non-directory or symlinked snapshot storage.")
+    managed = (directory.parent, directory) if directory.parent.name == ".local" else (directory,)
+    for path in managed:
+        if path in missing:
+            continue
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            raise ReaderError("Refusing foreign or symlinked snapshot storage.")
     for path in reversed(missing):
         path.mkdir(mode=0o700)
-    for path in ([directory.parent] if directory.parent.name == ".local" else []) + [directory]:
-        if path.is_symlink() or not path.is_dir():
-            raise ReaderError("Refusing symlinked snapshot storage.")
-        path.chmod(0o700)
+    return managed
 
 
-def _latest(path):
+def _owned_file(descriptor, *, lock=False):
+    info = os.fstat(descriptor)
+    return (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+            and info.st_nlink == 1 and (not lock or info.st_size == 0))
+
+
+def _latest(path, roster_id):
     if path.is_symlink():
         raise ReaderError("Refusing a symlinked latest snapshot.")
-    if not path.exists():
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        # A first refresh must not take over an unrelated sibling directory.
+        for entry in path.parent.iterdir():
+            if (entry.name != ".lock" and not entry.name.startswith(".pending-")
+                    and not entry.match("snapshot-*.json")):
+                raise ReaderError("Refusing an unrelated snapshot directory.")
         return None
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(descriptor, "r") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            raise ReaderError("The latest snapshot is not a regular file.")
-        os.fchmod(handle.fileno(), 0o600)
+    with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+        if not _owned_file(handle.fileno()):
+            raise ReaderError("Refusing an unsafe latest snapshot.")
         body = handle.read(4 * 1024 * 1024 + 1)
     if len(body) > 4 * 1024 * 1024:
         raise ReaderError("The prior snapshot is oversized; it was not overwritten.")
     try:
         # Prior v1 writers allowed all Python digit strings. Keep those IDs for the diff only.
-        return sanitize_report(json.loads(body), allow_legacy_ids=True)
+        prior = sanitize_report(json.loads(body), allow_legacy_ids=True)
     except (ValueError, UnicodeError, ReaderError):
         raise ReaderError("The prior snapshot is unreadable; it was not overwritten.") from None
+    if prior["myRosterId"] != roster_id:
+        raise ReaderError("The stored roster identity differs; the prior snapshot was not overwritten.")
+    return prior
 
 
 def _atomic_json(path, report):
@@ -153,24 +171,29 @@ def publish_snapshot(report, directory):
     selected = sanitize_report(report)
     directory = Path(directory).absolute()
     try:
-        _private_directory(directory)
+        managed = _prepare_directories(directory)
         # mkstemp collapses ".." before opening the path. Resolve the parent
         # after the storage link checks so the temporary file stays beside latest.
         directory = directory.parent.resolve(strict=True) / directory.name
-        descriptor = os.open(directory / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        lock_path, latest = directory / ".lock", directory / "latest.json"
+        # Avoid leaving a lock in a foreign inbox. Recheck under the lock
+        # because another writer may have published since this first look.
+        if not lock_path.exists():
+            _latest(latest, selected["myRosterId"])
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "a+") as lock:
-            if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
-                raise ReaderError("Snapshot lock is not a regular file.")
-            os.fchmod(lock.fileno(), 0o600)
+            if not _owned_file(lock.fileno(), lock=True):
+                raise ReaderError("Refusing an unsafe snapshot lock.")
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            previous = _latest(directory / "latest.json")
-            if previous and previous["myRosterId"] != selected["myRosterId"]:
-                raise ReaderError("The stored roster identity differs; the prior snapshot was not overwritten.")
+            previous = _latest(latest, selected["myRosterId"])
             selected["changes"] = proposal_diff(selected, previous)
+            for path in managed:
+                path.chmod(0o700)
+            os.fchmod(lock.fileno(), 0o600)
             stamp = selected["retrievedAt"].replace(":", "")
             history = directory / f"snapshot-{stamp}-{uuid.uuid4().hex}.json"
             _atomic_json(history, selected)
-            _atomic_json(directory / "latest.json", selected)
+            _atomic_json(latest, selected)
             return selected
     except (OSError, ValueError, UnicodeError):
         raise ReaderError("Could not save the private snapshot; the previous latest snapshot was preserved.") from None

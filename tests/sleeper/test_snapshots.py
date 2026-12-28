@@ -192,6 +192,105 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(diff["noLongerProposed"], [])
         self.assertEqual(set(diff["absenceUndetermined"]), {"9000000000000000002", "9000000000000000003"})
 
+    def test_rejected_prior_preserves_directory_file_and_lock_permissions(self):
+        for name, prior in (
+            ("user", json.dumps(dict(self.report, userId="9"))),
+            ("roster", json.dumps(dict(self.report, myRosterId=9))),
+            ("corrupt", "not JSON"),
+        ):
+            for has_lock in (False, True):
+                with self.subTest(name=name, has_lock=has_lock):
+                    directory = Path(self.temporary.name) / f"{name}-{has_lock}" / ".local" / "sleeper"
+                    directory.mkdir(parents=True)
+                    latest, lock = directory / "latest.json", directory / ".lock"
+                    latest.write_text(prior)
+                    latest.chmod(0o400)
+                    directory.parent.chmod(0o755)
+                    directory.chmod(0o750)
+                    if has_lock:
+                        lock.touch()
+                        lock.chmod(0o640)
+
+                    def modes():
+                        return {p.name: stat.S_IMODE(p.stat().st_mode)
+                                for p in [directory.parent, directory, *directory.iterdir()]}
+
+                    before = modes()
+                    with self.assertRaises(self.module.ReaderError):
+                        self.module.publish_snapshot(self.report, directory)
+                    self.assertEqual(latest.read_text(), prior)
+                    self.assertEqual(modes(), before)
+
+    def test_busy_lock_preserves_modes(self):
+        self.directory.mkdir(parents=True)
+        self.directory.chmod(0o750)
+        lock = self.directory / ".lock"
+        lock.touch()
+        lock.chmod(0o640)
+        with patch.object(self.module.fcntl, "flock", side_effect=BlockingIOError):
+            with self.assertRaises(self.module.ReaderError):
+                self.module.publish_snapshot(self.report, self.directory)
+        self.assertEqual(stat.S_IMODE(lock.stat().st_mode), 0o640)
+        self.assertEqual(stat.S_IMODE(self.directory.stat().st_mode), 0o750)
+
+    def test_hardlinked_lock_cannot_change_permissions_on_an_unrelated_file(self):
+        self.directory.mkdir(parents=True)
+        other = Path(self.temporary.name) / "other"
+        other.touch()
+        other.chmod(0o640)
+        (self.directory / ".lock").hardlink_to(other)
+        with self.assertRaises(self.module.ReaderError):
+            self.module.publish_snapshot(self.report, self.directory)
+        self.assertEqual(stat.S_IMODE(other.stat().st_mode), 0o640)
+        self.assertFalse((self.directory / "latest.json").exists())
+
+    def test_first_refresh_cannot_take_over_unrelated_storage(self):
+        for name in ("reader.py", ".lock"):
+            with self.subTest(name=name):
+                directory = Path(self.temporary.name) / name / "sleeper"
+                directory.mkdir(parents=True)
+                directory.chmod(0o750)
+                other = directory / name
+                other.write_text("unrelated")
+                other.chmod(0o640)
+                with self.assertRaises(self.module.ReaderError):
+                    self.module.publish_snapshot(self.report, directory)
+                self.assertEqual(list(directory.iterdir()), [other])
+                self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o750)
+                self.assertEqual(stat.S_IMODE(other.stat().st_mode), 0o640)
+                self.assertEqual(other.read_text(), "unrelated")
+
+    def test_foreign_private_parent_is_rejected_before_creating_an_inbox(self):
+        self.directory.parent.mkdir()
+        owner = self.directory.parent.stat().st_uid
+        with patch.object(self.module.os, "geteuid", return_value=owner + 1):
+            with self.assertRaises(self.module.ReaderError):
+                self.module.publish_snapshot(self.report, self.directory)
+        self.assertEqual(list(self.directory.parent.iterdir()), [])
+
+    def test_interrupted_first_publication_can_be_retried(self):
+        self.directory.mkdir(parents=True)
+        history = self.directory / "snapshot-previous.json"
+        history.write_text(json.dumps(self.report))
+        pending = self.directory / ".pending-example"
+        pending.touch()
+        self.assertTrue(self.module.save_snapshot(self.report, self.directory)["baseline"])
+        self.assertEqual(json.loads(history.read_text()), self.report)
+        self.assertTrue(pending.exists())
+        self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 2)
+
+    def test_successful_refresh_still_secures_compatible_storage(self):
+        self.directory.mkdir(parents=True)
+        latest = self.directory / "latest.json"
+        latest.write_text(json.dumps(self.report))
+        for path in (self.directory.parent, self.directory):
+            path.chmod(0o755)
+        self.module.publish_snapshot(self.report, self.directory)
+        for path in (self.directory.parent, self.directory):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700)
+        for path in self.directory.iterdir():
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
     def test_busy_snapshot_writer_fails_promptly_without_waiting(self):
         self.module.save_snapshot(self.report, self.directory)
         # Mock only the OS lock boundary, otherwise run real validation/storage.
