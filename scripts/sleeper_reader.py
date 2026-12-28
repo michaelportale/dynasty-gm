@@ -4,15 +4,14 @@
 import argparse
 from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sys
 
 from sleeper_local.client import Keychain, LIMIT, SleeperClient, token_hint
 from sleeper_local import config
 from sleeper_local.offers import USER_ID, ReaderError, normalize_offers, resolve_roster
-from sleeper_local.snapshots import sanitize_report, save_snapshot
+from sleeper_local.snapshots import publish_snapshot
 
-SNAPSHOT_DIRECTORY = Path(__file__).resolve().parent.parent / ".local" / "sleeper"
+SNAPSHOT_DIRECTORY = config.CONFIG_DIRECTORY / "sleeper"
 
 
 class SafeParser(argparse.ArgumentParser):
@@ -21,8 +20,9 @@ class SafeParser(argparse.ArgumentParser):
         self.exit(2, "Unsupported command or options. Use --help; never pass a session token as an argument.\n")
 
 
-def render_report(report, changes):
+def render_report(report):
     offers = report["offers"]
+    changes = report["changes"]
     incoming = sum(o["direction"] == "incoming" for o in offers)
     outgoing = sum(o["direction"] == "outgoing" for o in offers)
     waiting = sum(o["direction"] == "awaiting_execution" for o in offers)
@@ -78,6 +78,9 @@ def _run(args):
         print("Live API access not checked; run offers to verify it.")
         return 0
 
+    # Resolving the config parent must not bypass the storage link checks.
+    if config.PARENT_IS_LINK and (config.CONFIG_PATH.parent.name == ".local" or not SNAPSHOT_DIRECTORY.exists()):
+        raise ReaderError("Refusing symlinked snapshot storage.")
     client = SleeperClient()
     rosters = client.rosters()
     roster_id = resolve_roster(rosters, USER_ID)
@@ -88,14 +91,18 @@ def _run(args):
     if len(trades) >= LIMIT:
         report["possiblyTruncated"] = True
         report["warnings"].append("The query limit was reached; the offer list may be truncated.")
-    report = sanitize_report(report)
-    changes = save_snapshot(report, SNAPSHOT_DIRECTORY)
-    report["changes"] = changes
+    notices = []
+    report = publish_snapshot(
+        report, SNAPSHOT_DIRECTORY, expected_parent=config.CONFIG_DIRECTORY_STAT, notices=notices
+    )
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
-        print(render_report(report, changes))
-        print(f"\nSaved privately: {SNAPSHOT_DIRECTORY / 'latest.json'}")
+        print(render_report(report))
+        if not notices:
+            print(f"\nSaved privately: {SNAPSHOT_DIRECTORY / 'latest.json'}")
+    for notice in notices:
+        print(f"Warning: {notice}", file=sys.stderr)
     return 0
 
 

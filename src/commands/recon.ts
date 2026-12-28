@@ -1,4 +1,4 @@
-import { UNREADABLE_MATCH } from "../sleeper/public.ts";
+import { hasCompleteRosters, UNREADABLE_MATCH } from "../sleeper/public.ts";
 import type {
   SleeperLeague,
   SleeperRoster,
@@ -155,9 +155,8 @@ export function getLiveWeek(
     (settings.divisions ?? 0) !== 0 ||
     settings.playoff_type !== 0 ||
     settings.league_average_match !== 0 ||
-    rosters.length !== league.total_rosters ||
     rosters.length < 8 ||
-    new Set(rosters.map((r) => r.roster_id)).size !== rosters.length
+    !hasCompleteRosters(league, rosters)
   )
     return undefined;
   const complete = rosters.every((r) => {

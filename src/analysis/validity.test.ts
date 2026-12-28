@@ -54,6 +54,62 @@ test("ownership, partial inventory, and duplicate transfers", () => {
     "unverified",
   );
 });
+test("trade structure is checked even when current inventory is unavailable", () => {
+  const repeated = offer(player);
+  repeated.sides[1].rosterId = 1;
+  assert.ok(
+    validateProposal(repeated).reasons.includes(
+      "Distinct trade participants are required.",
+    ),
+  );
+  for (const toRosterId of [1, 3]) {
+    const invalid = offer(player);
+    invalid.sides[0].sends = [{ asset: player, toRosterId }];
+    assert.equal(validateProposal(invalid).status, "impossible");
+  }
+  const multi = offer(player);
+  const sides: Trade["sides"] = [
+    multi.sides[0],
+    multi.sides[1],
+    { rosterId: 3, sends: [] },
+  ];
+  const inventory = {
+    ...inv,
+    rosters: [...inv.rosters, { roster_id: 3, players: [] }],
+  };
+  assert.equal(
+    validateProposal({ ...multi, sides }, inventory).status,
+    "verified",
+  );
+});
+
+test("incomplete and duplicate roster slots cannot establish current ownership", async () => {
+  const league: SleeperLeague = {
+    league_id: "123",
+    season: "2026",
+    status: "in_season",
+    total_rosters: 2,
+    roster_positions: ["QB"],
+  };
+  const api = new SleeperPublic(
+    fakeFetch({
+      "https://api.sleeper.app/v1/league/123/traded_picks": [],
+      "https://api.sleeper.app/v1/league/123/drafts": [],
+    }),
+  );
+  for (const rosters of [
+    [{ roster_id: 1, players: ["P"] }],
+    [
+      { roster_id: 1, players: ["P"] },
+      { roster_id: 1, players: [] },
+    ],
+  ]) {
+    const inventory = await loadProposalInventory(api, league, rosters);
+    assert.equal(inventory.rosters, undefined);
+    assert.equal(resolveOwnership(player, inventory).status, "unverified");
+  }
+});
+
 test("pick identity, retained scope, acquired and exercised rights", () => {
   assert.equal(resolveOwnership(pick, inv).owner, 2);
   const acquired = {

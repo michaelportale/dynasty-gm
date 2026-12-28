@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { getLiveWeek, renderRecon } from "./commands/recon.ts";
 import { backtest } from "./commands/backtest.ts";
 import { parseCommand, USAGE } from "./commands/options.ts";
@@ -14,12 +14,17 @@ import {
 import { reviewDecisions, renderDecisionReview } from "./analysis/journal.ts";
 import { loadTrackRecord, trackRecordScope } from "./analysis/track-record.ts";
 import { OfferReadError } from "./offer-review.ts";
-import { ConfigError, configPath, requireLeagueConfig } from "./config.ts";
+import {
+  ConfigError,
+  configDirectory,
+  configPath,
+  requireLeagueConfig,
+} from "./config.ts";
 import { isEntry } from "./entry.ts";
 import type { Asset, Trade } from "./domain/types.ts";
 import { NetworkError, type Fetch } from "./net.ts";
 import { TradeDataError } from "./sleeper/history.ts";
-import { SleeperPublic } from "./sleeper/public.ts";
+import { hasCompleteRosters, SleeperPublic } from "./sleeper/public.ts";
 import { ValueDataError } from "./values/csv.ts";
 import { ATTRIBUTION, type ValueFormat } from "./values/dynastyprocess.ts";
 import { ValueSource } from "./values/source.ts";
@@ -121,8 +126,9 @@ export async function main(
       out(`Retrieved ${now().toISOString()}`);
       return 0;
     }
+    const directory = configDirectory(path);
     const source = new ValueSource({
-      cacheDir: join(dirname(path), "values"),
+      cacheDir: join(directory, "values"),
       now,
       ...(deps.fetch && { fetch: deps.fetch }),
     });
@@ -174,7 +180,7 @@ export async function main(
         values,
         nowTime,
         flags["pick-history"] ?? false,
-        join(dirname(path), "track-record.json"),
+        join(directory, "track-record.json"),
         out,
       );
       return 0;
@@ -193,10 +199,7 @@ export async function main(
         ),
       },
     };
-    const fullRosters =
-      rosters.length === league.total_rosters &&
-      new Set(rosters.map((r) => r.roster_id)).size === rosters.length;
-    const playersOnly: ProposalInventory = fullRosters
+    const playersOnly: ProposalInventory = hasCompleteRosters(league, rosters)
       ? { rosters, season: Number(league.season) }
       : { season: Number(league.season) };
     let inventoryPromise: Promise<ProposalInventory> | undefined;
@@ -207,7 +210,7 @@ export async function main(
     };
     // Read once: the record `npm run backtest` last saved for this league.
     const trackRecord = loadTrackRecord(
-      join(dirname(path), "track-record.json"),
+      join(directory, "track-record.json"),
       { scope: trackRecordScope(config.leagueId), format: valueFormat },
       now(),
     );
@@ -220,7 +223,7 @@ export async function main(
     );
     if (flags.offers || flags.offer) {
       await observedOffers({
-        snapshotPath: join(dirname(path), "sleeper", "latest.json"),
+        snapshotPath: join(directory, "sleeper", "latest.json"),
         config,
         context,
         league,

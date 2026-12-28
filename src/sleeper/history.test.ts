@@ -73,6 +73,31 @@ describe("tradeFromSleeper", () => {
     });
   });
 
+  it("keeps every side and the recipient of each leg in a three-party history row", () => {
+    const { trade } = tradeFromSleeper(
+      {
+        ...ROW,
+        roster_ids: [9, 1, 3],
+        adds: { "101": 1, "102": 3, "103": 9 },
+        drops: { "101": 9, "102": 1, "103": 3 },
+        draft_picks: [],
+      },
+      LEAGUE,
+    );
+    assert.deepEqual(
+      trade.sides.map((s) => [s.rosterId, s.sends[0]?.toRosterId]),
+      [
+        [9, 1],
+        [1, 3],
+        [3, 9],
+      ],
+    );
+    assert.throws(
+      () => tradeFromSleeper({ ...ROW, roster_ids: [1, 9, 9] }, LEAGUE),
+      TradeDataError,
+    );
+  });
+
   it("flags FAAB and accepts a trade with no players", () => {
     const picksOnly = tradeFromSleeper(
       { ...ROW, adds: null, drops: null, waiver_budget: [{ amount: 5 }] },
@@ -317,6 +342,7 @@ describe("loadLeagueHistory", () => {
     [`${ROOT}/league/${PREVIOUS}`]: league(PREVIOUS, "2025", "0"),
     [`${ROOT}/league/${LEAGUE}/transactions/2`]: [
       { type: "trade", status: "complete", ...ROW },
+      { type: "trade", status: "proposed", ...ROW, transaction_id: "42" },
       { type: "waiver", status: "complete", adds: { "5": 3 }, roster_ids: [3] },
       { type: "trade", status: "failed", ...ROW },
     ],

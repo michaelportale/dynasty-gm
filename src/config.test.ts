@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   ConfigError,
   DEFAULT_CONFIG_PATH,
+  configDirectory,
   configPath,
   isPythonBlank,
   loadLeagueConfig,
@@ -57,6 +58,13 @@ describe("configPath", () => {
 
   it("ignores an empty DYNASTY_GM_CONFIG", () => {
     assert.equal(configPath({ DYNASTY_GM_CONFIG: "" }), DEFAULT_CONFIG_PATH);
+  });
+
+  it("does not expose filesystem details if the selected directory disappears", () => {
+    assert.throws(() => configDirectory(join(dir, "missing", "league.json")), {
+      name: "ConfigError",
+      message: "Could not resolve the league config directory.",
+    });
   });
 });
 

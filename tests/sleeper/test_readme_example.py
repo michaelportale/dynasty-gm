@@ -36,6 +36,7 @@ class ReadmeExampleTests(unittest.TestCase):
                     patch("sleeper_local.client.subprocess.run", side_effect=run), \
                     patch("sleeper_local.client.urllib.request.build_opener", return_value=Routes()), \
                     patch.object(module, "SNAPSHOT_DIRECTORY", directory), \
+                    patch.object(module.config, "CONFIG_DIRECTORY_STAT", directory.parent.stat()), \
                     patch.object(module, "datetime", FrozenDateTime), \
                     contextlib.redirect_stdout(output):
                 self.assertEqual(module.main(["offers"]), 0)

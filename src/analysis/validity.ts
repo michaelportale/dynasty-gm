@@ -1,9 +1,11 @@
+import { indexTradeSides } from "../domain/trade-sides.ts";
 import type { Asset, DraftPickAsset, Trade } from "../domain/types.ts";
-import type {
-  SleeperLeague,
-  SleeperPublic,
-  SleeperRoster,
-  SleeperTradedPick,
+import {
+  hasCompleteRosters,
+  type SleeperLeague,
+  type SleeperPublic,
+  type SleeperRoster,
+  type SleeperTradedPick,
 } from "../sleeper/public.ts";
 
 import { pickTierForSlot, type PickTier } from "../values/dynastyprocess.ts";
@@ -156,10 +158,10 @@ export function validateProposal(
   const gaps: string[] = [];
   if (!inv.rosters)
     gaps.push("League roster participants could not be verified.");
-  const ids = new Set(trade.sides.map((side) => side.rosterId));
+  const participants = indexTradeSides(trade.sides);
   if (inv.leagueId && inv.leagueId !== trade.leagueId)
     errors.push("Inventory belongs to another league.");
-  if (ids.size < 2 || ids.size !== trade.sides.length)
+  if (!participants.distinct)
     errors.push("Distinct trade participants are required.");
   const seen = new Set<string>();
   for (const side of trade.sides) {
@@ -173,7 +175,7 @@ export function validateProposal(
       const key = assetKey(asset);
       if (seen.has(key)) errors.push(`Duplicate asset ${key}.`);
       seen.add(key);
-      if (toRosterId === side.rosterId || !ids.has(toRosterId))
+      if (!participants.senderFor(side.rosterId, toRosterId))
         errors.push(`Invalid recipient for ${key}.`);
       const result = resolveOwnership(asset, inv);
       if (result.status === "impossible")
@@ -201,11 +203,7 @@ export async function loadProposalInventory(
 ): Promise<ProposalInventory> {
   const season = Number(league.season);
   const inv: ProposalInventory = { leagueId: league.league_id, season };
-  if (
-    rosters.length === league.total_rosters &&
-    new Set(rosters.map((r) => r.roster_id)).size === rosters.length
-  )
-    inv.rosters = rosters;
+  if (hasCompleteRosters(league, rosters)) inv.rosters = rosters;
   const settings = league.settings;
   if (settings?.draft_rounds !== undefined) inv.rounds = settings.draft_rounds;
   inv.pickTradingDisabled = settings?.pick_trading === 0;

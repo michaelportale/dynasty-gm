@@ -1,15 +1,18 @@
 # Repeatable Sleeper offer checks
 
-This local reader targets the one league configured in the git-ignored
+The reader uses one league config, by default the git-ignored
 `.local/league.json` (copy `league.example.json` to start). It resolves your
-roster from your Sleeper user ID on each live read instead of assuming a roster number.
-Requires macOS and Python 3.10 or later; there are no packages to install.
+roster from your Sleeper user ID on each live read.
+It requires macOS and Python 3.10 or later. There are no packages to install.
+The [supported architecture](adr/0004-reader-snapshot-boundary.md) keeps
+the reader independent of Node. The TypeScript evaluator reads the saved
+file and never invokes the reader or accesses the session.
 
 ## Optional authenticated reader
 
-The offer reader is **optional and off by default**. Nothing in this repository
-reads or sends a Sleeper session unless you explicitly run `connect` yourself.
-The evaluator, backtest, and all tests work without it.
+The offer reader is **optional and off by default**. Only the reader's
+`connect` and `offers` commands send the session. `status` checks it locally.
+The evaluator, backtest and all tests work without it.
 
 What it is, factually:
 
@@ -104,18 +107,101 @@ decoded without signature verification and are explicitly labeled unverified.
 
 ## Saved snapshots
 
-Private local data are stored in ignored `.local/sleeper/`:
+Both commands use the `sleeper/` directory beside the selected league config.
+The default remains the ignored `.local/sleeper/`. An empty or unset
+`DYNASTY_GM_CONFIG` selects the default. A relative override starts at the
+process working directory. Run both commands from the repository root or use
+the same absolute config path. Keep each league/account in its own private
+directory outside Git or under the ignored `.local/` tree. Two config files
+in the same directory share an inbox. This repository also ignores the
+reader's latest, history, lock and temporary files in relocated `sleeper/`
+directories. Other repositories and custom config filenames need their own
+privacy protections.
+
+The config's parent directory follows the filesystem's interpretation of
+directory links and `..`. The reader resolves that directory before loading
+the account. Switching a profile link during a read leaves publication in the
+original directory. A link to the config file itself keeps the inbox beside
+the link. Use a real private directory for the config and snapshots. The
+reader refuses a symlinked `sleeper/`, `.lock` or `latest.json`.
+
+**If you previously relocated the config**, the reader used to write to
+the repository default even though the evaluator looked beside the config.
+Neither command searches other directories or moves existing history. Run
+`offers` with the intended config to start or refresh its inbox.
+An empty destination starts a new change baseline. A prior latest snapshot
+for a different league, user or roster blocks publication and evaluation.
 
 - `latest.json`: last successfully saved decoded report and change summary.
 - `snapshot-*.json`: individual successful observations with unique names.
 - `.lock`: serializes concurrent snapshot writes.
 
-A busy writer causes a prompt retryable failure instead of an indefinite wait.
+Use a dedicated inbox. The reader checks ownership and validates the previous
+file before tightening permissions. A different account, an unreadable prior
+report or an unrelated nonempty directory on first use blocks publication.
+The lock must be empty. The lock and latest must each be regular files with
+one link.
 
-Directories are mode 0700 and files 0600. Headers/credentials/unrelated manager
-metadata are excluded. A failed query or validation does not replace `latest`.
+If the first write stopped after saving history, retry with the same profile.
+When `latest.json` is missing, the reader checks every history file and
+nonempty temporary file against the configured league, user and roster.
+Unreadable or mismatched files block publication. Empty temporary files alone
+cannot establish ownership. Only `latest.json` supplies the previous report
+for changes. A successful retry starts a new baseline and leaves the earlier
+files in place.
+
+The reader selects the fields once for each new report. Under the lock it
+validates the prior report and compares the two `retrievedAt` times. An older
+pending read cannot replace a newer one, even if decoding finishes later.
+Equal instants are allowed. Retry `offers` to get a fresh read. The same limit
+of 4,194,304 characters applies on read and write, including changes,
+indentation and the final newline. An older or oversized report leaves both
+history and latest untouched.
+
+The reader verifies the config directory and keeps the inbox open through
+locking, both writes and temporary file cleanup. Renaming a directory cannot
+redirect those operations into a replacement profile. The reader checks the
+directory and lock before each atomic replacement. If either check fails
+before replacing latest, check the selected profile before retrying. A failed
+replacement leaves the prior latest intact, though a new history file may
+already exist. A busy writer fails promptly and can be retried.
+
+Replacing `latest.json` completes the save. If the final path or lock check
+fails or the reader has trouble closing the inbox, `offers` still exits
+successfully and prints the saved report. It warns on stderr and omits the
+path. Check the selected profile before using that inbox. A retry would
+compare against the report just saved.
+
+Text and `--json` use that command's published report even if another writer
+immediately refreshes latest. Labels are limited to 150 characters after
+filtering control characters. An alias left blank by filtering or clipping
+displays as `Unknown manager`.
+
+New proposal IDs must be strings of 1 to 24 ASCII digits. Keep every digit,
+including leading zeros. The [public transaction examples](https://docs.sleeper.com/#get-transactions)
+show decimal strings. The 24-digit limit is a local compatibility policy
+shared with the evaluator, `--offer` and `--record`. Sleeper does not document
+that limit for pending offers. An incompatible new ID fails the whole read
+before publication. The reader still accepts the broader digit strings from
+older v1 files when computing changes. The evaluator skips incompatible rows
+and reports the malformed count while retaining readable peers.
+
+The reader rejects a malformed or duplicate proposal in a new batch. In a
+saved file, the evaluator excludes every occurrence of a duplicate ID from
+decisions, even if one copy is malformed. It can display older entries missing
+the version, status, consent or per-offer times. Missing consent cannot
+establish an actionable offer. The reader requires a complete, valid prior
+v1 report for changes and refuses to replace an unreadable latest file.
+
+Successful publication sets the snapshot directory and its `.local` parent,
+if present, to mode 0700. New files and the lock use 0600. Headers, credentials
+and unrelated manager metadata are excluded. A failed query or validation
+does not replace `latest`.
 History is not automatically deleted. A proposal disappearing from a later
-snapshot means only **no longer proposed**; its final disposition is unknown.
+snapshot means only **no longer proposed**. Its final disposition is unknown.
+When a read hits the query limit, missing IDs go in `absenceUndetermined`
+instead. `observedAt` records offer creation when available, while
+`retrievedAt` is the time of the pending read used for freshness.
 
 To disconnect, remove only the item named `dynasty-gm.sleeper` for your configured account in
 Keychain Access. Removing the local item does not revoke a session at Sleeper;
@@ -127,5 +213,8 @@ account-side session revocation is a separate action not performed by this tool.
 python3 -m unittest discover -s tests/sleeper -t tests/sleeper -v
 ```
 
-Tests use non-secret fixtures, temporary storage, and fake HTTP/process
+Tests use synthetic fixtures, temporary storage, and fake HTTP/process
 boundaries. They never inspect or modify the real Keychain or send live requests.
+The reader tests compare output and disk with [reviewed v1 reports](../tests/parity/reader/v1/).
+On Node 24, `npm run check` independently verifies the evaluator against
+the same reports.

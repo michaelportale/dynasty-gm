@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "leagueId": "100000000000000001",
+  "userId": "700000000000000003",
+  "myRosterId": 6,
+  "possiblyTruncated": false,
+  "warnings": [
+    "Public player/owner data may be cached by Sleeper; this is a timestamped observation."
+  ],
+  "sources": {
+    "pendingOffers": "https://sleeper.com/graphql",
+    "publicDecoding": "https://api.sleeper.app/v1"
+  },
+  "retrievedAt": "2026-11-19T11:56:00Z",
+  "offers": [],
+  "changes": {
+    "baseline": false,
+    "new": [],
+    "changed": [],
+    "noLongerProposed": ["3"],
+    "absenceUndetermined": [],
+    "previousRetrievedAt": "2026-11-19T11:55:00Z"
+  }
+}

@@ -9,6 +9,12 @@ coverage/
 __pycache__/
 *.py[cod]
 
+# Relocated configs have a sibling inbox. Keep source and fixture files visible.
+**/sleeper/latest.json
+**/sleeper/snapshot-*.json
+**/sleeper/.lock
+**/sleeper/.pending-*
+
 # credentials / keys / local data
 *.pem
 *.key

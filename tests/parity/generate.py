@@ -1,8 +1,8 @@
-"""Regenerate the Python-behaviour fixtures that the TypeScript port is tested against.
+"""Regenerate the shared Python whitespace fixture for config tests.
 
-Run: python3 tests/parity/generate.py && npx prettier --write tests/parity
-tests/sleeper/test_parity_fixtures.py fails if a fixture drifts from the
-running Python, so CI checks every committed fixture on each Python version.
+Run: python3 tests/parity/generate.py && npx prettier --write tests/parity/python-whitespace.json
+tests/sleeper/test_parity_fixtures.py checks the running Python version.
+The synthetic reader reports are reviewed separately and never generated here.
 """
 import json
 from pathlib import Path

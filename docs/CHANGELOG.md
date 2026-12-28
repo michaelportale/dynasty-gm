@@ -2,6 +2,24 @@
 
 Newest first.
 
+## 2026-12-27 - Preserve the change summary after a successful save
+- Once the reader replaces `latest.json`, it returns the saved report even if the profile moves or closing the inbox fails. In those cases the CLI warns on stderr and omits the path. The first run shows the changes before a retry advances the baseline again.
+
+## 2026-12-27 - Keep snapshot writes and interrupted history with one account
+- The reader holds the verified directories open throughout publication. Swapping a profile cannot redirect permission changes, history, latest or temporary file cleanup into another inbox.
+- When latest is missing, the reader checks remaining reports against the league, user and roster. Retrying an interrupted first write preserves compatible history and starts a new baseline.
+
+## 2026-12-27 - Protect relocated inboxes and reject stale or oversized reads
+- Git ignores reader files in relocated inboxes. Changing a profile link while a request is in flight can no longer send the result to a different account's directory.
+- The reader checks storage ownership and prior identity before tightening permissions. It refuses to take over an unrelated directory on first use.
+- A delayed read cannot replace a newer pending snapshot or report its offers as missing. The reader checks the full JSON against the same limit it uses on the next refresh before publishing either file.
+
+## 2026-12-27 - Keep the Python reader and TypeScript evaluator
+- [ADR 0004](adr/0004-reader-snapshot-boundary.md) closes the migration. League inventory can proceed in TypeScript with the authenticated reader isolated in Python.
+- The reader now writes beside the selected config, matching the evaluator. The default is unchanged. For a relocated config, run `offers` again to refresh that inbox. No history moves automatically. If a directory link precedes `..`, snapshots, cached values and the track record follow the actual config directory.
+- New proposal IDs must be strings of 1 to 24 ASCII digits. The reader retains prior v1 digit IDs for change tracking. The CLI renders the same selected report it publishes, including a stable fallback for blank aliases.
+- Both suites exercise reviewed synthetic v1 files. Tests cover partial reads, invalid and duplicate proposals, legacy recovery, competing writers and failed replacement. History and proposal checks share participant and transfer rules, while pending direction, consent and current ownership remain separate.
+
 ## 2026-12-22 - The playoff seeding fixture is synthetic
 - Why: the fixture from the entry below had invented IDs but real scores, records and season, so someone in the league could have recognised it.
 - A seeded generator now makes the season. It keeps only the shape: 12 rosters, the same ties, the same final-week order changes and the same first-round pairings by seed. The scores, totals, records, season length, season label and final-week matchups are all new.

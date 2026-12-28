@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "leagueId": "100000000000000001",
+  "userId": "700000000000000003",
+  "myRosterId": 6,
+  "possiblyTruncated": true,
+  "warnings": [
+    "Public player/owner data may be cached by Sleeper; this is a timestamped observation.",
+    "The query limit was reached; the offer list may be truncated."
+  ],
+  "sources": {
+    "pendingOffers": "https://sleeper.com/graphql",
+    "publicDecoding": "https://api.sleeper.app/v1"
+  },
+  "retrievedAt": "2026-11-19T11:55:00Z",
+  "offers": [
+    {
+      "transactionId": "3",
+      "status": "proposed",
+      "direction": "awaiting_execution",
+      "partner": "Manager A",
+      "observedAt": "2026-11-19T10:01:00Z",
+      "retrievedAt": "2026-11-19T11:55:00Z",
+      "participantRosterIds": [2, 6],
+      "consenterRosterIds": [2, 6],
+      "warnings": [],
+      "unresolvedFaab": [],
+      "sends": [],
+      "receives": [
+        {
+          "kind": "draft_pick",
+          "label": "Manager B's 2027 round 1",
+          "season": 2027,
+          "round": 1,
+          "originalRosterId": 1,
+          "senderRosterId": 2,
+          "recipientRosterId": 6
+        }
+      ]
+    }
+  ],
+  "changes": {
+    "baseline": false,
+    "new": [],
+    "changed": [],
+    "noLongerProposed": [],
+    "absenceUndetermined": ["000012345678901234567890", "2", "4", "5", "6"],
+    "previousRetrievedAt": "2026-11-19T11:54:00.123456Z"
+  }
+}

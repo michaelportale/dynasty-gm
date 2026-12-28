@@ -1,0 +1,102 @@
+{
+  "description": "Synthetic pending rows and public responses for league.test.json. The evaluator's test account owns roster 6.",
+  "rosters": [
+    { "roster_id": 1, "owner_id": "700000000000000001", "players": ["107"] },
+    { "roster_id": 2, "owner_id": "700000000000000002", "players": ["101"] },
+    { "roster_id": 3, "owner_id": null, "players": ["103"] },
+    {
+      "roster_id": 4,
+      "owner_id": "700000000000000004",
+      "players": ["104", "105"]
+    },
+    { "roster_id": 5, "owner_id": "700000000000000005", "players": ["106"] },
+    { "roster_id": 6, "owner_id": "700000000000000003", "players": ["102"] }
+  ],
+  "users": [
+    { "user_id": "700000000000000001", "display_name": "manager_b" },
+    {
+      "user_id": "700000000000000002",
+      "display_name": "manager_a",
+      "metadata": { "ignored": "omit-this-marker" }
+    },
+    { "user_id": "700000000000000004", "display_name": "manager_c" }
+  ],
+  "players": {
+    "101": { "full_name": "Alpha Runner", "ignored": "omit-this-marker" },
+    "102": { "full_name": "Bravo Catcher" },
+    "105": { "full_name": "Echo Tight" }
+  },
+  "picks": [
+    { "roster_id": 1, "season": "2027", "round": 1, "owner_id": 2 },
+    { "roster_id": 2, "season": "2028", "round": 2, "owner_id": 6 }
+  ],
+  "trades": [
+    {
+      "transaction_id": "000012345678901234567890",
+      "status": "proposed",
+      "roster_ids": [2, 6],
+      "consenter_ids": [2],
+      "created": 1794909780123,
+      "adds": { "102": 2, "101": 6 },
+      "drops": { "102": 6, "101": 2 },
+      "draft_picks": ["1,2027,1,6,2"],
+      "waiver_budget": null,
+      "metadata": { "private": "omit-this-marker" }
+    },
+    {
+      "transaction_id": "2",
+      "status": "proposed",
+      "roster_ids": [6, 4],
+      "consenter_ids": [6],
+      "created": 1795082400000,
+      "adds": { "105": 6 },
+      "drops": { "105": 4 },
+      "draft_picks": ["2,2028,2,4,6"],
+      "waiver_budget": []
+    },
+    {
+      "transaction_id": "3",
+      "status": "proposed",
+      "roster_ids": [2, 6],
+      "consenter_ids": [2, 6],
+      "created": 1795082460000,
+      "adds": null,
+      "drops": null,
+      "draft_picks": ["1,2027,1,6,2"],
+      "waiver_budget": []
+    },
+    {
+      "transaction_id": "4",
+      "status": "proposed",
+      "roster_ids": [6, 2, 4],
+      "consenter_ids": [2, 4],
+      "created": 1795082460000,
+      "adds": { "102": 2, "101": 4, "105": 6 },
+      "drops": { "102": 6, "101": 2, "105": 4 },
+      "draft_picks": null,
+      "waiver_budget": []
+    },
+    {
+      "transaction_id": "5",
+      "status": "proposed",
+      "roster_ids": [6, 2],
+      "consenter_ids": [2],
+      "created": 1795082460000,
+      "adds": { "102": 2, "101": 6 },
+      "drops": { "102": 6, "101": 2 },
+      "draft_picks": [],
+      "waiver_budget": ["2-6-10"]
+    },
+    {
+      "transaction_id": "6",
+      "status": "proposed",
+      "roster_ids": [6, 2],
+      "consenter_ids": [2, 2],
+      "created": 1795082460000,
+      "adds": { "102": 2, "101": 6 },
+      "drops": { "102": 6, "101": 2 },
+      "draft_picks": [],
+      "waiver_budget": []
+    }
+  ]
+}
