@@ -147,8 +147,15 @@ export function buildAnswer({
   const unpriced = [...score.gives, ...score.gets]
     .filter((a) => a.notes.includes("no value"))
     .map((a) => a.label);
+  // The totals count a cut as given up, but `assets` lists only the trade.
+  const cuts = report.cuts.map(name);
   const caveats = [
     ...holds,
+    ...(cuts.length
+      ? [
+          `Includes cutting ${cuts.join(", ")}: the give total, margin and weekly points count each cut as given up.`,
+        ]
+      : []),
     ...(report.withheld ? [report.withheld] : []),
     ...(unpriced.length
       ? [

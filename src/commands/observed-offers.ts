@@ -125,8 +125,15 @@ export async function observedOffers({
   const bids: ComparableBid[] = [];
   const commitments: { id: string; direction: string; keys: string[] }[] = [];
   let recorded = false;
+  // A malformed row is present but unreadable, so a JSON reader gets it as a
+  // problem and is not told the offer is gone. Nothing can be recorded for it.
+  const unreadable =
+    collect !== undefined &&
+    !recording &&
+    snapshot.malformedIds.includes(flags.offer ?? "");
   if (
     flags.offer &&
+    !unreadable &&
     !snapshot.offers.some((o) => o.transactionId === flags.offer)
   )
     throw new CliError("Requested offer was not found in the snapshot.");

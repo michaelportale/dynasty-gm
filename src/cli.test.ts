@@ -1906,6 +1906,70 @@ describe("evaluate --json", () => {
     );
   });
 
+  it("reports a requested offer that is malformed, not missing", async () => {
+    const { env } = inbox(
+      [offer("71"), { transactionId: "75" }],
+      "2026-11-19T11:00:00Z",
+    );
+    const { code, body } = await answered(["evaluate", "--offer", "75"], {
+      env,
+    });
+    assert.equal(code, 0);
+    assert.deepEqual(body.answers, []);
+    assert.deepEqual(body.problems, [
+      { offerId: "75", reason: "Malformed offer row. Refresh the reader." },
+    ]);
+    assert.deepEqual(await run(["evaluate", "--offer", "75"], { env }), {
+      code: 1,
+      text: [
+        "2 offer(s) from the snapshot read at 2026-11-19T11:00:00Z. Re-run the reader for current offers.",
+        "Skipped 1 malformed offer(s). Refresh the reader.",
+        "Warning: Public player data may be cached.",
+        "Requested offer was not found in the snapshot.",
+      ].join("\n"),
+    });
+
+    const recording = await run(
+      [
+        "evaluate",
+        "--offer",
+        "75",
+        "--record",
+        "75",
+        "--decision",
+        "pass",
+        "--reason",
+        "Synthetic.",
+        "--json",
+      ],
+      { env, fetch: scored() },
+    );
+    assert.equal(recording.code, 1);
+    assert.match(recording.text, /^\{"version":1,"error":/);
+  });
+
+  it("says which cut players the totals include", async () => {
+    const all = routes();
+    const { body } = await answered([...trade, "--cut", "Delta Thrower"], {
+      fetch: fakeFetch({
+        ...all,
+        ...matchupRoutes(),
+        [`${SLEEPER}/rosters`]: all[`${SLEEPER}/rosters`].map((r) =>
+          r.roster_id === 6 ? { ...r, players: ["102", "104"] } : r,
+        ),
+      }),
+    });
+    const [answer] = body.answers;
+    assert.equal(answer?.market.give, 10_000);
+    assert.ok(
+      answer.caveats.includes(
+        "Includes cutting Delta Thrower: the give total, margin and weekly points count each cut as given up.",
+      ),
+    );
+    const uncut = (await answered(trade)).body.answers[0];
+    assert.doesNotMatch(uncut?.caveats.join("\n") ?? "", /cutting/);
+  });
+
   it("keeps competing offers, revisit notices and saved decisions", async () => {
     const quiet = { warnings: [], consenterRosterIds: [2] };
     const { dir, env } = inbox(
