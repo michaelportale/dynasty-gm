@@ -12,12 +12,15 @@ import uuid
 from .offers import LEAGUE_ID, USER_ID, ReaderError, positive_int, safe_name, valid_transaction_id
 
 
+def _instant(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def _timestamp(value):
     try:
         if not isinstance(value, str) or len(value) > 50:
             raise ValueError
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
+        if _instant(value).tzinfo is None:
             raise ValueError
     except ValueError:
         raise ReaderError("Snapshot timestamps are invalid; the latest snapshot was not updated.") from None
@@ -122,7 +125,7 @@ def _owned_file(descriptor, *, lock=False):
             and info.st_nlink == 1 and (not lock or info.st_size == 0))
 
 
-def _latest(path, roster_id):
+def _latest(path, current):
     if path.is_symlink():
         raise ReaderError("Refusing a symlinked latest snapshot.")
     try:
@@ -145,8 +148,11 @@ def _latest(path, roster_id):
         prior = sanitize_report(json.loads(body), allow_legacy_ids=True)
     except (ValueError, UnicodeError, ReaderError):
         raise ReaderError("The prior snapshot is unreadable; it was not overwritten.") from None
-    if prior["myRosterId"] != roster_id:
+    if prior["myRosterId"] != current["myRosterId"]:
         raise ReaderError("The stored roster identity differs; the prior snapshot was not overwritten.")
+    # Public decoding can finish out of order after the pending reads.
+    if _instant(current["retrievedAt"]) < _instant(prior["retrievedAt"]):
+        raise ReaderError("A newer offer snapshot was already saved. Run offers again.")
     return prior
 
 
@@ -179,13 +185,13 @@ def publish_snapshot(report, directory):
         # Avoid leaving a lock in a foreign inbox. Recheck under the lock
         # because another writer may have published since this first look.
         if not lock_path.exists():
-            _latest(latest, selected["myRosterId"])
+            _latest(latest, selected)
         descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "a+") as lock:
             if not _owned_file(lock.fileno(), lock=True):
                 raise ReaderError("Refusing an unsafe snapshot lock.")
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            previous = _latest(latest, selected["myRosterId"])
+            previous = _latest(latest, selected)
             selected["changes"] = proposal_diff(selected, previous)
             for path in managed:
                 path.chmod(0o700)

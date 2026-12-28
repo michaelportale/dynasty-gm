@@ -65,6 +65,61 @@ class ReaderContractTests(ReaderCliCase):
                 self.assertEqual(self.latest.read_bytes(), prior)
         self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 1)
 
+    def test_delayed_public_decoding_cannot_publish_an_older_empty_inbox(self):
+        from sleeper_local.snapshots import publish_snapshot
+
+        prior = fixture("offers")
+        open_route = Routes.open
+        saved = []
+
+        def finish_newer_read(routes, request, timeout):
+            if request.full_url.endswith("/players/nfl"):
+                publish_snapshot(prior, self.directory)
+                saved.append(self.latest.read_bytes())
+            return open_route(routes, request, timeout)
+
+        # The first reader has already timestamped its empty pending response.
+        with patch.object(Routes, "open", finish_newer_read):
+            code, output, error = self.publish([], "2026-11-19T11:54:00.123455Z")
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(code, 1)
+        self.assertEqual(output, "")
+        self.assertIn("newer", error)
+        self.assertEqual(self.latest.read_bytes(), saved[0])
+        self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 1)
+        self.assertFalse(list(self.directory.glob(".pending-*")))
+
+    def test_publication_order_compares_instants_across_offsets(self):
+        self.directory.mkdir()
+        prior = dict(fixture("empty"), retrievedAt="2026-11-19T13:55:00+02:00")
+        self.latest.write_text(json.dumps(prior))
+        code, _, error = self.publish([], "2026-11-19T11:54:59Z")
+        self.assertEqual(code, 1)
+        self.assertIn("newer", error)
+        self.assertEqual(list(self.directory.iterdir()), [self.latest])
+        self.assertEqual(json.loads(self.latest.read_text()), prior)
+        for at in ("2026-11-19T11:55:00Z", "2026-11-19T11:55:01Z"):
+            code, _, error = self.publish([], at)
+            self.assertEqual(code, 0, error)
+
+    def test_newer_snapshot_between_first_check_and_lock_is_preserved(self):
+        from sleeper_local import snapshots
+
+        self.directory.mkdir()
+        newer = fixture("offers")
+        lock = snapshots.fcntl.flock
+
+        def finish_before_lock(handle, flags):
+            self.latest.write_text(json.dumps(newer))
+            lock(handle, flags)
+
+        with patch.object(snapshots.fcntl, "flock", finish_before_lock):
+            code, output, error = self.publish([], "2026-11-19T11:53:59Z")
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("newer", error)
+        self.assertEqual(json.loads(self.latest.read_text()), newer)
+        self.assertFalse(list(self.directory.glob("snapshot-*.json")))
+
     def test_old_digit_ids_remain_readable_for_changes_only(self):
         self.directory.mkdir()
         prior = fixture("offers")
