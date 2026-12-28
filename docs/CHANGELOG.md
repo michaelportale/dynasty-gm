@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-27 - Keep snapshot writes and interrupted history with one account
+- The reader holds the verified directories open throughout publication. Swapping a profile cannot redirect permission changes, history, latest or temporary file cleanup into another inbox.
+- When latest is missing, the reader checks remaining reports against the league, user and roster. Retrying an interrupted first write preserves compatible history and starts a new baseline.
+
 ## 2026-12-27 - Protect relocated inboxes and reject stale or oversized reads
 - Git ignores reader files in relocated inboxes. Changing a profile link while a request is in flight can no longer send the result to a different account's directory.
 - The reader checks storage ownership and prior identity before tightening permissions. It refuses to take over an unrelated directory on first use.

@@ -121,15 +121,14 @@ privacy protections.
 The config's parent directory follows the filesystem's interpretation of
 directory links and `..`. The reader resolves that directory before loading
 the account. Switching a profile link during a read leaves publication in the
-original directory. If the resolved directory itself has been replaced when
-the read finishes, the reader stops. A link to the config file itself keeps
-the inbox beside the link. Use a real private directory for the config and
-snapshots. The reader refuses a symlinked `sleeper/`, `.lock` or `latest.json`.
+original directory. A link to the config file itself keeps the inbox beside
+the link. Use a real private directory for the config and snapshots. The
+reader refuses a symlinked `sleeper/`, `.lock` or `latest.json`.
 
 **If you previously relocated the config**, the reader used to write to
 the repository default even though the evaluator looked beside the config.
-No files are moved, searched for or imported. Keep the old history where it
-is and run `offers` with the intended config to start or refresh its inbox.
+Neither command searches other directories or moves existing history. Run
+`offers` with the intended config to start or refresh its inbox.
 An empty destination starts a new change baseline. A prior latest snapshot
 for a different league, user or roster blocks publication and evaluation.
 
@@ -143,6 +142,14 @@ report or an unrelated nonempty directory on first use blocks publication.
 The lock must be empty. The lock and latest must each be regular files with
 one link.
 
+If the first write stopped after saving history, retry with the same profile.
+When `latest.json` is missing, the reader checks every history file and
+nonempty temporary file against the configured league, user and roster.
+Unreadable or mismatched files block publication. Empty temporary files alone
+cannot establish ownership. Only `latest.json` supplies the previous report
+for changes. A successful retry starts a new baseline and leaves the earlier
+files in place.
+
 The reader selects the fields once for each new report. Under the lock it
 validates the prior report and compares the two `retrievedAt` times. An older
 pending read cannot replace a newer one, even if decoding finishes later.
@@ -151,10 +158,13 @@ of 4,194,304 characters applies on read and write, including changes,
 indentation and the final newline. An older or oversized report leaves both
 history and latest untouched.
 
-The reader publishes history and latest under the same lock.
-Each file replacement is atomic. If replacing latest fails, the prior latest
-remains and a new history file may already exist. A busy writer fails
-promptly and can be retried. Text and `--json` use that command's published
+The reader verifies the config directory and keeps the inbox open through
+locking, both writes and temporary file cleanup. Renaming a directory cannot
+redirect those operations into a replacement profile. The reader checks the
+directory and lock before each atomic replacement. If it detects a change,
+check the selected profile before retrying. If replacing latest fails, the
+prior latest remains and a new history file may already exist. A busy writer
+fails promptly and can be retried. Text and `--json` use that command's published
 report even if another writer immediately refreshes latest. Labels are
 limited to 150 characters after filtering control characters. An alias
 left blank by filtering or clipping displays as `Unknown manager`.
