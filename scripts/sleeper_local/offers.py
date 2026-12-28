@@ -11,10 +11,12 @@ class ReaderError(Exception):
 
 
 def safe_name(value, fallback):
-    if not isinstance(value, str):
-        return fallback
-    cleaned = "".join(c for c in value if not unicodedata.category(c).startswith("C"))[:150]
-    return cleaned if cleaned.strip() else fallback
+    for candidate in (value, fallback):
+        if isinstance(candidate, str):
+            cleaned = "".join(c for c in candidate if not unicodedata.category(c).startswith("C"))[:150]
+            if cleaned.strip():
+                return cleaned
+    return "Unknown"
 
 
 def positive_int(value):

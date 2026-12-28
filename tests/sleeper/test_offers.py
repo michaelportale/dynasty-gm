@@ -113,6 +113,12 @@ class OfferTests(unittest.TestCase):
                 self.assertEqual(name, expected)
                 self.assertEqual(self.module.safe_name(name, "Unknown"), name)
 
+    def test_long_generated_player_fallback_is_stable_on_the_first_pass(self):
+        fallback = "Unknown player " + "1" * 200
+        name = self.module.safe_name(None, fallback)
+        self.assertEqual(name, fallback[:150])
+        self.assertEqual(self.module.safe_name(name, fallback), name)
+
     def test_unknown_players_are_visible_not_dropped(self):
         offer = self.report([CMC], players={})["offers"][0]
         self.assertIn("4034", offer["receives"][0]["label"])
