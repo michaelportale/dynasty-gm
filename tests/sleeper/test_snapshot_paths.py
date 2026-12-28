@@ -52,6 +52,25 @@ class SnapshotPathTests(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", "-c", READ_EMPTY], cwd=self.root, env=env,
                               check=False, capture_output=True, text=True, timeout=10)
 
+    def test_git_ignores_relocated_inbox_files_but_not_source_or_fixtures(self):
+        shutil.copyfile(ROOT / ".gitignore", self.root / ".gitignore")
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", "init", "--quiet"], cwd=self.root, env=env, check=True)
+        for folder in (".", "profile"):
+            with self.subTest(folder=folder):
+                config = self.config(folder, "10").rename(self.root / folder / "league_private.json")
+                result = self.read(config)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                inbox = config.parent / "sleeper"
+                (inbox / ".pending-example").touch()
+                (inbox / "fixture.json").touch()
+                (inbox / "reader.py").touch()
+                visible = subprocess.run(
+                    ["git", "ls-files", "--others", "--exclude-standard", "--", "league_private.json", "sleeper"],
+                    cwd=config.parent, env=env, check=True, text=True, capture_output=True,
+                )
+                self.assertEqual(visible.stdout.splitlines(), ["sleeper/fixture.json", "sleeper/reader.py"])
+
     def test_default_and_empty_override_use_private_repo_directory(self):
         config = self.config(".local", "10")
         for override in (None, ""):
