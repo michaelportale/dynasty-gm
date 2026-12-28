@@ -1,8 +1,8 @@
 /**
  * Private league identity, loaded at runtime from a git-ignored file.
  *
- * TypeScript port of scripts/sleeper_local/config.py with the same paths and
- * error messages. The default path is <repo>/.local/league.json; set
+ * Shares the reader's config location and error messages.
+ * The default path is <repo>/.local/league.json. Set
  * DYNASTY_GM_CONFIG to override it. See league.example.json for the shape.
  */
 import { readFileSync } from "node:fs";

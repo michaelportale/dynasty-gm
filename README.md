@@ -331,9 +331,9 @@ with `npm run backtest`.
   backtested.
 - Retest four-week momentum once there are enough trades to tell it from
   noise.
-- Finish the [TypeScript port](docs/ARCHITECTURE.md) of
-  the reader, then add league inventory and a model-written explanation on
-  top of this deterministic score, in the
+- Build league inventory in TypeScript using public reads and structured
+  observations. This work can proceed independently of the reader.
+- Add a model-written explanation of the deterministic score using the
   [V0 output contract](docs/product/v0-incoming-trade-evaluation.md).
 
 ## Status
@@ -343,14 +343,13 @@ with `npm run backtest`.
   pending trade proposals, classifies each as incoming, outgoing, or awaiting
   execution, decodes player names and original pick owners, flags ownership
   conflicts and unresolved FAAB, and saves private timestamped snapshots with a
-  change summary between checks. **59 unit tests**, using synthetic fixtures
-  and fake HTTP and process boundaries.
+  change summary between checks. It runs without Node.
 - **Trade evaluator, backtest, and CLI** (TypeScript, Node 24, `zod` as the
-  only runtime dependency). Tests run with `node:test`, using invented
-  players and a fake `fetch`.
-- No test touches the network or the real Keychain.
-- **Not built yet:** league inventory, a model-driven recommendation, and the
-  rest of the TypeScript port of the reader.
+  only runtime dependency). These commands run without Python or a Sleeper
+  session. The offer inbox reads the last saved snapshot. Manual trades and
+  backtests need no reader setup.
+- Both test suites use synthetic data, fake HTTP and isolated storage. No
+  test touches the network or the real Keychain.
 
 ### Example
 
@@ -384,6 +383,12 @@ Saved privately: <repo>/.local/sleeper/latest.json
 ```
 
 ## Design
+
+**Two independent commands.** Python owns authentication and publishes the
+private v1 offer snapshot. TypeScript checks that file against the configured
+account and current roster, then uses public reads for evaluation. The
+evaluator never starts the reader. [ADR 0004](docs/adr/0004-reader-snapshot-boundary.md)
+explains why we kept this split and closed the reader migration.
 
 **Read-only by construction.** The reader has no accept, reject, counter,
 lineup, waiver, drop, or messaging commands and no generic query flag. The
@@ -423,8 +428,7 @@ assumptions, not a more agreeable answer.
 ## Quick start
 
 The reader needs macOS for Keychain storage and Python 3.10 or later. The
-evaluator and backtest need Node 24 and no credentials. The tests run on any
-OS.
+evaluator and backtest need Node 24 and no credentials.
 
 ```bash
 git clone https://github.com/michaelportale/dynasty-gm.git
@@ -444,7 +448,14 @@ npm run evaluate -- --give "Player A, 2027 1st" --get "Player B"
 npm run backtest                               # replay completed trades
 ```
 
-`DYNASTY_GM_CONFIG` overrides the config path. The authenticated reader uses
+`DYNASTY_GM_CONFIG` overrides the config path. Both commands use
+`sleeper/latest.json` beside that file, by default `.local/sleeper/latest.json`.
+If you previously relocated the config, use the same absolute path for both
+commands and run `offers` again. Existing history stays in place.
+Keep each account in a separate private directory. See
+[saved snapshots](docs/sleeper-reader.md#saved-snapshots).
+
+The authenticated reader uses
 your own Sleeper session against an undocumented endpoint that may change or
 may not be permitted by Sleeper's terms; review those terms yourself before
 using it. Its scope and limits are in [docs/sleeper-reader.md](docs/sleeper-reader.md).
@@ -465,6 +476,10 @@ npm audit --audit-level=high
 git config core.hooksPath .githooks   # pre-commit: gitleaks + private-identity check
 ```
 
+Both test suites use the [shared v1 examples](tests/parity/reader/v1/).
+Python checks the reports it publishes. TypeScript reads those reviewed
+examples directly. A change to the snapshot contract needs both suites.
+
 The hook needs [`gitleaks`](https://github.com/gitleaks/gitleaks) on your
 `PATH`. CI (GitHub Actions, pinned by commit SHA) runs the Python tests; the
 TypeScript typecheck, lint, format check, tests, and `npm audit`; a
@@ -478,13 +493,15 @@ scripts/sleeper_reader.py   CLI: connect, status, offers
 scripts/sleeper_local/      Sleeper client, offer normalization, snapshots, Keychain, config
 scripts/dev/                Private-identity guard used by the hook and CI
 tests/sleeper/              Reader unit tests and synthetic fixtures
+tests/parity/reader/v1/     Synthetic pending inputs and reviewed snapshot examples
 src/cli.ts                  CLI for evaluate, backtest, and decision review
+src/offer-review.ts         Snapshot parsing, direction, freshness and consent checks
 src/analysis/               Trade evaluator, backtest, and the V0 evaluation contract
 src/values/                 DynastyProcess value files: parsing, lookup, fetch and cache
 src/sleeper/                Public Sleeper reads and completed-trade history
 src/net.ts                  The only network access in TypeScript: fixed read-only allowlist
-src/config.ts               League config loader (TypeScript port of config.py)
-src/domain/                 Framework-independent TypeScript domain types
+src/config.ts               TypeScript league config loader
+src/domain/                 Domain types and trade structure checks
 src/testing/                Synthetic fixtures for the TypeScript tests
 docs/                       Architecture, changelog, ADRs, product spec, reader guide
 ```

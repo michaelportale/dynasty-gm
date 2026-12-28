@@ -1,15 +1,18 @@
 # Repeatable Sleeper offer checks
 
-This local reader targets the one league configured in the git-ignored
+The reader uses one league config, by default the git-ignored
 `.local/league.json` (copy `league.example.json` to start). It resolves your
-roster from your Sleeper user ID on each live read instead of assuming a roster number.
-Requires macOS and Python 3.10 or later; there are no packages to install.
+roster from your Sleeper user ID on each live read.
+It requires macOS and Python 3.10 or later. There are no packages to install.
+The [supported architecture](adr/0004-reader-snapshot-boundary.md) keeps
+the reader independent of Node. The TypeScript evaluator reads the saved
+file and never invokes the reader or accesses the session.
 
 ## Optional authenticated reader
 
-The offer reader is **optional and off by default**. Nothing in this repository
-reads or sends a Sleeper session unless you explicitly run `connect` yourself.
-The evaluator, backtest, and all tests work without it.
+The offer reader is **optional and off by default**. Only the reader's
+`connect` and `offers` commands send the session. `status` checks it locally.
+The evaluator, backtest and all tests work without it.
 
 What it is, factually:
 
@@ -141,10 +144,20 @@ before publication. The reader still accepts the broader digit strings from
 older v1 files when computing changes. The evaluator skips incompatible rows
 and reports the malformed count while retaining readable peers.
 
+The reader rejects a malformed or duplicate proposal in a new batch. In a
+saved file, the evaluator excludes every occurrence of a duplicate ID from
+decisions, even if one copy is malformed. It can display older entries missing
+the version, status, consent or per-offer times. Missing consent cannot
+establish an actionable offer. The reader requires a complete, valid prior
+v1 report for changes and refuses to replace an unreadable latest file.
+
 The snapshot directory is mode 0700 and files are 0600. Headers/credentials/unrelated manager
 metadata are excluded. A failed query or validation does not replace `latest`.
 History is not automatically deleted. A proposal disappearing from a later
-snapshot means only **no longer proposed**; its final disposition is unknown.
+snapshot means only **no longer proposed**. Its final disposition is unknown.
+When a read hits the query limit, missing IDs go in `absenceUndetermined`
+instead. `observedAt` records offer creation when available, while
+`retrievedAt` is the time of the pending read used for freshness.
 
 To disconnect, remove only the item named `dynasty-gm.sleeper` for your configured account in
 Keychain Access. Removing the local item does not revoke a session at Sleeper;
@@ -156,5 +169,8 @@ account-side session revocation is a separate action not performed by this tool.
 python3 -m unittest discover -s tests/sleeper -t tests/sleeper -v
 ```
 
-Tests use non-secret fixtures, temporary storage, and fake HTTP/process
+Tests use synthetic fixtures, temporary storage, and fake HTTP/process
 boundaries. They never inspect or modify the real Keychain or send live requests.
+The reader tests compare output and disk with [reviewed v1 reports](../tests/parity/reader/v1/).
+On Node 24, `npm run check` independently verifies the evaluator against
+the same reports.

@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 2026-12-27 - Keep the Python reader and TypeScript evaluator
+- [ADR 0004](adr/0004-reader-snapshot-boundary.md) closes the migration. League inventory can proceed in TypeScript with the authenticated reader isolated in Python.
+- The reader now writes beside the selected config, matching the evaluator. The default is unchanged. For a relocated config, run `offers` again to refresh that inbox. No history moves automatically.
+- New proposal IDs must be strings of 1 to 24 ASCII digits. The reader retains prior v1 digit IDs for change tracking. The CLI renders the same selected report it publishes, including a stable fallback for blank aliases.
+- Both suites exercise reviewed synthetic v1 files. Tests cover partial reads, invalid and duplicate proposals, legacy recovery, competing writers and failed replacement. History and proposal checks share participant and transfer rules, while pending direction, consent and current ownership remain separate.
+
 ## 2026-12-22 - The playoff seeding fixture is synthetic
 - Why: the fixture from the entry below had invented IDs but real scores, records and season, so someone in the league could have recognised it.
 - A seeded generator now makes the season. It keeps only the shape: 12 rosters, the same ties, the same final-week order changes and the same first-round pairings by seed. The scores, totals, records, season length, season label and final-week matchups are all new.
