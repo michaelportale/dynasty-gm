@@ -9,7 +9,7 @@ from pathlib import Path
 import stat
 import uuid
 
-from .config import open_directory
+from .config import open_directory, open_text_at
 from .offers import LEAGUE_ID, USER_ID, ReaderError, positive_int, safe_name, valid_transaction_id
 
 MAX_SNAPSHOT_CHARS = 4 * 1024 * 1024
@@ -156,19 +156,13 @@ def _owned_file(descriptor, *, lock=False):
             and info.st_nlink == 1 and (not lock or info.st_size == 0))
 
 
-def _latest(inbox, current):
-    try:
-        descriptor = os.open("latest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=inbox)
-    except FileNotFoundError:
-        # A first refresh must not take over an unrelated sibling directory.
-        for name in os.listdir(inbox):
-            if name != ".lock" and not name.startswith(".pending-") and not Path(name).match("snapshot-*.json"):
-                raise ReaderError("Refusing an unrelated snapshot directory.")
-        return None
-    with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+def _read_snapshot(inbox, name, current):
+    with open_text_at(inbox, name, extra_flags=os.O_NOFOLLOW | os.O_NONBLOCK) as handle:
         if not _owned_file(handle.fileno()):
-            raise ReaderError("Refusing an unsafe latest snapshot.")
+            raise ReaderError("Refusing an unsafe snapshot file.")
         body = handle.read(MAX_SNAPSHOT_CHARS + 1)
+    if not body and name.startswith(".pending-"):
+        return None
     if len(body) > MAX_SNAPSHOT_CHARS:
         raise ReaderError("The prior snapshot is oversized; it was not overwritten.")
     try:
@@ -178,6 +172,34 @@ def _latest(inbox, current):
         raise ReaderError("The prior snapshot is unreadable; it was not overwritten.") from None
     if prior["myRosterId"] != current["myRosterId"]:
         raise ReaderError("The stored roster identity differs; the prior snapshot was not overwritten.")
+    return prior
+
+
+def _validate_history(inbox, current):
+    # An interrupted first publication may have history but no latest.
+    # Check every remaining report for scope without using any as a baseline.
+    names = [name for name in os.listdir(inbox) if name != ".lock"]
+    verified = False
+    for name in names:
+        if not name.startswith(".pending-") and not Path(name).match("snapshot-*.json"):
+            raise ReaderError("Refusing an unrelated snapshot directory.")
+        try:
+            if _read_snapshot(inbox, name, current) is not None:
+                verified = True
+        except (OSError, UnicodeError, ReaderError):
+            raise ReaderError(
+                "Snapshot history is unreadable or belongs to another league, account or roster."
+            ) from None
+    if names and not verified:
+        raise ReaderError("Cannot verify snapshot storage from empty temporary files.")
+
+
+def _latest(inbox, current):
+    try:
+        prior = _read_snapshot(inbox, "latest.json", current)
+    except FileNotFoundError:
+        _validate_history(inbox, current)
+        return None
     # Public decoding can finish out of order after the pending reads.
     if _instant(current["retrievedAt"]) < _instant(prior["retrievedAt"]):
         raise ReaderError("A newer offer snapshot was already saved. Run offers again.")

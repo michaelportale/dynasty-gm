@@ -22,6 +22,15 @@ def open_directory(path, *, dir_fd=None):
         os.close(descriptor)
 
 
+def open_text_at(directory, name, *, extra_flags=0):
+    # Let open() own the descriptor even if the entry is a directory and
+    # construction of the text stream fails.
+    def open_relative(filename, flags):
+        return os.open(filename, flags | extra_flags, dir_fd=directory)
+
+    return open(name, "r", encoding="utf-8", opener=open_relative)
+
+
 def _load():
     path = CONFIG_PATH
     try:
@@ -31,8 +40,7 @@ def _load():
         directory = path.parent.resolve(strict=True)
         with open_directory(directory) as parent:
             identity = os.fstat(parent)
-            descriptor = os.open(path.name, os.O_RDONLY, dir_fd=parent)
-            with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+            with open_text_at(parent, path.name) as handle:
                 data = json.load(handle)
     except FileNotFoundError:
         return None, path.parent, None, False

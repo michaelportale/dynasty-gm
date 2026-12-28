@@ -405,6 +405,96 @@ class SnapshotTests(unittest.TestCase):
                 self.module.publish_snapshot(self.report, self.directory)
         self.assertEqual(list(self.directory.parent.iterdir()), [])
 
+    def test_interrupted_first_write_only_allows_the_original_account_to_retry(self):
+        with self.fail_latest_replace(), self.assertRaises(self.module.ReaderError):
+            self.module.publish_snapshot(self.report, self.directory)
+        history, = self.directory.glob("snapshot-*.json")
+        saved = history.read_bytes()
+        with patch.object(self.module, "USER_ID", "9"):
+            with self.assertRaises(self.module.ReaderError):
+                self.module.publish_snapshot(dict(self.report, userId="9"), self.directory)
+        self.assertFalse((self.directory / "latest.json").exists())
+        self.assertEqual(list(self.directory.glob("snapshot-*.json")), [history])
+        self.assertTrue(self.module.save_snapshot(self.report, self.directory)["baseline"])
+        self.assertEqual(history.read_bytes(), saved)
+
+    def test_first_refresh_rejects_unverified_history_without_changing_storage(self):
+        for name, data in (
+            ("backup", "unrelated"),
+            ("league", json.dumps(dict(self.report, leagueId="9"))),
+            ("user", json.dumps(dict(self.report, userId="9"))),
+            ("roster", json.dumps(dict(self.report, myRosterId=9))),
+            ("oversized", " " * (self.module.MAX_SNAPSHOT_CHARS + 1)),
+            ("symlink", None),
+            ("hardlink", None),
+        ):
+            with self.subTest(name=name):
+                directory = Path(self.temporary.name) / name / "sleeper"
+                directory.mkdir(parents=True)
+                directory.chmod(0o750)
+                compatible = directory / "snapshot-compatible.json"
+                compatible.write_text(json.dumps(self.report))
+                candidate = directory / f"snapshot-{name}.json"
+                if name == "symlink":
+                    candidate.symlink_to(compatible)
+                elif name == "hardlink":
+                    candidate.hardlink_to(compatible)
+                else:
+                    candidate.write_text(data)
+                    candidate.chmod(0o400)
+                before = {p.name: (p.lstat().st_mode, p.read_bytes()) for p in directory.iterdir()}
+                with self.assertRaises(self.module.ReaderError):
+                    self.module.publish_snapshot(self.report, directory)
+                self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o750)
+                self.assertEqual({p.name: (p.lstat().st_mode, p.read_bytes()) for p in directory.iterdir()}, before)
+
+    def test_rejected_history_directory_releases_all_open_descriptors(self):
+        (self.directory / "snapshot-cache.json").mkdir(parents=True)
+        opened = []
+        real_open = self.module.os.open
+
+        def track(*args, **kwargs):
+            descriptor = real_open(*args, **kwargs)
+            opened.append(descriptor)
+            return descriptor
+
+        with patch.object(self.module.os, "open", track), self.assertRaises(self.module.ReaderError):
+            self.module.publish_snapshot(self.report, self.directory)
+        self.assertTrue(opened)
+        for descriptor in opened:
+            with self.assertRaises(OSError):
+                self.module.os.fstat(descriptor)
+
+    def test_incompatible_history_appearing_before_lock_is_detected(self):
+        self.directory.mkdir(parents=True)
+        history = self.directory / "snapshot-interrupted.json"
+        flock = fcntl.flock
+
+        def competing_writer(handle, flags):
+            history.write_text(json.dumps(dict(self.report, userId="9")))
+            flock(handle, flags)
+
+        with patch.object(fcntl, "flock", competing_writer), self.assertRaises(self.module.ReaderError):
+            self.module.publish_snapshot(self.report, self.directory)
+        self.assertFalse((self.directory / "latest.json").exists())
+        self.assertEqual(list(self.directory.glob("snapshot-*.json")), [history])
+
+    def test_pending_names_cannot_disguise_foreign_or_unrelated_storage(self):
+        for case in ("directory", "empty", "foreign", "unreadable"):
+            with self.subTest(case=case):
+                directory = Path(self.temporary.name) / case / "sleeper"
+                directory.mkdir(parents=True)
+                pending = directory / ".pending-example"
+                if case == "directory":
+                    pending.mkdir()
+                elif case == "empty":
+                    pending.touch()
+                else:
+                    pending.write_text("unrelated" if case == "unreadable" else json.dumps(dict(self.report, userId="9")))
+                with self.assertRaises(self.module.ReaderError):
+                    self.module.publish_snapshot(self.report, directory)
+                self.assertEqual(list(directory.iterdir()), [pending])
+
     def test_interrupted_first_publication_can_be_retried(self):
         self.directory.mkdir(parents=True)
         history = self.directory / "snapshot-previous.json"
