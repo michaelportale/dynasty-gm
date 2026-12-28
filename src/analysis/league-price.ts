@@ -4,7 +4,8 @@
  *
  * ADR 0005 fixed the rule, and every number in it, before it was run on real
  * trades. Do not tune it to a result. Failing the test means a premium was
- * not shown, never that there is none. Nothing here reaches the verdict.
+ * not shown, never that there is none. A price may be shown beside market
+ * value, but nothing here reaches the verdict.
  *
  * The saved file holds trade counts and factors, so it stays in the
  * git-ignored local data folder and is never committed.
@@ -21,12 +22,26 @@ import type {
 import type { HistoricalTrade } from "../sleeper/history.ts";
 import type { ValueFormat, ValueTable } from "../values/dynastyprocess.ts";
 import { MIN_TOTAL_VALUE, type BacktestInput } from "./backtest.ts";
-import { scoreTrade, type ScoredAsset } from "./evaluator.ts";
+import {
+  marginOf,
+  scoreTrade,
+  type ScoredAsset,
+  type TradeScore,
+} from "./evaluator.ts";
 import { STALE_SUMMARY_DAYS, writePrivateFile } from "./track-record.ts";
 
 /** R3 is round 3 or later. */
 export const CATEGORIES = ["QB", "RB", "WR", "TE", "R1", "R2", "R3"] as const;
 export type Category = (typeof CATEGORIES)[number];
+export const CATEGORY_LABEL: Readonly<Record<Category, string>> = {
+  QB: "QB",
+  RB: "RB",
+  WR: "WR",
+  TE: "TE",
+  R1: "Round 1 pick",
+  R2: "Round 2 pick",
+  R3: "Round 3+ pick",
+};
 export type SideValues = Readonly<Partial<Record<Category, number>>>;
 export interface PriceRow {
   readonly at: string;
@@ -135,21 +150,22 @@ function reversedTrades(
   return dropped;
 }
 
-/** Value by category, or undefined when an asset has no price or category. */
+/** Value by category, and the assets that have no price or category. */
 function sideValues(
-  sends: readonly AssetTransfer[],
+  sends: readonly Pick<AssetTransfer, "asset">[],
   scored: readonly ScoredAsset[],
   values: ValueTable,
-): SideValues | undefined {
+): { side: SideValues; unpriced: string[] } {
   const side: Partial<Record<Category, number>> = {};
+  const unpriced: string[] = [];
   for (const [index, { asset }] of sends.entries()) {
     const priced = scored[index];
     const category = categoryOf(asset, values);
     if (!priced || !category || priced.notes.includes("no value"))
-      return undefined;
-    side[category] = (side[category] ?? 0) + priced.market;
+      unpriced.push(priced?.label ?? assetKey(asset));
+    else side[category] = (side[category] ?? 0) + priced.market;
   }
-  return side;
+  return { side, unpriced };
 }
 
 /** Why a completed trade is not in the sample; the first that applies. */
@@ -217,14 +233,14 @@ export async function priceSample(input: PriceInput): Promise<{
     // `gives` and `gets` follow the order of `sends`; a test pins that.
     const a = sideValues(first.sends, score.gives, values);
     const b = sideValues(second.sends, score.gets, values);
-    if (!a || !b) return "unpriced";
+    if (a.unpriced.length || b.unpriced.length) return "unpriced";
     if (
       score.marketGive <= 0 ||
       score.marketGet <= 0 ||
       score.marketGive + score.marketGet < MIN_TOTAL_VALUE
     )
       return "little_value";
-    return { at: trade.completedAt, a, b };
+    return { at: trade.completedAt, a: a.side, b: b.side };
   };
 
   const rows: PriceRow[] = [];
@@ -507,5 +523,109 @@ export function loadLeaguePrices(
   return {
     status: age > STALE_SUMMARY_DAYS * 86_400_000 ? "stale" : "ok",
     prices,
+  };
+}
+
+export type LoadedLeaguePrices = ReturnType<typeof loadLeaguePrices>;
+
+/** One trade at this league's prices, or why there is no such price. */
+export type LeaguePriceAnswer =
+  | {
+      readonly status: "ok";
+      readonly stale: boolean;
+      readonly get: number;
+      readonly give: number;
+      readonly margin: number;
+      readonly basis: readonly ({ category: Category } & CategoryPrice)[];
+      /** Categories here whose factor is where the model stops, not measured. */
+      readonly atLimit: readonly Category[];
+    }
+  | { readonly status: "generic"; readonly reason: string }
+  | { readonly status: "unavailable"; readonly reason: string };
+
+/** Scaled factors lose their position on the grid, so only the spread tells. */
+function atLimit(
+  prices: LeaguePrices,
+  present: readonly Category[],
+): Category[] {
+  const fitted = CATEGORIES.filter(
+    (c) => prices.categories[c].trades >= MIN_CATEGORY_TRADES,
+  );
+  const log = (c: Category) => Math.log(prices.categories[c].factor);
+  const highest = Math.max(...fitted.map(log));
+  const lowest = Math.min(...fitted.map(log));
+  const rounding = 1e-9;
+  if (!(highest - lowest >= (2 * GRID_LIMIT) / 100 - rounding)) return [];
+  return present.filter(
+    (c) =>
+      fitted.includes(c) &&
+      (log(c) >= highest - rounding || log(c) <= lowest + rounding),
+  );
+}
+
+export function applyLeaguePrice(
+  trade: Trade,
+  score: Pick<TradeScore, "gives" | "gets">,
+  values: ValueTable,
+  loaded: LoadedLeaguePrices,
+  /** Whose side is "give", and the player IDs cut to fit the trade. */
+  mine: {
+    readonly rosterId: Trade["sides"][number]["rosterId"];
+    readonly cuts: readonly string[];
+  },
+): LeaguePriceAnswer {
+  if (loaded.status === "missing") {
+    return {
+      status: "unavailable",
+      reason:
+        "No usable league price is saved: there is none yet, or the file was rejected or could not be read. Run `npm run prices`.",
+    };
+  }
+  const { prices } = loaded;
+  if (!prices.passed) {
+    return {
+      status: "generic",
+      reason: `The league price test of ${prices.producedAt.slice(0, 10)} did not show that this league pays differently from the market, so only market value applies. It does not mean the league pays the same.`,
+    };
+  }
+  // The same order as `score.gives` and `score.gets`, cuts last.
+  const sent = [
+    ...trade.sides
+      .filter((side) => side.rosterId === mine.rosterId)
+      .flatMap((side) => side.sends),
+    ...mine.cuts.map((playerId) => ({
+      asset: { kind: "player" as const, playerId },
+    })),
+  ];
+  const received = trade.sides
+    .flatMap((side) => side.sends)
+    .filter((transfer) => transfer.toRosterId === mine.rosterId);
+  const give = sideValues(sent, score.gives, values);
+  const get = sideValues(received, score.gets, values);
+  const unpriced = [...give.unpriced, ...get.unpriced];
+  if (unpriced.length) {
+    return {
+      status: "unavailable",
+      reason: `No league price for this trade: no market value or price category for ${unpriced.join(", ")}.`,
+    };
+  }
+  const factors = each((c) => prices.categories[c].factor);
+  const priced = {
+    give: Math.round(total(give.side, factors)),
+    get: Math.round(total(get.side, factors)),
+  };
+  const present = CATEGORIES.filter(
+    (c) => give.side[c] !== undefined || get.side[c] !== undefined,
+  );
+  return {
+    status: "ok",
+    stale: loaded.status === "stale",
+    ...priced,
+    margin: marginOf(priced.get, priced.give),
+    basis: present.map((category) => ({
+      category,
+      ...prices.categories[category],
+    })),
+    atLimit: atLimit(prices, present),
   };
 }

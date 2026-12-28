@@ -8,6 +8,12 @@ import type { assessProposal } from "../proposal-report.ts";
 import { describeAsset } from "../proposal-report.ts";
 import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
 import type { EvaluationContext } from "./evaluator.ts";
+import {
+  applyLeaguePrice,
+  CATEGORY_LABEL,
+  type LeaguePriceAnswer,
+  type LoadedLeaguePrices,
+} from "./league-price.ts";
 import type { RecommendationDirection } from "./trade-recommendation.ts";
 import {
   assetKey,
@@ -20,6 +26,7 @@ import {
   type PointsChange,
   type SeasonPoints,
 } from "./weekly-points.ts";
+import { STALE_SUMMARY_DAYS } from "./track-record.ts";
 
 export interface AnswerAsset {
   readonly key: string;
@@ -50,6 +57,7 @@ export interface TradeAnswer {
     readonly margin: number;
     readonly direction: RecommendationDirection | "withheld";
   };
+  readonly leaguePrice: LeaguePriceAnswer;
   readonly weeklyPoints: PointsChange;
   readonly caveats: readonly string[];
   readonly report: readonly string[];
@@ -78,6 +86,11 @@ export interface WeeklyPoints {
   readonly issue?: string;
 }
 
+/** What is read once per run and only for a structured answer. */
+export interface AnswerFacts extends WeeklyPoints {
+  readonly prices: LoadedLeaguePrices;
+}
+
 type ProposalReport = ReturnType<typeof assessProposal> & {
   readonly cuts: readonly string[];
 };
@@ -94,7 +107,8 @@ export function buildAnswer({
   offer,
   holds,
   ruleNotes,
-}: WeeklyPoints & {
+  prices,
+}: AnswerFacts & {
   trade: Trade;
   inventory: ProposalInventory;
   context: EvaluationContext;
@@ -147,10 +161,15 @@ export function buildAnswer({
   const unpriced = [...score.gives, ...score.gets]
     .filter((a) => a.notes.includes("no value"))
     .map((a) => a.label);
+  const leaguePrice = applyLeaguePrice(trade, score, values, prices, {
+    rosterId,
+    cuts: report.cuts,
+  });
   // The totals count a cut as given up, but `assets` lists only the trade.
   const cuts = report.cuts.map(name);
   const caveats = [
     ...holds,
+    ...leaguePriceCaveats(leaguePrice, prices),
     ...(cuts.length
       ? [
           `Includes cutting ${cuts.join(", ")}: the give total, margin and weekly points count each cut as given up.`,
@@ -189,6 +208,7 @@ export function buildAnswer({
       margin: score.margin,
       direction: report.supported ? score.direction : "withheld",
     },
+    leaguePrice,
     weeklyPoints:
       compared.status === "ok"
         ? { ...compared, leftOut: compared.leftOut.map(name) }
@@ -196,6 +216,28 @@ export function buildAnswer({
     caveats: [...new Set(caveats)],
     report: report.lines,
   };
+}
+
+/** What a reader must not take a league price to mean. */
+function leaguePriceCaveats(
+  answer: LeaguePriceAnswer,
+  loaded: LoadedLeaguePrices,
+): string[] {
+  if (answer.status !== "ok" || loaded.status === "missing") return [];
+  const limited = answer.atLimit.map((c) => CATEGORY_LABEL[c]);
+  return [
+    "League price compares accepted trades in this league with this value source. It is not a forecast, and it does not change the verdict.",
+    ...(answer.stale
+      ? [
+          `League price dates from ${loaded.prices.producedAt.slice(0, 10)}, more than ${String(STALE_SUMMARY_DAYS)} days ago. Run \`npm run prices\` to refresh it.`,
+        ]
+      : []),
+    ...(limited.length
+      ? [
+          `The league price factor for ${limited.join(", ")} is at the limit of the range the model allows, so the true value could be further out. Treat the league price as a rough guide.`,
+        ]
+      : []),
+  ];
 }
 
 function answerAsset(

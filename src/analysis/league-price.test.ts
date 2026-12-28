@@ -15,8 +15,9 @@ import { after, describe, it } from "node:test";
 import type { Asset, DraftPickAsset } from "../domain/types.ts";
 import type { HistoricalTrade } from "../sleeper/history.ts";
 import { kickerTable, table } from "../testing/fixtures.ts";
-import { scoreTrade } from "./evaluator.ts";
+import { scoreTrade, type ScoredAsset } from "./evaluator.ts";
 import {
+  applyLeaguePrice,
   CATEGORIES,
   categoryOf,
   fitFactors,
@@ -666,5 +667,192 @@ describe("league price file", () => {
       loadLeaguePrices(path, expected, new Date(time)).status;
     assert.equal(status("2026-12-31T00:00:00.000Z"), "ok");
     assert.equal(status("2026-12-31T00:00:00.001Z"), "stale");
+  });
+});
+
+describe("applyLeaguePrice", () => {
+  const values = kickerTable();
+  const runner: Asset = { kind: "player", playerId: "101" };
+  const catcher: Asset = { kind: "player", playerId: "102" };
+  const kicker: Asset = { kind: "player", playerId: "201" };
+  const first: Asset = {
+    kind: "draft_pick",
+    season: 2027,
+    round: 1,
+    originalRosterId: 2,
+  };
+  const trade = (give: readonly Asset[], get: readonly Asset[]) => ({
+    id: "hand-entered",
+    leagueId: "100",
+    completedAt: meta.producedAt,
+    sides: [
+      { rosterId: 2, sends: get.map((asset) => ({ asset, toRosterId: 1 })) },
+      { rosterId: 1, sends: give.map((asset) => ({ asset, toRosterId: 2 })) },
+    ] as const,
+  });
+  const priced = (market: number, label = "Invented"): ScoredAsset => ({
+    label,
+    market,
+    adjusted: market,
+    notes: [],
+  });
+  const unvalued = (label: string): ScoredAsset => ({
+    ...priced(0, label),
+    notes: ["no value"],
+  });
+  const mine = { rosterId: 1, cuts: [] as string[] };
+
+  /** Invented saved prices; a category not listed is thin, at exactly 1. */
+  function saved(
+    factors: Partial<Record<Category, number>>,
+    over: Partial<LeaguePrices> = {},
+    status: "ok" | "stale" = "ok",
+  ) {
+    const categories = Object.fromEntries(
+      CATEGORIES.map((c) => {
+        const factor = factors[c];
+        return [
+          c,
+          factor === undefined
+            ? { factor: 1, low: 1, high: 1, trades: 4 }
+            : { factor, low: factor, high: factor, trades: 80 },
+        ];
+      }),
+    ) as LeaguePrices["categories"];
+    const prices: LeaguePrices = {
+      version: 1,
+      ...meta,
+      trades: 200,
+      passed: true,
+      improvement: { mean: 0.1, low: 0.05, high: 0.15 },
+      unfactoredGap: 0.3,
+      categories,
+      ...over,
+    };
+    return { status, prices };
+  }
+  const even = { gives: [priced(1000)], gets: [priced(1000)] };
+  const apply = (
+    loaded: Parameters<typeof applyLeaguePrice>[3],
+    give: readonly Asset[] = [runner],
+    get: readonly Asset[] = [first],
+    score = even,
+  ) => applyLeaguePrice(trade(give, get), score, values, loaded, mine);
+
+  it("prices each side with the league's factors", () => {
+    assert.deepEqual(apply(saved({ RB: 1.2, R1: 0.9, WR: 1.1 })), {
+      status: "ok",
+      stale: false,
+      give: 1200,
+      get: 900,
+      margin: -0.25,
+      basis: [
+        { category: "RB", factor: 1.2, low: 1.2, high: 1.2, trades: 80 },
+        { category: "R1", factor: 0.9, low: 0.9, high: 0.9, trades: 80 },
+      ],
+      atLimit: [],
+    });
+  });
+
+  it("counts a cut on the give side and keeps a thin category in the basis", () => {
+    const result = applyLeaguePrice(
+      trade([runner], [first]),
+      { gives: [priced(1000), priced(500)], gets: [priced(1000)] },
+      values,
+      saved({ RB: 1.2, R1: 0.9 }),
+      { rosterId: 1, cuts: ["102"] },
+    );
+    assert.ok(result.status === "ok");
+    assert.equal(result.give, 1700);
+    assert.deepEqual(
+      result.basis.map((b) => [b.category, b.factor, b.trades]),
+      [
+        ["RB", 1.2, 80],
+        ["WR", 1, 4],
+        ["R1", 0.9, 80],
+      ],
+    );
+  });
+
+  it("lines cuts up with the evaluator's own give list", () => {
+    const sent = trade([runner], [first]);
+    const rosterCosts = [{ kind: "player" as const, playerId: "102" }];
+    const score = scoreTrade(sent, {
+      values,
+      rosterId: 1,
+      evaluationTime: sent.completedAt,
+      rosterCosts,
+    });
+    const result = applyLeaguePrice(
+      sent,
+      score,
+      values,
+      saved({ RB: 1.2, WR: 0.5 }),
+      { rosterId: 1, cuts: ["102"] },
+    );
+    // Alpha (RB, 8,000) at 1.2 and the cut Bravo (WR, 6,000) at 0.5.
+    assert.equal(result.status === "ok" && result.give, 12_600);
+  });
+
+  it("uses the generic price when the test did not pass", () => {
+    const result = apply(saved({ RB: 1.2 }, { passed: false }));
+    assert.ok(result.status === "generic");
+    assert.match(result.reason, /did not show/);
+    assert.match(result.reason, /does not mean/);
+    assert.match(result.reason, /2026-12-01/);
+  });
+
+  it("is unavailable with an unpriced kicker or pick, naming it", () => {
+    const result = apply(saved({ RB: 1.2 }), [runner], [kicker, first], {
+      gives: [priced(1000)],
+      gets: [unvalued("Kilo Kicker (K)"), unvalued("2027 round 1 pick")],
+    });
+    assert.ok(result.status === "unavailable");
+    assert.match(result.reason, /Kilo Kicker \(K\), 2027 round 1 pick/);
+  });
+
+  it("is unavailable for a priced asset with no category", () => {
+    const stranger: Asset = { kind: "player", playerId: "999" };
+    const result = apply(saved({ RB: 1.2 }), [stranger], [catcher], {
+      gives: [priced(700, "Invented Stranger")],
+      gets: [priced(1000)],
+    });
+    assert.ok(result.status === "unavailable");
+    assert.match(result.reason, /Invented Stranger/);
+  });
+
+  it("tells you to run prices when there is no file", () => {
+    const result = apply({ status: "missing" });
+    assert.ok(result.status === "unavailable");
+    assert.match(result.reason, /npm run prices/);
+  });
+
+  it("marks stale prices", () => {
+    const result = apply(saved({ RB: 1.2 }, {}, "stale"));
+    assert.equal(result.status === "ok" && result.stale, true);
+  });
+
+  it("names the categories at either end of the model's full range", () => {
+    // Scaling moves both ends together, so only their spread shows a limit.
+    const k = 1.1;
+    const result = apply(
+      saved({
+        RB: k * Math.exp(0.7),
+        R1: k * Math.exp(-0.7),
+        WR: k,
+      }),
+      [runner, catcher],
+      [first],
+      { gives: [priced(1000), priced(1000)], gets: [priced(1000)] },
+    );
+    assert.deepEqual(result.status === "ok" && result.atLimit, ["RB", "R1"]);
+  });
+
+  it("names no category when the fitted spread is narrower", () => {
+    const narrower = apply(saved({ RB: Math.exp(0.7), R1: Math.exp(-0.69) }));
+    assert.deepEqual(narrower.status === "ok" && narrower.atLimit, []);
+    // A thin category sits at 1 unfitted, so it widens no range.
+    const thin = apply(saved({ RB: Math.exp(1.45), WR: Math.exp(0.1) }));
+    assert.deepEqual(thin.status === "ok" && thin.atLimit, []);
   });
 });

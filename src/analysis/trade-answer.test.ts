@@ -6,6 +6,7 @@ import type { Trade } from "../domain/types.ts";
 import { assessProposal } from "../proposal-report.ts";
 import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
 import { kickerTable } from "../testing/fixtures.ts";
+import { CATEGORIES, type LeaguePrices } from "./league-price.ts";
 import { buildAnswer } from "./trade-answer.ts";
 import type { ProposalInventory } from "./validity.ts";
 import type { SeasonPoints } from "./weekly-points.ts";
@@ -46,6 +47,7 @@ function answer(
   give: string,
   get: string,
   points: SeasonPoints | undefined = seasonPoints({ "101": 8, "102": 8 }),
+  prices: Parameters<typeof buildAnswer>[0]["prices"] = { status: "missing" },
 ) {
   const trade: Trade = {
     id: "hand-entered",
@@ -74,6 +76,7 @@ function answer(
     offer: null,
     holds: [],
     ruleNotes: [],
+    prices,
   });
 }
 
@@ -100,5 +103,65 @@ describe("buildAnswer", () => {
     assert.equal(result.market.direction, "withheld");
     assert.match(result.caveats.join("\n"), /Kilo Kicker.*count as 0/);
     assert.match(result.caveats.join("\n"), /Verdict withheld/);
+  });
+
+  /** Invented saved prices: RB at the top of the range, WR at the bottom. */
+  function saved(passed: boolean, status: "ok" | "stale") {
+    const categories = Object.fromEntries(
+      CATEGORIES.map((c) => {
+        const factor =
+          c === "RB" ? Math.exp(0.7) : c === "WR" ? Math.exp(-0.7) : 1;
+        const trades = c === "RB" || c === "WR" ? 80 : 0;
+        return [c, { factor, low: factor, high: factor, trades }];
+      }),
+    ) as LeaguePrices["categories"];
+    const prices: LeaguePrices = {
+      version: 1,
+      producedAt: "2026-10-01T00:00:00.000Z",
+      scope: "0".repeat(64),
+      format: "1qb",
+      trades: 200,
+      passed,
+      improvement: { mean: 0.1, low: 0.05, high: 0.15 },
+      unfactoredGap: 0.3,
+      categories,
+    };
+    return { status, prices };
+  }
+
+  it("puts the league price beside an unchanged market answer", () => {
+    const without = answer("102", "101");
+    const { leaguePrice, ...rest } = answer(
+      "102",
+      "101",
+      undefined,
+      saved(true, "ok"),
+    );
+    assert.equal(leaguePrice.status, "ok");
+    assert.deepEqual(rest.market, without.market);
+    assert.deepEqual(rest.report, without.report);
+    assert.equal(without.leaguePrice.status, "unavailable");
+    const added = rest.caveats.filter((c) => !without.caveats.includes(c));
+    assert.match(
+      added.join("\n"),
+      /accepted trades.*not a forecast.*does not change the verdict/,
+    );
+    assert.match(added.join("\n"), /RB, WR.*further out.*rough guide/);
+    assert.doesNotMatch(added.join("\n"), /2026-10-01/);
+  });
+
+  it("dates a stale league price", () => {
+    const result = answer("102", "101", undefined, saved(true, "stale"));
+    assert.equal(
+      result.leaguePrice.status === "ok" && result.leaguePrice.stale,
+      true,
+    );
+    assert.match(result.caveats.join("\n"), /2026-10-01/);
+  });
+
+  it("adds no league price caveat when the test did not pass", () => {
+    const result = answer("102", "101", undefined, saved(false, "stale"));
+    assert.equal(result.leaguePrice.status, "generic");
+    assert.deepEqual(result.caveats, answer("102", "101").caveats);
   });
 });

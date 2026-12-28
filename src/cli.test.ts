@@ -21,7 +21,12 @@ import {
   trackRecordScope,
   type TrackRecordSummary,
 } from "./analysis/track-record.ts";
-import { loadLeaguePrices } from "./analysis/league-price.ts";
+import {
+  CATEGORIES,
+  loadLeaguePrices,
+  saveLeaguePrices,
+  type LeaguePrices,
+} from "./analysis/league-price.ts";
 import { CliError, main, parseAssets } from "./cli.ts";
 import type { AnswerEnvelope } from "./analysis/trade-answer.ts";
 import { trackRecordTable } from "./commands/backtest.ts";
@@ -2234,6 +2239,60 @@ describe("evaluate --json", () => {
       assert.match(body.error, message);
     }
     assert.match((await run(["evaluate", "--json", "--help"])).text, /^Usage:/);
+  });
+
+  /** SYNTHETIC saved prices that passed, one day before the test clock. */
+  function savePrices(dir: string): void {
+    const categories = Object.fromEntries(
+      CATEGORIES.map((c) => {
+        const factor = c === "RB" ? 1.2 : 1;
+        return [c, { factor, low: factor, high: factor, trades: 80 }];
+      }),
+    ) as LeaguePrices["categories"];
+    saveLeaguePrices(join(dir, "league-prices.json"), {
+      version: 1,
+      producedAt: "2026-11-18T12:00:00.000Z",
+      scope: trackRecordScope(LEAGUE),
+      format: "1qb",
+      trades: 200,
+      passed: true,
+      improvement: { mean: 0.1, low: 0.05, high: 0.15 },
+      unfactoredGap: 0.3,
+      categories,
+    });
+  }
+
+  it("adds the saved league price without moving the market answer", async () => {
+    const { dir, env } = workspace();
+    const before = (await answered(trade, { env })).body.answers[0];
+    assert.equal(before?.leaguePrice.status, "unavailable");
+    const text = await run(trade, { env });
+
+    savePrices(dir);
+    const after = (await answered(trade, { env })).body.answers[0];
+    assert.ok(after?.leaguePrice.status === "ok");
+    assert.equal(after.leaguePrice.give, before.market.give);
+    assert.ok(after.leaguePrice.get > before.market.get);
+    assert.deepEqual(after.market, before.market);
+    assert.deepEqual(after.report, before.report);
+    assert.deepEqual(await run(trade, { env }), text);
+
+    writeFileSync(join(dir, "league-prices.json"), "{");
+    const broken = (await answered(trade, { env })).body.answers[0];
+    assert.deepEqual(broken, before);
+  });
+
+  it("gives each observed offer the league price", async () => {
+    const { dir, env } = inbox(
+      [offer("71"), offer("72")],
+      "2026-11-19T11:00:00Z",
+    );
+    savePrices(dir);
+    const { body } = await answered(["evaluate", "--offers"], { env });
+    assert.deepEqual(
+      body.answers.map((a) => a.leaguePrice.status),
+      ["ok", "ok"],
+    );
   });
 
   it("reads no matchups without --json", async () => {

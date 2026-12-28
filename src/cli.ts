@@ -10,10 +10,12 @@ import { observedOffers } from "./commands/observed-offers.ts";
 import {
   buildAnswer,
   type AnswerEnvelope,
+  type AnswerFacts,
   type TradeAnswer,
   type WeeklyPoints,
 } from "./analysis/trade-answer.ts";
 import { loadSeasonPoints } from "./analysis/weekly-points.ts";
+import { loadLeaguePrices } from "./analysis/league-price.ts";
 import {
   resolveOwnership,
   loadProposalInventory,
@@ -260,7 +262,17 @@ export async function main(
       myRosterId,
       trackRecord,
     );
-    const weekly = json ? await weeklyPoints(api, league) : undefined;
+    // Read once, and only for JSON: the text report shows neither.
+    const facts: AnswerFacts | undefined = json
+      ? {
+          ...(await weeklyPoints(api, league)),
+          prices: loadLeaguePrices(
+            join(directory, "league-prices.json"),
+            { scope: trackRecordScope(config.leagueId), format: valueFormat },
+            now(),
+          ),
+        }
+      : undefined;
     const answers: TradeAnswer[] = [];
     // In JSON mode the document is the only thing printed.
     const text = json ? () => undefined : out;
@@ -291,9 +303,11 @@ export async function main(
         applyProposal,
         journalOptions,
         out: text,
-        ...(weekly && {
-          weekly,
-          collect: (answer: TradeAnswer) => answers.push(answer),
+        ...(facts && {
+          answering: {
+            ...facts,
+            collect: (answer: TradeAnswer) => answers.push(answer),
+          },
         }),
       });
       if (json) print(observed);
@@ -343,14 +357,14 @@ export async function main(
     const holds = flags.hypothetical ? ["Explicit hypothetical estimate."] : [];
     const report = applyProposal(trade, inventory, context, holds, flags.cut);
     ["Proposed trade", ...report.lines, ATTRIBUTION].forEach(text);
-    if (weekly) {
+    if (facts) {
       answers.push(
         buildAnswer({
           trade,
           inventory,
           context,
           report,
-          ...weekly,
+          ...facts,
           league,
           roster: rosters.find((r) => r.roster_id === myRosterId),
           offer: null,

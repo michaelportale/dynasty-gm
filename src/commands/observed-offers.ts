@@ -1,8 +1,8 @@
 import { format, type EvaluationContext } from "../analysis/evaluator.ts";
 import {
   buildAnswer,
+  type AnswerFacts,
   type TradeAnswer,
-  type WeeklyPoints,
 } from "../analysis/trade-answer.ts";
 import {
   compareIncoming,
@@ -62,8 +62,8 @@ interface ObservedOptions {
   applyProposal: EvaluateProposal;
   journalOptions: { now: Date; directory?: string };
   out: (line: string) => void;
-  weekly?: WeeklyPoints;
-  collect?: (answer: TradeAnswer) => void;
+  /** Present in JSON mode: what each answer needs, and where it goes. */
+  answering?: AnswerFacts & { collect: (answer: TradeAnswer) => void };
 }
 export async function observedOffers({
   snapshotPath,
@@ -80,8 +80,7 @@ export async function observedOffers({
   applyProposal,
   journalOptions,
   out,
-  weekly,
-  collect,
+  answering,
 }: ObservedOptions) {
   const { rosterId: myRosterId, values } = context;
   const snapshot = readOfferSnapshot(snapshotPath);
@@ -128,7 +127,7 @@ export async function observedOffers({
   // A malformed row is present but unreadable, so a JSON reader gets it as a
   // problem and is not told the offer is gone. Nothing can be recorded for it.
   const unreadable =
-    collect !== undefined &&
+    answering !== undefined &&
     !recording &&
     snapshot.malformedIds.includes(flags.offer ?? "");
   if (
@@ -199,14 +198,15 @@ export async function observedOffers({
     );
     if (selected) {
       report.lines.forEach(out);
-      collect?.(
+      answering?.collect(
         buildAnswer({
           trade,
           inventory,
           context: offerContext,
           report,
-          points: weekly?.points,
-          ...(weekly?.issue && { issue: weekly.issue }),
+          points: answering.points,
+          ...(answering.issue && { issue: answering.issue }),
+          prices: answering.prices,
           league,
           roster: rosters.find((r) => r.roster_id === myRosterId),
           offer: {

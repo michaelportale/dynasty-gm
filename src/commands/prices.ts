@@ -1,5 +1,6 @@
 import {
   CATEGORIES,
+  CATEGORY_LABEL,
   heldOutTrades,
   MIN_CATEGORY_TRADES,
   MIN_HELD_OUT_TRADES,
@@ -25,16 +26,6 @@ import {
 } from "../values/dynastyprocess.ts";
 import type { ValueSource } from "../values/source.ts";
 import { errorCode, tradeTimeValues } from "./backtest.ts";
-
-const LABEL = {
-  QB: "QB",
-  RB: "RB",
-  WR: "WR",
-  TE: "TE",
-  R1: "Round 1 pick",
-  R2: "Round 2 pick",
-  R3: "Round 3+ pick",
-} as const;
 
 function report(
   result: LeaguePrices,
@@ -67,7 +58,7 @@ function report(
         trades < MIN_CATEGORY_TRADES
           ? `under ${String(MIN_CATEGORY_TRADES)} trades`
           : `${low.toFixed(2)} to ${high.toFixed(2)}`;
-      return `  ${LABEL[category].padEnd(16)}${factor.toFixed(2).padEnd(9)}${range.padEnd(19)}${String(trades)}`;
+      return `  ${CATEGORY_LABEL[category].padEnd(16)}${factor.toFixed(2).padEnd(9)}${range.padEnd(19)}${String(trades)}`;
     }),
     "",
   ];

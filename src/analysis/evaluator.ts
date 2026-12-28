@@ -260,6 +260,12 @@ export function positionalNeeds(
   return needs;
 }
 
+/** (received - sent) over the larger side; 0 when both are nothing. */
+export function marginOf(received: number, sent: number): number {
+  const most = Math.max(received, sent);
+  return most === 0 ? 0 : (received - sent) / most;
+}
+
 export function scoreTrade(
   trade: Trade,
   context: EvaluationContext,
@@ -423,10 +429,6 @@ export function scoreTrade(
   const gives = scoredGives.map(({ asset }) => asset);
   const sum = (assets: readonly ScoredAsset[], key: "market" | "adjusted") =>
     assets.reduce((total, asset) => total + asset[key], 0);
-  const marginOf = (received: number, sent: number) => {
-    const most = Math.max(received, sent);
-    return most === 0 ? 0 : (received - sent) / most;
-  };
   const marketGet = sum(gets, "market");
   const marketGive = sum(gives, "market");
   const get = sum(gets, "adjusted");

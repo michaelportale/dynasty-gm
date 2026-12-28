@@ -22,7 +22,7 @@ exchange pending offers through a private v1 snapshot
 | `src/offer-review.ts`, `src/commands/observed-offers.ts` | Parse snapshots, verify scope and freshness, check give/get direction and consent, and select journal evidence. |
 | `src/analysis/` | Trade-recommendation contracts, the evaluator (market value, with a pick priced at its slot once that slot is settled, mapped to the V0 directions; age and positional need are reported as not counted), the backtest (the same trades scored by each tested signal, and the shipped evaluator's record by margin band and by age of the trade), and decision review: transfer validity against current inventory, price sensitivity, competing offers, legal lineup coverage, draft-right vs selected-player attribution, and the private decision journal. |
 | `src/analysis/track-record.ts` | The track record shown under a verdict: saves and loads the backtest's summary by margin band, and renders the matching band's rate with its 95% interval. A cell under 30 trades prints no rate. Every record says it is agreement with the same price source later, not fantasy points. |
-| `src/analysis/league-price.ts` | The league price study: turns completed trades into value by category, fits one factor per category, and applies the pass rule in [ADR 0005](adr/0005-league-price-rule.md). Saves and loads the result. It never reaches the verdict. |
+| `src/analysis/league-price.ts` | The league price study: turns completed trades into value by category, fits one factor per category, and applies the pass rule in [ADR 0005](adr/0005-league-price-rule.md). Saves and loads the result, and prices one trade with it for `evaluate --json`. It never reaches the verdict. |
 | `src/values/` | DynastyProcess open data (GPL-3.0): CSV parsing, player-ID mapping, dated snapshots chosen from the repository's commit history. |
 | `src/sleeper/` | Unauthenticated public Sleeper reads (league, rosters, traded picks, drafts, transactions) and completed-trade history. |
 | `src/net.ts` | The only TypeScript module that opens a connection: GET only, fixed URL allowlist, no credentials or redirects, size cap, errors that never echo a path or body. |
@@ -65,7 +65,12 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
    The verdict still follows market value alone. A fact that cannot be
    established reads as unavailable or withheld, unreadable offer rows are
    listed as problems, and unreadable matchups leave the rest of the answer
-   intact.
+   intact. It also reads `league-prices.json` once and adds `leaguePrice` to
+   each answer. Factors are used only when the saved test passed. A missing or
+   rejected file, or an asset with no category or market value, reads as
+   unavailable with the reason; a test that showed no difference reads as
+   generic. The model stops log factors at -0.7 and 0.7, so when the fitted
+   ones span that whole range the answer names the categories at either end.
 
 ## Not yet verified live
 
