@@ -61,7 +61,7 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
 5. `evaluate` records a decision on request, for an observed offer or a
    hand-entered trade, through one path (`src/commands/record-decision.ts`).
    Both need verified ownership. A hand-entered record is marked as such,
-   holds no offer observation and is keyed to its UTC decision date. `review`
+   holds no offer observation and is keyed to its local decision date. `review`
    grades each record a number of days after it, or all of them at the end of
    one date.
 6. `evaluate --json` returns the same evaluation as one document
@@ -78,7 +78,8 @@ The recommendation output contract: [product/v0-incoming-trade-evaluation.md](pr
    generic. The model stops log factors at -0.7 and 0.7. The study saves which
    categories stopped there, since scaling hides it, and the answer names
    those in the trade. Caveats also name categories with too few trades to
-   fit and say when an unsettled pick's price assumes a slot.
+   fit, say how the market total prices an unsettled pick, and give the age of
+   values too old for a verdict.
    `recorded` reports the journal result; a failed save keeps the answers and
    exits 1. The answer is stored when the record is first saved, and `already`
    leaves the earlier record unchanged.

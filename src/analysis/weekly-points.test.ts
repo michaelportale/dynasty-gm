@@ -134,6 +134,24 @@ describe("loadSeasonPoints", () => {
     assert.equal(points.byPlayer.get("r1")?.average, 12);
   });
 
+  it("ignores the week in progress in the previous league too", async () => {
+    // Next season's league can exist while this season is still being played.
+    const points = await loadSeasonPoints(
+      new SleeperPublic(
+        fakeFetch({
+          ...state("2030", 3),
+          ...weeks("200", []),
+          [`${ROOT}/league/100`]: league("100", "2030"),
+          ...weeks("100", [{ r1: 10 }, { r1: 20 }, { r1: 99 }]),
+        }),
+      ),
+      league("200", "2031", "100"),
+    );
+    assert.equal(points?.season, 2030);
+    assert.equal(points.weeks, 2);
+    assert.deepEqual(points.byPlayer.get("r1"), { games: 2, average: 15 });
+  });
+
   it("uses the previous season until four weeks are scored", async () => {
     const routes = (scored: number) => ({
       ...state("2031", scored + 1),
@@ -258,6 +276,29 @@ describe("comparePoints", () => {
     });
     assert.equal(result.status, "unavailable");
     assert.deepEqual(result.missing, ["r2"]);
+    assert.equal(
+      result.reason,
+      "A traded or cut player has fewer than 4 games in the 2030 season.",
+    );
+  });
+
+  it("separates an unknown position from too few games", () => {
+    const reason = (give: string[], receive: string[]) => {
+      const result = compare({
+        points: season({ r1: 20, w1: 10, r2: 11, x1: 5 }, { r2: 3 }),
+        give,
+        receive,
+      });
+      assert.ok(result.status === "unavailable");
+      return result.reason;
+    };
+    const position =
+      "A traded or cut player has no known position, so points from the 2030 season cannot be compared.";
+    assert.equal(reason(["r1"], ["x1"]), position);
+    assert.equal(
+      reason(["r1"], ["x1", "r2"]),
+      `${position} A traded or cut player has fewer than 4 games in the 2030 season.`,
+    );
   });
 
   it("counts a traded player with exactly 4 games", () => {

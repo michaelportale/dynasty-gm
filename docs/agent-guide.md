@@ -28,7 +28,7 @@ node src/cli.ts evaluate --give "Player A, 2027 1st" --get "Player B" --json
 - Separate assets with commas. A pick without an origin is the sender's own; otherwise write `2027 1st from roster <ID>`. Use `player:<Sleeper ID>` for an unlisted player.
 - `--with <roster ID>` names the other team when the answer asks for it.
 - `--cut "Player C"` simulates releasing a player to make room. With offers it needs `--offer` or `--record`.
-- `--hypothetical` marks a sketch. It gets no verdict and cannot be recorded.
+- `--hypothetical` marks a sketch. It gets no verdict and cannot be recorded, even when `ownership.status` is `verified`; a caveat names the flag as the reason.
 
 ## Read the document
 
@@ -38,7 +38,7 @@ The output is one JSON document. `{"version":1,"error":"..."}` means there is no
 - `answers[]`, one per trade:
   - `offer`: its `id`, `partner` and `direction`, or `null` for an idea.
   - `ownership.status` is `verified`, `hypothetical` (could not be confirmed) or `impossible`, with `reasons`. `assets[]` shows each `side` and `currentOwnerRosterId`. `null` means no current owner was found, and `reasons` says whether that is unknown or impossible.
-  - `market`: values dated `asOf`; `give`, `get`, `margin` (0.1 is 10%, positive favors the manager) and `direction`, the verdict. `withheld` means there is no verdict; do not work one out from the totals. An unpriced asset counts as 0 there, and a caveat names it.
+  - `market`: values dated `asOf`; `give`, `get`, `margin` (0.1 is 10%, positive favors the manager) and `direction`, the verdict. `withheld` means there is no verdict; do not work one out from the totals. An unpriced asset counts as 0 there, and a caveat names it. Caveats also say how a pick without a settled slot was priced, and when the values are too old for a verdict.
   - `leaguePrice.status`:
     - `ok`: `give`, `get`, `margin`, and `basis[]` with each category's `factor` and `trades`. A category with under 30 trades is held at market value and was not measured. A factor listed in `atLimit` stopped at the model's limit.
     - `generic`: the test did not show that this league pays differently. That does not mean it pays the same.
@@ -76,7 +76,7 @@ node src/cli.ts evaluate --give "Player A" --get "Player B" --decision pass --re
 - `null`: no recording was asked for.
 - `saved`: stored now.
 - `already`: stored earlier. The earlier record, with its answer, is unchanged.
-- `failed`: not confirmed. Give the `reason`. This includes a different reason for a decision already recorded; the earlier record stands. If it says the decision may have been saved, run the same command again (for a discussed trade, on the same UTC day).
+- `failed`: not confirmed. Give the `reason`. This includes a different reason for a decision already recorded; the earlier record stands. If it says the decision may have been saved, run the same command again (for a discussed trade, on the same day, by this machine's clock).
 
 An `{ error }` document has no `recorded` field. Never say a decision was saved unless the status is `saved` or `already`.
 

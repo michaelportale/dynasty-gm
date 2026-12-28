@@ -5,9 +5,13 @@
 import type { RuleNote } from "../config.ts";
 import type { Asset, Trade } from "../domain/types.ts";
 import type { assessProposal } from "../proposal-report.ts";
-import { describeAsset } from "../proposal-report.ts";
+import { describeAsset, NO_ONE_DIRECTION } from "../proposal-report.ts";
 import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
-import type { EvaluationContext } from "./evaluator.ts";
+import {
+  leagueSize,
+  STALE_AFTER_DAYS,
+  type EvaluationContext,
+} from "./evaluator.ts";
 import {
   applyLeaguePrice,
   CATEGORY_LABEL,
@@ -116,6 +120,7 @@ export function buildAnswer({
   roster,
   offer,
   holds,
+  sketch = false,
   ruleNotes,
   prices,
 }: AnswerFacts & {
@@ -127,6 +132,8 @@ export function buildAnswer({
   roster: SleeperRoster | undefined;
   offer: OfferDetails | null;
   holds: readonly string[];
+  /** Whether --hypothetical was used, which rules out a verdict by itself. */
+  sketch?: boolean;
   ruleNotes: readonly RuleNote[];
 }): TradeAnswer {
   const { values, rosterId } = context;
@@ -144,7 +151,7 @@ export function buildAnswer({
 
   const listed = (id: string) => values.player(id) ?? values.unpriced(id);
   const name = (id: string) =>
-    listed(id)?.name ?? context.labels?.get(id) ?? id;
+    listed(id)?.name ?? context.labels?.get(id) ?? `player:${id}`;
   const players = roster?.players;
   const noComparison =
     issue ??
@@ -178,8 +185,9 @@ export function buildAnswer({
       : [];
   });
   const leaguePrice = applyLeaguePrice(trade, score, values, prices, own);
-  const openPick = inScoreOrder.some(
-    ({ asset }) =>
+  const traded = inScoreOrder.map(({ asset }) => asset);
+  const openPick = traded.some(
+    (asset) =>
       asset.kind === "draft_pick" &&
       currentPickTier(asset, inventory) === undefined,
   );
@@ -187,6 +195,7 @@ export function buildAnswer({
   const cuts = report.cuts.map(name);
   const caveats = [
     ...holds,
+    ...traded.flatMap((asset) => pickCaveat(asset, inventory, context)),
     ...leaguePriceCaveats(leaguePrice, prices, openPick),
     ...(cuts.length
       ? [
@@ -204,7 +213,7 @@ export function buildAnswer({
           `Weekly points are from the ${String(compared.season)} season, not ${league.season}.`,
         ]
       : []),
-    ...(report.withheld ? [report.withheld] : []),
+    ...withheldCaveats(report, sketch, staleCaveat(traded, context)),
     ...(unpriced.length
       ? [
           `No price for ${unpriced.join(", ")}: they count as 0 in get, give and margin.`,
@@ -245,6 +254,78 @@ export function buildAnswer({
     caveats: [...new Set(caveats)],
     report: report.lines,
   };
+}
+
+/** How the market total prices a pick, when that rests on an assumption. */
+function pickCaveat(
+  asset: Asset,
+  inventory: ProposalInventory,
+  context: EvaluationContext,
+): string[] {
+  if (asset.kind !== "draft_pick") return [];
+  const { values } = context;
+  const { season, round } = asset;
+  const tier = currentPickTier(asset, inventory);
+  // Looked up as the evaluator does, so this describes the price it used.
+  const price =
+    tier === undefined
+      ? values.pick(season, round)
+      : values.settledPick(season, round, tier, leagueSize(context));
+  // An unpriced pick has a caveat of its own.
+  if (price === undefined) return [];
+  const label = describeAsset(asset, context);
+  if (tier !== undefined)
+    return price.assumption === undefined
+      ? []
+      : [
+          `The draft slot of ${label} is settled, but its price in the market total is an assumption. ${price.assumption}`,
+        ];
+  return [
+    `The draft slot of ${label} is not settled, so its price in the market total is an assumption. ${price.assumption ?? `${price.label}: the source lists one price for the whole round.`} The margin could change with the slot.`,
+  ];
+}
+
+/** Says that the quotes this trade uses are too old for a verdict, and how old. */
+function staleCaveat(
+  traded: readonly Asset[],
+  { values, evaluationTime }: EvaluationContext,
+): string | undefined {
+  const old = (["player", "draft_pick"] as const).flatMap((kind) => {
+    const date = kind === "player" ? values.asOf : values.picksAsOf;
+    // A quote the trade does not use is no reason to withhold its verdict.
+    if (date === undefined || !traded.some((asset) => asset.kind === kind))
+      return [];
+    const days = (Date.parse(evaluationTime) - Date.parse(date)) / 86_400_000;
+    return days > STALE_AFTER_DAYS
+      ? [
+          `${kind === "player" ? "player" : "pick"} values are dated ${date} (${String(Math.floor(days))} days old)`,
+        ]
+      : [];
+  });
+  if (!old.length) return undefined;
+  const dated = old.join(" and ");
+  return `Verdict withheld: these market values are too old. ${dated.charAt(0).toUpperCase()}${dated.slice(1)}; the limit is ${String(STALE_AFTER_DAYS)} days. The market totals and any league price use the same values.`;
+}
+
+/** Why there is no verdict, more exactly than the text report puts it. */
+function withheldCaveats(
+  { withheld, validity }: ProposalReport,
+  sketch: boolean,
+  stale: string | undefined,
+): string[] {
+  // A sketch counts as unresolved terms in the report even when nothing is.
+  const replaced =
+    (sketch && validity.status === "verified") ||
+    (stale !== undefined && withheld === NO_ONE_DIRECTION);
+  return [
+    ...(sketch
+      ? [
+          "Verdict withheld: --hypothetical marks this trade as a sketch, and a sketch gets no verdict.",
+        ]
+      : []),
+    ...(stale ? [stale] : []),
+    ...(withheld && !replaced ? [withheld] : []),
+  ];
 }
 
 /** What a reader must not take a league price to mean. */

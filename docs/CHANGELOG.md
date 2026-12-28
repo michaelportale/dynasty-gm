@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-28 - Give the real reason in a trade answer
+- Why: a final review found caveats in `evaluate --json` that were missing or gave the wrong cause, and a second look the next day that was refused.
+- A caveat names each pick without a settled slot and how the market total prices it, with or without a saved league price. When values are over 14 days old, a caveat gives their dates and ages in place of the general "does not establish one direction". A `--hypothetical` sketch gets its own reason.
+- A hand-entered decision is filed under the local date, not the UTC one, so an evening decision and a new look the next morning are two records. `decidedAt` stays in UTC. The "may have been saved" message says to rerun a hand-entered trade the same day.
+- Weekly points name the season they came from when a player has too few games, separate that from an unknown position, and skip the week in progress in the previous league too.
+- Unlisted players read `player:<ID>` in the caveats and weekly points, and a missing `--give` or `--get` is one sentence under `--json`. No verdict, total or other text output changes.
+
 ## 2026-12-28 - Name who weekly points did not count
 - Why: review found that an answer could ignore a likely starter, and that the guide and one error could mislead an agent.
 - A caveat names the rostered players left out of both lineups for too few games or no known position.
@@ -28,7 +35,7 @@ Newest first.
 - The record stays version 1 and existing records keep their identity.
 
 ## 2026-12-28 - Say what the league price did not measure
-- Why: a factor held at 1 read as an exact measurement, and one factor stopped at the model's limit went unflagged, because the penalty centres the factors and one strong premium reaches one end alone.
+- Why: a factor held at 1 read as an exact measurement, and a fit that stops at only one end of the model's range would go unflagged, because the penalty centres the factors and one strong premium can reach one end alone.
 - `npm run prices` saves the categories whose fit stopped at a limit and marks them in its table. A file saved without that list is rejected, so run `npm run prices` again. The rule, fit, factors and pass test are unchanged.
 - Caveats now name factors never fitted and say an unsettled pick's league price assumes a slot. Unpriced assets are named with their key, so two alike can be told apart.
 

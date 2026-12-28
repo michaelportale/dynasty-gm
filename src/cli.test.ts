@@ -46,6 +46,9 @@ import {
 } from "./testing/fixtures.ts";
 import { ATTRIBUTION } from "./values/dynastyprocess.ts";
 
+// A hand-entered decision is filed under the local date, so fix the zone.
+process.env.TZ = "UTC";
+
 // SYNTHETIC identity, matching tests/sleeper/league.test.json.
 const LEAGUE = "100000000000000001";
 const USER = "700000000000000003";
@@ -2247,6 +2250,19 @@ describe("evaluate --json", () => {
         "Includes cutting Delta Thrower: the give total, margin and weekly points count each cut as given up.",
       ),
     );
+    const unlisted = await answered([...trade, "--cut", "player:999"], {
+      fetch: fakeFetch({
+        ...all,
+        ...matchupRoutes(),
+        [`${SLEEPER}/rosters`]: all[`${SLEEPER}/rosters`].map((r) =>
+          r.roster_id === 6 ? { ...r, players: ["102", "999"] } : r,
+        ),
+      }),
+    });
+    assert.match(
+      unlisted.body.answers[0]?.caveats.join("\n") ?? "",
+      /^Includes cutting player:999: /m,
+    );
     const uncut = (await answered(trade)).body.answers[0];
     assert.doesNotMatch(uncut?.caveats.join("\n") ?? "", /cutting/);
     const gameless = await answered(command, {
@@ -2362,7 +2378,11 @@ describe("evaluate --json", () => {
 
   it("prints a JSON error and exits 1", async () => {
     for (const [args, message] of [
-      [["evaluate"], /Give both --give and --get/],
+      [["evaluate"], /^Give both --give and --get, or use --offers\.$/],
+      [
+        ["evaluate", "--give", "Bravo Catcher"],
+        /^Give both --give and --get, or use --offers\.$/,
+      ],
       [["evaluate", "--bogus"], /Unknown option '--bogus'/],
       [["evaluate", "--offers"], /No readable offer snapshot/],
       [["review"], /Incompatible options/],
@@ -2379,6 +2399,10 @@ describe("evaluate --json", () => {
       assert.match(body.error, message);
     }
     assert.match((await run(["evaluate", "--json", "--help"])).text, /^Usage:/);
+    assert.match(
+      (await run(["evaluate"])).text,
+      /^Give both --give and --get, or use --offers\.\n\nUsage:/,
+    );
   });
 
   /** SYNTHETIC saved prices that passed, one day before the test clock. */
@@ -2437,10 +2461,15 @@ describe("evaluate --json", () => {
   });
 
   it("reads no matchups without --json", async () => {
-    const fetch = scored();
-    await run(trade, { fetch });
-    assert.ok(!fetch.calls.some((url) => url.includes("/matchups/")));
-    assert.ok(!fetch.calls.some((url) => url.includes("/state/nfl")));
+    const { env } = inbox([offer("71")], "2026-11-19T11:00:00Z");
+    for (const args of [trade, ["evaluate", "--offers"]]) {
+      const fetch = scored();
+      const { code, text } = await run(args, { env, fetch });
+      assert.equal(code, 0, text);
+      assert.match(text, /Alpha Runner/);
+      assert.ok(!fetch.calls.some((url) => url.includes("/matchups/")));
+      assert.ok(!fetch.calls.some((url) => url.includes("/state/nfl")));
+    }
   });
 
   const because = (reason: string, decision = "pass") => [
@@ -2585,6 +2614,71 @@ describe("evaluate --json", () => {
       records(dir).map((r) => r.offerId),
       ["manual-2026-11-19", "manual-2026-11-20"],
     );
+  });
+
+  it("files a hand-entered decision under the local day, not the UTC one", async () => {
+    const second = [...trade, ...because("Second look.")];
+    process.env.TZ = "America/Denver";
+    try {
+      // The evening of the 18th and the morning of the 19th, one UTC date.
+      const { dir, env } = journalled();
+      const evening = "2026-11-19T01:30:00Z";
+      await answered([...trade, ...kept], { env, now: evening });
+      const next = await answered(second, { env, now: "2026-11-19T15:00:00Z" });
+      assert.equal(next.code, 0);
+      assert.equal(next.body.recorded?.status, "saved");
+      assert.deepEqual(
+        records(dir).map((r) => [r.offerId, r.decidedAt]),
+        [
+          ["manual-2026-11-18", "2026-11-19T01:30:00.000Z"],
+          ["manual-2026-11-19", "2026-11-19T15:00:00.000Z"],
+        ],
+      );
+
+      // One local day is one record, though UTC midnight falls inside it.
+      const same = journalled();
+      const noon = "2026-11-18T19:00:00Z";
+      await answered([...trade, ...kept], { env: same.env, now: noon });
+      const again = await answered([...trade, ...kept], {
+        env: same.env,
+        now: evening,
+      });
+      assert.equal(again.body.recorded?.status, "already");
+    } finally {
+      process.env.TZ = "UTC";
+    }
+  });
+
+  it("gives a sketch its own reason for no verdict", async () => {
+    const terms = /Resolve the offer terms or ownership/;
+    const sketch = await answered([...trade, "--hypothetical"]);
+    const [answer] = sketch.body.answers;
+    assert.equal(answer?.ownership.status, "verified");
+    assert.equal(answer.market.direction, "withheld");
+    const caveats = answer.caveats.join("\n");
+    assert.match(
+      caveats,
+      /^Verdict withheld: --hypothetical marks this trade as a sketch, and a sketch gets no verdict\.$/m,
+    );
+    assert.doesNotMatch(caveats, terms);
+    // The text report keeps its wording.
+    const text = await run([...trade, "--hypothetical"]);
+    assert.match(text.text, terms);
+    // A sketch that also has an ownership problem still says so.
+    const backwards = [
+      "evaluate",
+      "--give",
+      "Alpha Runner",
+      "--get",
+      "Bravo Catcher",
+      "--with",
+      "2",
+      "--hypothetical",
+    ];
+    const impossible = (await answered(backwards)).body.answers[0];
+    assert.equal(impossible?.ownership.status, "impossible");
+    assert.match(impossible.caveats.join("\n"), /as a sketch/);
+    assert.match(impossible.caveats.join("\n"), terms);
   });
 
   it("refuses to record a trade whose ownership is not verified", async () => {

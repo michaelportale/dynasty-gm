@@ -8,7 +8,7 @@ import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
 import { kickerTable } from "../testing/fixtures.ts";
 import { CATEGORIES, type LeaguePrices } from "./league-price.ts";
 import { buildAnswer } from "./trade-answer.ts";
-import type { ProposalInventory } from "./validity.ts";
+import { currentPickTier, type ProposalInventory } from "./validity.ts";
 import type { SeasonPoints } from "./weekly-points.ts";
 
 const values = kickerTable();
@@ -84,7 +84,10 @@ function answer(
 describe("buildAnswer", () => {
   it("names the players weekly points left out or could not weigh", () => {
     const ok = answer("102", "101").weeklyPoints;
-    assert.deepEqual(ok.status === "ok" && ok.leftOut, ["Echo Tight", "999"]);
+    assert.deepEqual(ok.status === "ok" && ok.leftOut, [
+      "Echo Tight",
+      "player:999",
+    ]);
     const short = answer("102", "101", seasonPoints({ "102": 8 }));
     assert.deepEqual(
       short.weeklyPoints.status === "unavailable" && short.weeklyPoints.missing,
@@ -95,7 +98,7 @@ describe("buildAnswer", () => {
   it("names the rostered players weekly points did not count", () => {
     assert.ok(
       answer("102", "101").caveats.includes(
-        "Weekly points do not count Echo Tight, 999 in either lineup: too few games (under 4) or no known position.",
+        "Weekly points do not count Echo Tight, player:999 in either lineup: too few games (under 4) or no known position.",
       ),
     );
     const all = answer("102", "101", undefined, undefined, {
@@ -259,6 +262,188 @@ describe("buildAnswer", () => {
     assert.match(caveats(inventory), assumed);
     assert.doesNotMatch(caveats(settled), assumed);
     assert.doesNotMatch(caveats(inventory, false), assumed);
+  });
+
+  /** A sketch or trade of Bravo Catcher for one pick, with nothing saved. */
+  function forPick(
+    pick: Pick<Extract<Asset, { kind: "draft_pick" }>, "season" | "round">,
+    held: ProposalInventory = inventory,
+    pickContext: Parameters<typeof buildAnswer>[0]["context"] = context,
+  ) {
+    const trade: Trade = {
+      id: "hand-entered",
+      leagueId: "100",
+      completedAt: context.evaluationTime,
+      sides: [
+        {
+          rosterId: 1,
+          sends: [
+            { asset: { kind: "player", playerId: "102" }, toRosterId: 2 },
+          ],
+        },
+        {
+          rosterId: 2,
+          sends: [
+            {
+              asset: { kind: "draft_pick", originalRosterId: 2, ...pick },
+              toRosterId: 1,
+            },
+          ],
+        },
+      ],
+    };
+    const scoring = {
+      ...pickContext,
+      pickTier: (p: Parameters<typeof currentPickTier>[0]) =>
+        currentPickTier(p, held),
+    };
+    return buildAnswer({
+      trade,
+      inventory: held,
+      context: pickContext,
+      report: { ...assessProposal(trade, held, scoring), cuts: [] },
+      points: undefined,
+      league,
+      roster: rosters[0],
+      offer: null,
+      holds: [],
+      ruleNotes: [],
+      prices: { status: "missing" },
+    });
+  }
+
+  it("says how the market total prices an unsettled pick, with no league price saved", () => {
+    for (const [pick, value, how] of [
+      [
+        { season: 2026, round: 1 },
+        values.pick(2026, 1)?.value,
+        "2026 1st: draft slot unknown, valued at the round average.",
+      ],
+      [
+        { season: 2027, round: 1 },
+        values.pick(2027, 1)?.value,
+        "2027 1st: draft slot unknown, valued as a mid-round pick.",
+      ],
+      [
+        { season: 2028, round: 1 },
+        values.pick(2028, 1)?.value,
+        "2028 1st: the source lists one price for the whole round.",
+      ],
+      [
+        { season: 2029, round: 1 },
+        values.pick(2028, 1)?.value,
+        "2029 1st: beyond the source's horizon, valued as a 2028 1st.",
+      ],
+    ] as const) {
+      const result = forPick(pick);
+      assert.equal(result.leaguePrice.status, "unavailable");
+      assert.equal(result.market.get, value);
+      assert.ok(
+        result.caveats.includes(
+          `The draft slot of ${String(pick.season)} round 1 from roster 2 is not settled, so its price in the market total is an assumption. ${how} The margin could change with the slot.`,
+        ),
+        result.caveats.join("\n"),
+      );
+    }
+  });
+
+  it("calls an unpriced pick unpriced, not assumed", () => {
+    const text = forPick({ season: 2027, round: 5 }).caveats.join("\n");
+    assert.match(text, /No price for .*\[pick:2027:5:2\]/);
+    assert.doesNotMatch(text, /not settled/);
+  });
+
+  it("says when a settled pick is still priced by assumption", () => {
+    const open = (season: number): ProposalInventory => ({
+      ...inventory,
+      season,
+      tradedPicks: [],
+      currentDraftRounds: 4,
+      pickSeasons: new Map([[season, "open"]]),
+      currentOrder: {
+        format: "linear",
+        slotByOrigin: new Map([
+          [2, 1],
+          [1, 2],
+        ]),
+      },
+    });
+    const quoted = forPick({ season: 2027, round: 1 }, open(2027));
+    assert.equal(quoted.ownership.status, "verified");
+    assert.doesNotMatch(quoted.caveats.join("\n"), /not settled|assumption/);
+    const borrowed = forPick({ season: 2029, round: 1 }, open(2029));
+    const text = borrowed.caveats.join("\n");
+    assert.match(text, /2029 round 1 from roster 2 .*valued as a 2028 1st\./);
+    assert.doesNotMatch(text, /not settled/);
+  });
+
+  const TOO_OLD = "Verdict withheld: these market values are too old";
+  const NO_DIRECTION = /does not establish one direction/;
+
+  it("gives the age of stale values as the reason for no verdict", () => {
+    const late = { ...context, evaluationTime: "2026-12-03T12:00:00.000Z" };
+    const result = forPick({ season: 2027, round: 1 }, inventory, late);
+    const stale = result.caveats.filter((c) => c.startsWith(TOO_OLD));
+    assert.deepEqual(stale, [
+      "Verdict withheld: these market values are too old. Player values are dated 2026-11-13 (20 days old) and pick values are dated 2026-11-13 (20 days old); the limit is 14 days. The market totals and any league price use the same values.",
+    ]);
+    assert.equal(result.market.direction, "withheld");
+  });
+
+  it("does not blame the evidence when the values are stale", () => {
+    const late = { ...context, evaluationTime: "2026-12-03T12:00:00.000Z" };
+    const verified: ProposalInventory = { ...inventory };
+    const trade: Trade = {
+      id: "hand-entered",
+      leagueId: "100",
+      completedAt: late.evaluationTime,
+      sides: [
+        {
+          rosterId: 1,
+          sends: [
+            { asset: { kind: "player", playerId: "102" }, toRosterId: 2 },
+          ],
+        },
+        {
+          rosterId: 2,
+          sends: [
+            { asset: { kind: "player", playerId: "101" }, toRosterId: 1 },
+          ],
+        },
+      ],
+    };
+    const caveats = (now: typeof context) => {
+      const report = assessProposal(trade, verified, now);
+      return {
+        lines: report.lines.join("\n"),
+        caveats: buildAnswer({
+          trade,
+          inventory: verified,
+          context: now,
+          report: { ...report, cuts: [] },
+          points: undefined,
+          league,
+          roster: rosters[0],
+          offer: null,
+          holds: [],
+          ruleNotes: [],
+          prices: saved(true, "ok"),
+        }).caveats,
+      };
+    };
+    const old = caveats(late);
+    // The text report keeps its wording; only the caveats give the cause.
+    assert.match(old.lines, NO_DIRECTION);
+    assert.doesNotMatch(old.caveats.join("\n"), NO_DIRECTION);
+    assert.equal(old.caveats.filter((c) => c.startsWith(TOO_OLD)).length, 1);
+    // No pick is traded, so the age of the pick values is not a reason.
+    assert.doesNotMatch(old.caveats.join("\n"), /pick values/);
+    // Fourteen days exactly is still inside the limit.
+    const edge = caveats({
+      ...context,
+      evaluationTime: "2026-11-27T00:00:00.000Z",
+    });
+    assert.doesNotMatch(edge.caveats.join("\n"), /too old/);
   });
 
   it("dates a stale league price", () => {

@@ -20,6 +20,10 @@ import {
   type ProposalInventory,
 } from "./analysis/validity.ts";
 
+/** Covers every cause left over, so it can hide a more exact one. */
+export const NO_ONE_DIRECTION =
+  "Verdict withheld: the market evidence does not establish one direction.";
+
 export function describeAsset(a: Asset, ctx: EvaluationContext): string {
   if (a.kind === "draft_pick")
     return `${String(a.season)} round ${String(a.round)} from roster ${String(a.originalRosterId)}`;
@@ -104,7 +108,7 @@ export function assessProposal(
       : (rosterVerdict ??
         (kickerOrDefense
           ? "Verdict withheld: this trade includes a kicker or team defense, and the value source prices neither."
-          : "Verdict withheld: the market evidence does not establish one direction."));
+          : NO_ONE_DIRECTION));
   const lines = [
     `Package: ${validity.status}.`,
     ...reasons.map((s) => "  " + s),

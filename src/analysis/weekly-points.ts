@@ -67,17 +67,22 @@ export async function loadSeasonPoints(
   league: SleeperLeague,
 ): Promise<SeasonPoints | undefined> {
   const state = await api.regularWeekState();
-  // A week still being played would count a part score as a whole game.
-  const lastWeek =
-    state.season_type === "regular" && state.season === league.season
-      ? Math.min(LAST_WEEK, Math.max(0, state.week - 1))
-      : LAST_WEEK;
-  const current = await readSeason(api, league, lastWeek);
+  // A week still being played would count a part score as a whole game. The
+  // previous league can be the one in play once next season's league exists.
+  const read = (from: SleeperLeague) =>
+    readSeason(
+      api,
+      from,
+      state.season_type === "regular" && state.season === from.season
+        ? Math.min(LAST_WEEK, Math.max(0, state.week - 1))
+        : LAST_WEEK,
+    );
+  const current = await read(league);
   const previous = league.previous_league_id;
   // Sleeper marks a first-year league with "0" as well as with nothing.
   if ((current?.weeks ?? 0) >= MIN_GAMES || !previous || previous === "0")
     return current;
-  const earlier = await readSeason(api, await api.league(previous), LAST_WEEK);
+  const earlier = await read(await api.league(previous));
   return earlier ?? current;
 }
 
@@ -145,11 +150,24 @@ export function comparePoints({
     Boolean(listed(id)) && (points.byPlayer.get(id)?.games ?? 0) >= MIN_GAMES;
   const moved = [...new Set([...give, ...receive, ...cuts])];
   const missing = moved.filter((id) => !usable(id));
-  if (missing.length)
+  if (missing.length) {
+    const season = String(points.season);
     return unavailable(
-      `A traded or cut player has no known position or fewer than ${String(MIN_GAMES)} games.`,
+      [
+        ...(missing.some((id) => !listed(id))
+          ? [
+              `A traded or cut player has no known position, so points from the ${season} season cannot be compared.`,
+            ]
+          : []),
+        ...(missing.some((id) => listed(id))
+          ? [
+              `A traded or cut player has fewer than ${String(MIN_GAMES)} games in the ${season} season.`,
+            ]
+          : []),
+      ].join(" "),
       missing,
     );
+  }
   const roster = [...new Set(players)];
   const leftOut = roster.filter((id) => !usable(id));
   const outgoing = new Set([...give, ...cuts]);

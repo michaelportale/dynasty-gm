@@ -65,6 +65,11 @@ function accountRoster(
     );
   return mine[0].roster_id;
 }
+/** The calendar date where this runs, YYYY-MM-DD. */
+function localDate(time: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(time.getFullYear())}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
+}
 async function weeklyPoints(
   api: SleeperPublic,
   league: SleeperLeague,
@@ -318,10 +323,10 @@ export async function main(
       if (json) print(observed);
       return observed.recorded?.status === "failed" ? 1 : 0;
     }
-    if (flags.give === undefined || flags.get === undefined)
-      throw new CliError(
-        `Give both --give and --get, or use --offers.\n\n${USAGE}`,
-      );
+    if (flags.give === undefined || flags.get === undefined) {
+      const problem = "Give both --give and --get, or use --offers.";
+      throw new CliError(json ? problem : `${problem}\n\n${USAGE}`);
+    }
     const gives = parseAssets(flags.give, values, myRosterId);
     // Zero is a temporary marker for an unspecified original roster until a counterparty is resolved.
     const preliminary = parseAssets(flags.get, values, 0);
@@ -379,6 +384,7 @@ export async function main(
         roster: rosters.find((r) => r.roster_id === myRosterId),
         offer: null,
         holds,
+        sketch: flags.hypothetical ?? false,
         ruleNotes: config.ruleNotes ?? [],
       });
       answers.push(answer);
@@ -389,8 +395,9 @@ export async function main(
         ? tryRecord({
             config,
             rosterId: myRosterId,
-            // Dated, so that a later second look is its own record.
-            trade: { ...trade, id: `manual-${nowTime.slice(0, 10)}` },
+            // Dated, so that a later second look is its own record. The date
+            // is local: a UTC day can turn over in the manager's evening.
+            trade: { ...trade, id: `manual-${localDate(new Date(nowTime))}` },
             observedAt: null,
             decidedAt: nowTime,
             decision: recording.decision,

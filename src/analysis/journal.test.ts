@@ -647,7 +647,7 @@ for (const [step, method, failing] of [
           // A code would turn the reason into the generic journal message.
           !("code" in e) &&
           e.message ===
-            "The decision may have been saved. Run the same command again to check.",
+            "The decision may have been saved. Run the same command again to check. For a hand-entered trade, do it the same day.",
       );
     } finally {
       mocked.mock.restore();

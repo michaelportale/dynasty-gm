@@ -151,7 +151,7 @@ export function publish(
     // The record is in place, so "failed" alone would be wrong. A second run
     // finds it, or writes it if it did not survive.
     throw new Error(
-      "The decision may have been saved. Run the same command again to check.",
+      "The decision may have been saved. Run the same command again to check. For a hand-entered trade, do it the same day.",
       { cause: e },
     );
   }
