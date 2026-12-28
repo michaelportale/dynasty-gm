@@ -2,6 +2,7 @@
  * Completed trades and rookie-draft results for a league and every earlier
  * season it links to, read from Sleeper's public API.
  */
+import { indexTradeSides } from "../domain/trade-sides.ts";
 import type {
   Asset,
   AssetTransfer,
@@ -168,26 +169,27 @@ export function leagueSizeAtTradeTime(
 }
 
 /**
- * Builds a domain Trade from a Sleeper trade row, enforcing the invariants
- * the Trade type cannot express (see the note in domain/types.ts): at least
- * two distinct rosters, and every asset moving between two different sides.
+ * Reconstruct each completed transfer from Sleeper's player and pick records.
  */
 export function tradeFromSleeper(
   row: SleeperTrade,
   leagueId: string,
 ): HistoricalTrade {
-  const sends = new Map<RosterId, AssetTransfer[]>(
-    row.roster_ids.map((rosterId) => [rosterId, []]),
-  );
-  if (sends.size < 2 || sends.size !== row.roster_ids.length) {
+  const sides = row.roster_ids.map((rosterId) => ({
+    rosterId,
+    sends: new Array<AssetTransfer>(),
+  }));
+  const participants = indexTradeSides(sides);
+  const [first, second, ...rest] = sides;
+  if (!first || !second || !participants.distinct) {
     throw new TradeDataError("Sleeper returned invalid trade participants.");
   }
   const place = (asset: Asset, from: RosterId | undefined, to: RosterId) => {
-    const side = from === undefined ? undefined : sends.get(from);
-    if (side === undefined || !sends.has(to) || from === to) {
+    const side = participants.senderFor(from, to);
+    if (!side) {
       throw new TradeDataError("Sleeper returned an invalid asset movement.");
     }
-    side.push({ asset, toRosterId: to });
+    side.sends.push({ asset, toRosterId: to });
   };
 
   const adds = Object.entries(row.adds ?? {});
@@ -211,13 +213,6 @@ export function tradeFromSleeper(
     );
   }
 
-  const [first, second, ...rest] = [...sends].map(([rosterId, assets]) => ({
-    rosterId,
-    sends: assets,
-  }));
-  if (first === undefined || second === undefined) {
-    throw new TradeDataError("Sleeper returned invalid trade participants.");
-  }
   return {
     trade: {
       id: row.transaction_id,

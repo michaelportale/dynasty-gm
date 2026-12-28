@@ -7,6 +7,7 @@ import {
   actionProblem,
   fromOffer,
   readOfferSnapshot,
+  type ReaderOffer,
   snapshotTimeProblem,
 } from "./offer-review.ts";
 
@@ -96,6 +97,40 @@ test("v1 preserves opaque IDs, both clocks and the original roster of an acquire
   assert.deepEqual(faab.unresolvedFaab, ["2-6-10"]);
   assert.match(actionProblem(faab, 6) ?? "", /FAAB/);
   assert.match(actionProblem(repeated, 6) ?? "", /consent/);
+});
+
+test("a pending snapshot must agree with my side even if both endpoints are participants", () => {
+  const inbox = readOfferSnapshot(join(corpus, "offers.json"));
+  const [offer] = inbox.offers;
+  assert.ok(offer);
+  const [give] = offer.sends;
+  assert.ok(give);
+  for (const [from, to] of [
+    [2, 6],
+    [6, 6],
+    [6, 3],
+  ] as const) {
+    const invalid: ReaderOffer = {
+      ...offer,
+      sends: [{ ...give, senderRosterId: from, recipientRosterId: to }],
+    };
+    assert.equal(typeof fromOffer(invalid, 6, inbox.leagueId, now), "string");
+  }
+  for (const participantRosterIds of [
+    [6, 6],
+    [1, 2],
+    [2, 6, 4],
+  ]) {
+    assert.equal(
+      typeof fromOffer(
+        { ...offer, participantRosterIds },
+        6,
+        inbox.leagueId,
+        now,
+      ),
+      "string",
+    );
+  }
 });
 
 test("v1 distinguishes an incomplete read from an empty inbox", () => {

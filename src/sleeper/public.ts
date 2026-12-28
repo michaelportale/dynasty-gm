@@ -201,6 +201,16 @@ export type SleeperDraft = z.infer<typeof Draft>;
 export type SleeperBracketGame = z.infer<typeof BracketGame>;
 export type SleeperDraftPick = z.infer<typeof DraftPick>;
 
+export function hasCompleteRosters(
+  league: SleeperLeague,
+  rosters: readonly SleeperRoster[],
+): boolean {
+  return (
+    rosters.length === league.total_rosters &&
+    new Set(rosters.map((r) => r.roster_id)).size === rosters.length
+  );
+}
+
 export class SleeperPublic {
   readonly #fetch: Fetch;
 

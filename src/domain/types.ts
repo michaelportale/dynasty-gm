@@ -74,13 +74,7 @@ export interface AssetTransfer {
   toRosterId: RosterId;
 }
 
-// TODO(port phase 3): these types cannot express the trade invariants, so a
-// Trade that compiles may still have duplicate side roster IDs, an asset sent
-// to its own roster, or a toRosterId that is not one of the sides. Phase 3
-// must add runtime checks when building a Trade, mirroring offers.py
-// normalize_offers: the participants check (roster_ids is a list of at least
-// two distinct positive ints, ~lines 81-83) and place() (sender and recipient
-// are both participants and differ, ~lines 105-107).
+/** Distinct participants and transfers between different sides require runtime checks. */
 export interface Trade {
   id: Id;
   leagueId: Id;

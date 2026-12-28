@@ -19,7 +19,7 @@ import { isEntry } from "./entry.ts";
 import type { Asset, Trade } from "./domain/types.ts";
 import { NetworkError, type Fetch } from "./net.ts";
 import { TradeDataError } from "./sleeper/history.ts";
-import { SleeperPublic } from "./sleeper/public.ts";
+import { hasCompleteRosters, SleeperPublic } from "./sleeper/public.ts";
 import { ValueDataError } from "./values/csv.ts";
 import { ATTRIBUTION, type ValueFormat } from "./values/dynastyprocess.ts";
 import { ValueSource } from "./values/source.ts";
@@ -193,10 +193,7 @@ export async function main(
         ),
       },
     };
-    const fullRosters =
-      rosters.length === league.total_rosters &&
-      new Set(rosters.map((r) => r.roster_id)).size === rosters.length;
-    const playersOnly: ProposalInventory = fullRosters
+    const playersOnly: ProposalInventory = hasCompleteRosters(league, rosters)
       ? { rosters, season: Number(league.season) }
       : { season: Number(league.season) };
     let inventoryPromise: Promise<ProposalInventory> | undefined;
