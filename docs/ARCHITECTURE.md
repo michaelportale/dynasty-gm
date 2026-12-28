@@ -22,10 +22,11 @@ exchange pending offers through a private v1 snapshot
 | `src/offer-review.ts`, `src/commands/observed-offers.ts` | Parse snapshots, verify scope and freshness, check give/get direction and consent, and select journal evidence. |
 | `src/analysis/` | Trade-recommendation contracts, the evaluator (market value, with a pick priced at its slot once that slot is settled, mapped to the V0 directions; age and positional need are reported as not counted), the backtest (the same trades scored by each tested signal, and the shipped evaluator's record by margin band and by age of the trade), and decision review: transfer validity against current inventory, price sensitivity, competing offers, legal lineup coverage, draft-right vs selected-player attribution, and the private decision journal. |
 | `src/analysis/track-record.ts` | The track record shown under a verdict: saves and loads the backtest's summary by margin band, and renders the matching band's rate with its 95% interval. A cell under 30 trades prints no rate. Every record says it is agreement with the same price source later, not fantasy points. |
+| `src/analysis/league-price.ts` | The league price study: turns completed trades into value by category, fits one factor per category, and applies the pass rule in [ADR 0005](adr/0005-league-price-rule.md). Saves and loads the result. It never reaches the verdict. |
 | `src/values/` | DynastyProcess open data (GPL-3.0): CSV parsing, player-ID mapping, dated snapshots chosen from the repository's commit history. |
 | `src/sleeper/` | Unauthenticated public Sleeper reads (league, rosters, traded picks, drafts, transactions) and completed-trade history. |
 | `src/net.ts` | The only TypeScript module that opens a connection: GET only, fixed URL allowlist, no credentials or redirects, size cap, errors that never echo a path or body. |
-| `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest` (which also saves the track record that `evaluate` prints). |
+| `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest` (which also saves the track record that `evaluate` prints), `npm run prices` (the league price study). |
 | `scripts/dev/check_private.py` | Private-identity guard used by the pre-commit hook and CI. |
 
 Setup and credential handling for the reader: [sleeper-reader.md](sleeper-reader.md).
@@ -129,6 +130,10 @@ week, week 14 when the playoffs start in week 15. Check:
   counts, so it is never committed. `evaluate` treats it as missing unless it
   matches this league, this value format and today's thresholds, and as stale
   after 30 days.
+- `npm run prices` saves `league-prices.json` in the same place, with the same
+  mode, scope hash, format check and 30-day limit. It holds trade counts and
+  factors, so it is never committed. A file whose pass does not follow from
+  its own numbers loads as missing.
 - The decision journal is opt-in and owner-private: under
   `$XDG_STATE_HOME/dynasty-gm/journal/` (or `DYNASTY_GM_JOURNAL_DIR`, absolute
   only), outside any Git repository, directories 0700 and files 0600,
@@ -195,7 +200,7 @@ git config core.hooksPath .githooks            # once per clone (needs gitleaks)
 mkdir -p .local && cp league.example.json .local/league.json
 python3 -m unittest discover -s tests/sleeper -t tests/sleeper
 npm ci && npm run check && npm audit --audit-level=high
-npm run evaluate -- --help                     # also: npm run review, npm run backtest
+npm run evaluate -- --help                     # also: npm run review, npm run backtest, npm run prices
 ```
 
 Both test commands cover [the reviewed v1 corpus](../tests/parity/reader/v1/).

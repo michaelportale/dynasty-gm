@@ -64,6 +64,28 @@ export function trackRecordTable(bands: readonly BandRecord[]): string[] {
   ];
 }
 
+/** The table published at or before a time, each snapshot parsed once. */
+export function tradeTimeValues(source: ValueSource, valueFormat: ValueFormat) {
+  const tables = new Map<string, ValueTable>();
+  return async (time: string): Promise<ValueTable | undefined> => {
+    const snapshot = await source.asOf(time);
+    if (snapshot === undefined) return undefined;
+    const table =
+      tables.get(snapshot.sha) ?? (await source.table(snapshot, valueFormat));
+    tables.set(snapshot.sha, table);
+    return table;
+  };
+}
+
+/** " (EACCES)" for a file error. The message names no path: the folder is private. */
+export function errorCode(error: unknown): string {
+  return error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string"
+    ? ` (${error.code})`
+    : "";
+}
+
 export async function backtest(
   api: SleeperPublic,
   leagueId: string,
@@ -77,15 +99,7 @@ export async function backtest(
   out: (line: string) => void,
 ) {
   const history = await loadLeagueHistory(api, leagueId);
-  const tables = new Map<string, ValueTable>();
-  const valuesAt = async (time: string) => {
-    const snapshot = await source.asOf(time);
-    if (snapshot === undefined) return undefined;
-    const table =
-      tables.get(snapshot.sha) ?? (await source.table(snapshot, valueFormat));
-    tables.set(snapshot.sha, table);
-    return table;
-  };
+  const valuesAt = tradeTimeValues(source, valueFormat);
   const result = await runBacktest({
     trades: history.trades,
     now: values,
@@ -144,14 +158,7 @@ export async function backtest(
       }),
     );
   } catch (error) {
-    // The message names no path: the folder is private to this machine.
-    const code =
-      error instanceof Error &&
-      "code" in error &&
-      typeof error.code === "string"
-        ? ` (${error.code})`
-        : "";
-    saved = `Could not save the track record to the local data folder${code}. Verdicts will show none until a backtest saves one.`;
+    saved = `Could not save the track record to the local data folder${errorCode(error)}. Verdicts will show none until a backtest saves one.`;
   }
   [
     saved,

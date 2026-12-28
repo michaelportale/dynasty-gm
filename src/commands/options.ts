@@ -10,6 +10,7 @@ export const USAGE = `Usage:
   npm run review -- --days 30 [--roster <ID>]      review journaled decisions at the same horizon
   npm run recon -- [--round <number>]            read-only playoff opponent and seeding
   npm run backtest -- --pick-history              separate traded picks from rookie outcomes
+  npm run prices                                 test whether this league pays differently from the market
 
 Assets are comma-separated. Use player:<Sleeper ID> for an unlisted player.
 A pick is "<season> <round> from roster <original roster ID>". Without an origin,
@@ -51,6 +52,7 @@ export function parseCommand(
   if (
     command !== "evaluate" &&
     command !== "backtest" &&
+    command !== "prices" &&
     command !== "review" &&
     command !== "recon"
   ) {
@@ -66,6 +68,7 @@ export function parseCommand(
   if (command === "review") allowed = ["days", "roster"];
   else if (command === "recon") allowed = ["round"];
   else if (command === "backtest") allowed = ["pick-history"];
+  else if (command === "prices") allowed = [];
   else if (flags.offers || flags.offer !== undefined)
     allowed = [
       "offers",

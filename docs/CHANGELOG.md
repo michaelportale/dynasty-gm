@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 2026-12-28 - Test whether the league pays differently from the market
+- Why: an offer can look fair at market value while the league pays more or less for a position or a pick round.
+- `npm run prices` fits one factor per category on the oldest 70% of completed trades and tests it on the rest. [ADR 0005](adr/0005-league-price-rule.md) fixed the rule before any real run.
+- An interval above zero was not enough. In invented leagues with no premium it passed up to 35% of the time, so the improvement must also be at least 10% of the unfactored gap. That cut false passes to at most 1.8% in the simulated leagues, and it also misses most real premiums. A failure means "not shown".
+- The result is saved privately beside the config. `evaluate` does not read it yet, and no verdict changes.
+
 ## 2026-12-28 - Say when a JSON total includes a cut, and when an offer is unreadable
 - Why: with `--cut` the give total and margin included a player the answer never named, and `--offer <ID> --json` called a malformed offer missing.
 - A caveat now names the cut players. A requested malformed offer returns no answer and one problem; recording it still fails. Text output is unchanged.

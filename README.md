@@ -103,8 +103,11 @@ Run the Python reader to refresh pending proposals, then use these commands. Rep
 | Did a candidate improve on the same frozen decisions as the baseline? | `npm run learn -- tests/fixtures/decision-review.example.json` |
 | Try all three workflows without provider accounts | `mkdir -p .local && npm run demo -- .local/preview.html` (choose a new filename, then open it locally; `.local/` is ignored by git and the format check) |
 | How did trading for a pick work out, separately from selecting the rookie? | `npm run backtest -- --pick-history` |
+| Does this league pay differently from the market by position or pick round? | `npm run prices` |
 
 `--json` prints one document. Each answer holds current ownership, the market totals and verdict (or `withheld`), the change in best-lineup weekly points, caveats and the text report. A handled error prints `{"version":1,"error":"..."}` and exits 1. Weekly points never move the verdict. Optional `ruleNotes` in the league config, such as `[{"season": 2031, "note": "..."}]`, become caveats when their season is the league's season or later. Past points are not rescored.
+
+`npm run prices` tests one league price per position and pick round against the newest 30% of completed trades. Its rule was fixed before any real run ([ADR 0005](docs/adr/0005-league-price-rule.md)). A failure means a premium was not shown, not that there is none: the test is strict and misses most real premiums. The factors are used only after a pass, and they never move the verdict. The output and the saved file are private.
 
 For an unranked player, enter `player:<Sleeper ID>`. With a known counterparty, a pick written without an origin denotes that team's original pick. Include `from roster <ID>` for an acquired right. Multiple active cuts can be supplied as a comma-separated list. The report includes their foregone market value and shows the projected roster membership. Slot coverage uses listed positions, with kickers from the same source's player ID file and team defenses from their Sleeper abbreviation, and assumes incoming players are active. An over-limit trade can go through, but lineup edits and free-agent adds can be locked until the roster fits. [Sleeper’s roster rules](https://support.sleeper.com/en/articles/3956140-can-a-team-go-over-the-roster-limit)
 
@@ -449,6 +452,7 @@ npm ci
 npm run evaluate -- --offers                   # verdict on each saved offer
 npm run evaluate -- --give "Player A, 2027 1st" --get "Player B"
 npm run backtest                               # replay completed trades
+npm run prices                                 # test for a league price (private output)
 ```
 
 `DYNASTY_GM_CONFIG` overrides the config path. Both commands use
@@ -497,7 +501,7 @@ scripts/sleeper_local/      Sleeper client, offer normalization, snapshots, Keyc
 scripts/dev/                Private-identity guard used by the hook and CI
 tests/sleeper/              Reader unit tests and synthetic fixtures
 tests/parity/reader/v1/     Synthetic pending inputs and reviewed snapshot examples
-src/cli.ts                  CLI for evaluate, backtest, and decision review
+src/cli.ts                  CLI for evaluate, backtest, prices, and decision review
 src/offer-review.ts         Snapshot parsing, direction, freshness and consent checks
 src/analysis/               Trade evaluator, backtest, and the V0 evaluation contract
 src/values/                 DynastyProcess value files: parsing, lookup, fetch and cache

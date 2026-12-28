@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { getLiveWeek, renderRecon } from "./commands/recon.ts";
 import { backtest } from "./commands/backtest.ts";
+import { prices } from "./commands/prices.ts";
 import { parseCommand, USAGE } from "./commands/options.ts";
 import { CliError, journalError, parseAssets } from "./commands/input.ts";
 export { CliError, parseAssets } from "./commands/input.ts";
@@ -209,6 +210,19 @@ export async function main(
         nowTime,
         flags["pick-history"] ?? false,
         join(directory, "track-record.json"),
+        out,
+      );
+      return 0;
+    }
+
+    if (command === "prices") {
+      await prices(
+        api,
+        config.leagueId,
+        source,
+        valueFormat,
+        nowTime,
+        join(directory, "league-prices.json"),
         out,
       );
       return 0;

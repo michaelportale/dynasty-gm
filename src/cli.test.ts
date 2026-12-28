@@ -21,6 +21,7 @@ import {
   trackRecordScope,
   type TrackRecordSummary,
 } from "./analysis/track-record.ts";
+import { loadLeaguePrices } from "./analysis/league-price.ts";
 import { CliError, main, parseAssets } from "./cli.ts";
 import type { AnswerEnvelope } from "./analysis/trade-answer.ts";
 import { trackRecordTable } from "./commands/backtest.ts";
@@ -715,6 +716,79 @@ describe("backtest", () => {
   });
 });
 
+describe("prices", () => {
+  // Every trade is Alpha (RB, 5,000 then) for Bravo (WR, 6,000 then), a day
+  // apart and in the same direction, so none is an undo. The even price is
+  // the same in each, which is as clear a premium as a league can show.
+  const paid = (count: number) =>
+    fakeFetch({
+      ...routes(),
+      [`${SLEEPER}/transactions/3`]: Array.from({ length: count }, (_, n) => ({
+        type: "trade",
+        status: "complete",
+        transaction_id: String(9000000000000000001n + BigInt(n)),
+        status_updated: Date.UTC(2025, 5, 1 + n),
+        roster_ids: [6, 2],
+        adds: { "101": 6, "102": 2 },
+        drops: { "101": 2, "102": 6 },
+        draft_picks: [],
+        waiver_budget: [],
+      })),
+    });
+  const expected = { scope: trackRecordScope(LEAGUE), format: "1qb" as const };
+  const now = new Date("2026-11-19T12:00:00Z");
+
+  it("prints a pass first, then each price, and saves it privately", async () => {
+    const { dir, env } = workspace();
+    const { code, text } = await run(["prices"], { env, fetch: paid(100) });
+    assert.equal(code, 0, text);
+    assert.match(text, /^League price test: PASS\./);
+    assert.match(text, /^ {2}RB +1\.\d\d +1\.\d\d to 1\.\d\d +100$/m);
+    assert.match(text, /^ {2}QB +1\.00 +under 30 trades +0$/m);
+    assert.doesNotMatch(text, /not used/i);
+    assert.match(text, /private/i);
+    assert.match(text, /never moves the verdict/);
+    assert.ok(text.endsWith(ATTRIBUTION));
+    const path = join(dir, "league-prices.json");
+    const loaded = loadLeaguePrices(path, expected, now);
+    assert.ok(loaded.status === "ok" && loaded.prices.passed);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    const saved = readFileSync(path, "utf8");
+    assert.equal(saved.includes(LEAGUE), false);
+    assert.equal(saved.includes(USER), false);
+  });
+
+  it("says a failure is not proof of no premium, and does not use the factors", async () => {
+    const { dir, env } = workspace();
+    const { code, text } = await run(["prices"], { env, fetch: paid(40) });
+    assert.equal(code, 0, text);
+    assert.match(text, /^League price test: FAIL\. .*not shown/);
+    assert.match(text, /does not mean/);
+    assert.match(text, /12 held-out trades; at least 30 are needed/);
+    assert.match(text, /^Factors \(not used\)/m);
+    const loaded = loadLeaguePrices(
+      join(dir, "league-prices.json"),
+      expected,
+      now,
+    );
+    assert.ok(loaded.status === "ok" && !loaded.prices.passed);
+  });
+
+  it("finishes the report when the prices cannot be saved", async () => {
+    const { dir, env } = workspace();
+    mkdirSync(join(dir, "league-prices.json"));
+    const { code, text } = await run(["prices"], { env });
+    assert.equal(code, 0);
+    assert.match(
+      text,
+      /^Could not save the league prices to the local data folder \(E[A-Z]+\)\./m,
+    );
+    assert.doesNotMatch(text, /Saved the league prices/);
+    assert.equal(text.includes(dir), false);
+    assert.ok(text.endsWith(ATTRIBUTION));
+  });
+});
+
 describe("main", () => {
   it("prints usage with no command and fails on an unknown one", async () => {
     assert.match((await run([])).text, /^Usage:/);
@@ -1223,6 +1297,7 @@ it("rejects incompatible flags before reading sources or writing a decision", as
   for (const args of [
     ["evaluate", "--offers", "--give", "Bravo Catcher"],
     ["backtest", "--record", "42"],
+    ["prices", "--pick-history"],
     ["review", "--days", "0"],
     ["evaluate", "--offers", "--record", "42", "--decision", "accept"],
   ]) {
@@ -2077,6 +2152,7 @@ describe("evaluate --json", () => {
       [["review"], /Incompatible options/],
       [["recon"], /Incompatible options/],
       [["backtest"], /Incompatible options/],
+      [["prices"], /Incompatible options/],
       [["nonsense"], /Unknown command/],
     ] as const) {
       const { code, text } = await run([...args, "--json"]);
