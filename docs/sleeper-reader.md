@@ -123,7 +123,14 @@ for a different league, user or roster blocks publication and evaluation.
 - `snapshot-*.json`: individual successful observations with unique names.
 - `.lock`: serializes concurrent snapshot writes.
 
-A busy writer causes a prompt retryable failure instead of an indefinite wait.
+The reader selects the fields once for each new report. It validates the
+previous file separately, then publishes history and latest under one lock.
+Each file replacement is atomic. If replacing latest fails, the prior latest
+remains and a new history file may already exist. A busy writer fails
+promptly and can be retried. Text and `--json` use that command's published
+report even if another writer immediately refreshes latest. Labels are
+limited to 150 characters after filtering control characters. An alias
+left blank by filtering or clipping displays as `Unknown manager`.
 
 New proposal IDs must be strings of 1 to 24 ASCII digits. Keep every digit,
 including leading zeros. The [public transaction examples](https://docs.sleeper.com/#get-transactions)

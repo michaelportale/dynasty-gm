@@ -84,6 +84,59 @@ class CliTests(ReaderCliCase):
         self.assertEqual(code, 0, errors)
         self.assertEqual(json.loads(output), json.loads((self.directory / "latest.json").read_text()))
 
+    def test_filtered_aliases_match_the_published_json_and_text(self):
+        for alias, expected in [("\x01\u200b", "Unknown manager"), ("   ", "Unknown manager"),
+                                (" " * 150 + "tail", "Unknown manager"), ("a" * 151, "a" * 150)]:
+            with self.subTest(alias=alias), patch.dict("sleeper_local.offers.MANAGER_NAMES", {"manager_a": alias}):
+                code, output, errors, _ = self.invoke(["offers", "--json"], Routes([ALPHA_OFFER]))
+                self.assertEqual(code, 0, errors)
+                latest = (self.directory / "latest.json").read_text()
+                self.assertEqual(output, latest)
+                self.assertEqual(json.loads(output)["offers"][0]["partner"], expected)
+                code, text, errors, _ = self.invoke(["offers"], Routes([ALPHA_OFFER]))
+                self.assertEqual(code, 0, errors)
+                self.assertIn(f"[INCOMING] {expected} - ", text)
+
+    def test_blank_alias_is_replaced_before_composing_a_pick_label(self):
+        with patch.dict("sleeper_local.offers.MANAGER_NAMES", {"manager_e": "\x01"}):
+            code, output, errors, _ = self.invoke(["offers", "--json"], Routes([ALPHA_OFFER]))
+        self.assertEqual(code, 0, errors)
+        received = json.loads(output)["offers"][0]["receives"]
+        self.assertEqual(received[-1]["label"], "Unknown manager's 2027 round 1")
+
+    def test_publication_selects_fields_for_both_disk_and_cli(self):
+        normalize = self.module.normalize_offers
+
+        def with_unexpected_fields(*args):
+            report = normalize(*args)
+            report["ignored"] = "omit-this-marker"
+            offer = report["offers"][0]
+            offer["ignored"] = "omit-this-marker"
+            offer["sends"][0]["ignored"] = "omit-this-marker"
+            return report
+
+        with patch.object(self.module, "normalize_offers", side_effect=with_unexpected_fields):
+            code, output, errors, _ = self.invoke(["offers", "--json"])
+        self.assertEqual(code, 0, errors)
+        self.assertNotIn("omit-this-marker", output + errors)
+        self.assertEqual(output, (self.directory / "latest.json").read_text())
+        self.assertEqual(output, next(self.directory.glob("snapshot-*.json")).read_text())
+
+    def test_cli_reports_its_own_publication_when_latest_is_replaced_after_unlock(self):
+        publish = self.module.publish_snapshot
+
+        def publish_then_refresh(report, directory):
+            first = publish(report, directory)
+            publish(dict(report, offers=[]), directory)
+            return first
+
+        with patch.object(self.module, "publish_snapshot", side_effect=publish_then_refresh):
+            code, output, errors, _ = self.invoke(["offers", "--json"], Routes([ALPHA_OFFER]))
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(json.loads((self.directory / "latest.json").read_text())["offers"], [])
+        self.assertEqual(len(json.loads(output)["offers"]), 1)
+        self.assertIn(output, [p.read_text() for p in self.directory.glob("snapshot-*.json")])
+
     def test_failed_read_preserves_snapshot_and_outputs_no_secret(self):
         self.invoke(["offers"])
         before = (self.directory / "latest.json").read_bytes()

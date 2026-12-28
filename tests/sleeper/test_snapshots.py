@@ -2,6 +2,7 @@ import copy
 import fcntl
 import importlib
 import json
+import multiprocessing
 import stat
 import sys
 import tempfile
@@ -12,6 +13,22 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from fixtures import AS_OF, CMC, PICKS, PLAYERS, BRAVO_OFFER, ROSTERS, USERS, ALPHA_OFFER
 from sleeper_local.offers import normalize_offers
+
+
+def publish_with_pause(report, directory, ready, resume):
+    """Hold the real writer lock between history and latest replacement."""
+    from sleeper_local import snapshots
+    write = snapshots._atomic_json
+
+    def pause_before_latest(path, selected):
+        if path.name == "latest.json":
+            ready.set()
+            if not resume.wait(10):
+                raise TimeoutError("Timed out waiting for competing writer")
+        write(path, selected)
+
+    with patch.object(snapshots, "_atomic_json", side_effect=pause_before_latest):
+        snapshots.save_snapshot(report, directory)
 
 
 class SnapshotTests(unittest.TestCase):
@@ -97,6 +114,47 @@ class SnapshotTests(unittest.TestCase):
                 self.module.save_snapshot(self.report, self.directory)
         self.assertNotIn("synthetic-secret", str(error.exception))
         self.assertEqual((self.directory / "latest.json").read_bytes(), prior)
+        self.assertEqual(list(self.directory.glob(".pending-*")), [])
+        self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 2)
+
+    def test_failed_history_flush_or_replace_leaves_no_pending_files(self):
+        self.module.save_snapshot(self.report, self.directory)
+        prior = (self.directory / "latest.json").read_bytes()
+        for operation in ("fsync", "replace"):
+            with self.subTest(operation=operation), patch.object(self.module.os, operation, side_effect=OSError):
+                with self.assertRaises(self.module.ReaderError):
+                    self.module.save_snapshot(self.report, self.directory)
+            self.assertEqual((self.directory / "latest.json").read_bytes(), prior)
+            self.assertEqual(list(self.directory.glob(".pending-*")), [])
+            self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 1)
+
+    def test_competing_writer_cannot_interleave_publication_and_can_retry(self):
+        self.module.save_snapshot(self.report, self.directory)
+        latest = self.directory / "latest.json"
+        prior = latest.read_bytes()
+        ctx = multiprocessing.get_context("spawn")
+        ready, resume = ctx.Event(), ctx.Event()
+        changed = dict(self.report, offers=[])
+        writer = ctx.Process(target=publish_with_pause, args=(changed, self.directory, ready, resume))
+        writer.start()
+        try:
+            self.assertTrue(ready.wait(10))
+            with self.assertRaises(self.module.ReaderError):
+                self.module.save_snapshot(self.report, self.directory)
+            self.assertEqual(latest.read_bytes(), prior)
+            self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 2)
+        finally:
+            resume.set()
+            writer.join(10)
+            if writer.is_alive():
+                writer.terminate()
+                writer.join()
+        self.assertEqual(writer.exitcode, 0)
+        self.assertEqual(json.loads(latest.read_text())["offers"], [])
+        retried = self.module.save_snapshot(self.report, self.directory)
+        self.assertEqual(len(retried["new"]), 3)
+        self.assertEqual(len(list(self.directory.glob("snapshot-*.json"))), 3)
+        self.assertEqual(list(self.directory.glob(".pending-*")), [])
 
     def test_symlinked_storage_refused(self):
         target = Path(self.temporary.name) / "elsewhere"

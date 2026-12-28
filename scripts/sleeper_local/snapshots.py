@@ -148,7 +148,8 @@ def _atomic_json(path, report):
             os.unlink(temporary)
 
 
-def save_snapshot(report, directory):
+def publish_snapshot(report, directory):
+    """Return this writer's selected report, even if another writer subsequently replaces latest."""
     selected = sanitize_report(report)
     directory = Path(directory).absolute()
     try:
@@ -162,12 +163,16 @@ def save_snapshot(report, directory):
             previous = _latest(directory / "latest.json")
             if previous and previous["myRosterId"] != selected["myRosterId"]:
                 raise ReaderError("The stored roster identity differs; the prior snapshot was not overwritten.")
-            changes = proposal_diff(selected, previous)
-            selected["changes"] = changes
+            selected["changes"] = proposal_diff(selected, previous)
             stamp = selected["retrievedAt"].replace(":", "")
             history = directory / f"snapshot-{stamp}-{uuid.uuid4().hex}.json"
             _atomic_json(history, selected)
             _atomic_json(directory / "latest.json", selected)
-            return changes
+            return selected
     except (OSError, ValueError, UnicodeError):
         raise ReaderError("Could not save the private snapshot; the previous latest snapshot was preserved.") from None
+
+
+def save_snapshot(report, directory):
+    """Preserve the changes-only return value for existing callers."""
+    return publish_snapshot(report, directory)["changes"]

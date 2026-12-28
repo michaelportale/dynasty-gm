@@ -11,9 +11,10 @@ class ReaderError(Exception):
 
 
 def safe_name(value, fallback):
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str):
         return fallback
-    return "".join(c for c in value if not unicodedata.category(c).startswith("C"))[:150]
+    cleaned = "".join(c for c in value if not unicodedata.category(c).startswith("C"))[:150]
+    return cleaned if cleaned.strip() else fallback
 
 
 def positive_int(value):
@@ -56,7 +57,8 @@ def normalize_offers(trades, players, rosters, users, traded_picks, my_roster_id
         if not isinstance(user, dict) or not isinstance(user.get("user_id"), str):
             raise ReaderError("Sleeper returned invalid manager data.")
         username = safe_name(user.get("display_name"), "Unknown manager")
-        names[user["user_id"]] = MANAGER_NAMES.get(username.lower(), username)
+        alias = MANAGER_NAMES.get(username.lower())
+        names[user["user_id"]] = username if alias is None else safe_name(alias, "Unknown manager")
     roster_names = {}
     if not isinstance(rosters, list):
         raise ReaderError("Sleeper returned invalid roster data.")

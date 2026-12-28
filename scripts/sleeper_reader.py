@@ -9,7 +9,7 @@ import sys
 from sleeper_local.client import Keychain, LIMIT, SleeperClient, token_hint
 from sleeper_local import config
 from sleeper_local.offers import USER_ID, ReaderError, normalize_offers, resolve_roster
-from sleeper_local.snapshots import sanitize_report, save_snapshot
+from sleeper_local.snapshots import publish_snapshot
 
 SNAPSHOT_DIRECTORY = config.CONFIG_PATH.parent / "sleeper"
 
@@ -20,8 +20,9 @@ class SafeParser(argparse.ArgumentParser):
         self.exit(2, "Unsupported command or options. Use --help; never pass a session token as an argument.\n")
 
 
-def render_report(report, changes):
+def render_report(report):
     offers = report["offers"]
+    changes = report["changes"]
     incoming = sum(o["direction"] == "incoming" for o in offers)
     outgoing = sum(o["direction"] == "outgoing" for o in offers)
     waiting = sum(o["direction"] == "awaiting_execution" for o in offers)
@@ -87,13 +88,11 @@ def _run(args):
     if len(trades) >= LIMIT:
         report["possiblyTruncated"] = True
         report["warnings"].append("The query limit was reached; the offer list may be truncated.")
-    report = sanitize_report(report)
-    changes = save_snapshot(report, SNAPSHOT_DIRECTORY)
-    report["changes"] = changes
+    report = publish_snapshot(report, SNAPSHOT_DIRECTORY)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
-        print(render_report(report, changes))
+        print(render_report(report))
         print(f"\nSaved privately: {SNAPSHOT_DIRECTORY / 'latest.json'}")
     return 0
 

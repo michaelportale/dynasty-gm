@@ -103,6 +103,16 @@ class OfferTests(unittest.TestCase):
         with self.assertRaises(self.module.ReaderError):
             self.report([trade])
 
+    def test_name_fallback_applies_after_control_filtering_and_clipping(self):
+        for value, expected in [
+            ("\x00\u200b", "Unknown"), (" \t ", "Unknown"), (" " * 150 + "X", "Unknown"),
+            ("A\x00B\u200b", "AB"), ("🏈" * 151, "🏈" * 150),
+        ]:
+            with self.subTest(value=value):
+                name = self.module.safe_name(value, "Unknown")
+                self.assertEqual(name, expected)
+                self.assertEqual(self.module.safe_name(name, "Unknown"), name)
+
     def test_unknown_players_are_visible_not_dropped(self):
         offer = self.report([CMC], players={})["offers"][0]
         self.assertIn("4034", offer["receives"][0]["label"])
