@@ -37,6 +37,7 @@ docs/*
 !docs/ARCHITECTURE.md
 !docs/CHANGELOG.md
 !docs/sleeper-reader.md
+!docs/agent-guide.md
 !docs/adr/
 !docs/product/
 !docs/plans/

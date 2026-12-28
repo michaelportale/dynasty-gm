@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-28 - Add the agent guide for trade answers
+- Why: an agent with no knowledge of this repository has to run the evaluator and repeat its answer without adding facts.
+- `docs/agent-guide.md` covers the commands, the document's fields, the reply order, recording a decision and what stays private.
+- `AGENTS.md` points to it, and the README's status and next steps mention it. The `.gitignore` docs allowlist names it.
+
 ## 2026-12-28 - Tighten what an agent can misread
 - Why: an agent repeats `evaluate --json` as fact, and a few outputs could be read as saying more than was known.
 - A requested decision is now saved after every offer is evaluated, so an error cannot be reported for a record that exists. Text output and line order are unchanged.

@@ -336,6 +336,9 @@ with `npm run backtest`.
 
 ## Next
 
+- Use the agent guide on every offer received or considered through the 2027
+  rookie draft. Version one passes if it states no wrong facts and I would
+  still choose to use it.
 - Set the 7% and 20% thresholds on one part of the history and test them on
   the rest. They are untuned today.
 - Judge outcomes by fantasy points scored, not only by later market value.
@@ -360,6 +363,10 @@ with `npm run backtest`.
   only runtime dependency). These commands run without Python or a Sleeper
   session. The offer inbox reads the last saved snapshot. Manual trades and
   backtests need no reader setup.
+- **Answers for an agent.** `evaluate --json` returns ownership, market value,
+  this league's price, weekly points and caveats as one document, and can
+  record the manager's decision. [The agent guide](docs/agent-guide.md) says
+  how to read and repeat it.
 - Both test suites use synthetic data, fake HTTP and isolated storage. No
   test touches the network or the real Keychain.
 
