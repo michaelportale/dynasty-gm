@@ -38,7 +38,7 @@ import {
   type SleeperLeague,
 } from "./sleeper/public.ts";
 import { ValueDataError } from "./values/csv.ts";
-import { ATTRIBUTION, type ValueFormat } from "./values/dynastyprocess.ts";
+import { ATTRIBUTION, formatForLineup } from "./values/dynastyprocess.ts";
 import { ValueSource } from "./values/source.ts";
 export interface CliDeps {
   readonly fetch?: Fetch;
@@ -190,10 +190,7 @@ export async function main(
       return 0;
     }
     const league = await api.league(config.leagueId);
-    const quarterbacks = league.roster_positions.filter(
-      (slot) => slot === "QB" || slot === "SUPER_FLEX",
-    ).length;
-    const valueFormat: ValueFormat = quarterbacks > 1 ? "2qb" : "1qb";
+    const valueFormat = formatForLineup(league.roster_positions);
     const latest = await source.asOf(nowTime);
     if (latest === undefined) {
       throw new CliError("The value source has no published snapshots.");

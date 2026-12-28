@@ -12,6 +12,14 @@ export const ATTRIBUTION =
 /** "1qb" for single-quarterback leagues, "2qb" for superflex and 2QB. */
 export type ValueFormat = "1qb" | "2qb";
 
+/** The format a league's lineup slots call for, from Sleeper `roster_positions`. */
+export function formatForLineup(slots: readonly string[]): ValueFormat {
+  const quarterbacks = slots.filter(
+    (slot) => slot === "QB" || slot === "SUPER_FLEX",
+  ).length;
+  return quarterbacks > 1 ? "2qb" : "1qb";
+}
+
 export interface PlayerValue {
   readonly name: string;
   readonly position: string;

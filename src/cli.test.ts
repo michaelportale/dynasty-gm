@@ -774,6 +774,73 @@ describe("prices", () => {
     assert.ok(loaded.status === "ok" && !loaded.prices.passed);
   });
 
+  it("leaves out seasons played in another format and says how many trades", async () => {
+    const earlier = "100000000000000002";
+    const base = `https://api.sleeper.app/v1/league/${earlier}`;
+    const withPast = (slots: string[]) => {
+      const all = routes();
+      const row = (n: number) => ({
+        type: "trade",
+        status: "complete",
+        transaction_id: String(9100000000000000001n + BigInt(n)),
+        status_updated: Date.UTC(2025, 5, 1 + n),
+        roster_ids: [6, 2],
+        adds: { "101": 6, "102": 2 },
+        drops: { "101": 2, "102": 6 },
+        draft_picks: [],
+        waiver_budget: [],
+      });
+      return fakeFetch({
+        ...all,
+        [SLEEPER]: { ...all[SLEEPER], previous_league_id: earlier },
+        [base]: {
+          ...all[SLEEPER],
+          league_id: earlier,
+          season: "2025",
+          roster_positions: slots,
+        },
+        ...Object.fromEntries(
+          Array.from({ length: 18 }, (_, week) => [
+            `${base}/transactions/${String(week + 1)}`,
+            week === 0 ? [row(0), row(1), row(2)] : [],
+          ]),
+        ),
+        [`${base}/drafts`]: [],
+      });
+    };
+    // One current trade, and three from the season before.
+    for (const [slots, removed] of [
+      [["QB", "SUPER_FLEX", "RB"], 3],
+      [["QB", "QB", "RB"], 3],
+      [[], 3],
+      [["QB", "RB", "WR", "WR"], 0],
+    ] as const) {
+      const { code, text } = await run(["prices"], {
+        fetch: withPast([...slots]),
+      });
+      assert.equal(code, 0, text);
+      assert.match(
+        text,
+        new RegExp(
+          `^Trades: ${String(4 - removed)} in the sample of 4 completed,`,
+          "m",
+        ),
+      );
+      assert.match(
+        text,
+        new RegExp(
+          `^Left out: ${String(removed)} from seasons in another lineup format or with no readable lineup`,
+          "m",
+        ),
+      );
+    }
+    // The backtest still scores every season.
+    const back = await run(["backtest"], {
+      fetch: withPast(["QB", "SUPER_FLEX"]),
+    });
+    assert.match(back.text, /Scored: 4 two-team trades/);
+  });
+
   it("finishes the report when the prices cannot be saved", async () => {
     const { dir, env } = workspace();
     mkdirSync(join(dir, "league-prices.json"));
@@ -782,6 +849,10 @@ describe("prices", () => {
     assert.match(
       text,
       /^Could not save the league prices to the local data folder \(E[A-Z]+\)\./m,
+    );
+    assert.match(
+      text,
+      /Any earlier saved result remains in place and may still be used\./,
     );
     assert.doesNotMatch(text, /Saved the league prices/);
     assert.equal(text.includes(dir), false);

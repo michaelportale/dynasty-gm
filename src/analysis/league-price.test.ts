@@ -22,6 +22,7 @@ import {
   fitFactors,
   loadLeaguePrices,
   priceRows,
+  priceSample,
   saveLeaguePrices,
   studyPrices,
   testPrices,
@@ -264,6 +265,28 @@ describe("studyPrices", () => {
     const { improvement } = testPrices(replaced);
     assert.ok(Math.abs(improvement.mean - (gap(ones) - gap(factors))) < 1e-9);
   });
+
+  it("never counts held-out trades toward a thin category in the test", () => {
+    // R3 is in 29 of the 140 trades fitted and in all 60 held out.
+    const training = rbForOthersLeague(4, 200, 1.3)
+      .slice(0, 140)
+      .map((row, i) => (i < 29 ? { ...row, a: { ...row.a, R3: 900 } } : row));
+    const heldOut = Array.from({ length: 60 }, (_, i) => ({
+      at: at(140 + i),
+      a: { RB: 3000, R3: 1500 },
+      b: { WR: 2000, R2: 500 },
+    }));
+    const factors = fitFactors(training);
+    assert.equal(factors.R3, 1);
+    const market = Math.abs(Math.log(4500 / 2500));
+    const gap = Math.abs(
+      Math.log(
+        (3000 * factors.RB + 1500) / (2000 * factors.WR + 500 * factors.R2),
+      ),
+    );
+    const { improvement } = testPrices([...training, ...heldOut]);
+    assert.ok(Math.abs(improvement.mean - (market - gap)) < 1e-9);
+  });
 });
 
 const player = (playerId: string): Asset => ({ kind: "player", playerId });
@@ -307,6 +330,7 @@ const rowsFor = (trades: readonly HistoricalTrade[]) =>
     valuesAt: (time) =>
       Promise.resolve(time < "2025-01-01" ? undefined : values),
     pickTier: () => undefined,
+    sameFormat: () => true,
   });
 
 describe("priceRows", () => {
@@ -335,9 +359,98 @@ describe("priceRows", () => {
       trades: [settled],
       valuesAt: () => Promise.resolve(values),
       pickTier: () => "early",
+      sameFormat: () => true,
     });
     assert.equal(row?.a.R1, values.settledPick(2027, 1, "early")?.value);
     assert.notEqual(row?.a.R1, values.pick(2027, 1)?.value);
+  });
+
+  it("prices a settled pick at the league's own slots, not the source's grid", async () => {
+    // The source lists 12 slots. In a league of 4 the early third is one slot.
+    const settled = traded(
+      swap.trade.completedAt,
+      [pick(2026, 1)],
+      [player("102")],
+    );
+    const [row] = await priceRows({
+      trades: [settled],
+      valuesAt: () => Promise.resolve(values),
+      pickTier: () => "early",
+      leagueSize: () => 4,
+      sameFormat: () => true,
+    });
+    assert.equal(row?.a.R1, values.pickSlot(2026, 1, 1, 4)?.value);
+    assert.notEqual(row?.a.R1, values.settledPick(2026, 1, "early")?.value);
+  });
+
+  it("counts a repeated transaction once, before matching reversals", async () => {
+    const repeat = structuredClone(swap);
+    const undone = traded(
+      "2026-01-11T00:00:00.000Z",
+      [player("101")],
+      [player("102"), pick(2028, 2)],
+    );
+    assert.equal((await rowsFor([swap, repeat])).length, 1);
+    assert.deepEqual(await rowsFor([swap, repeat, undone]), []);
+    // A repeated undo must not cancel a later deal for the same assets.
+    const again = {
+      ...swap,
+      trade: {
+        ...swap.trade,
+        id: "another deal",
+        completedAt: "2026-01-11T06:00:00.000Z",
+      },
+    };
+    assert.deepEqual(
+      (await rowsFor([swap, undone, structuredClone(undone), again])).map(
+        (row) => row.at,
+      ),
+      [again.trade.completedAt],
+    );
+    const sample = await priceSample({
+      trades: [swap, repeat, undone],
+      valuesAt: () => Promise.resolve(values),
+      pickTier: () => undefined,
+      sameFormat: () => true,
+    });
+    assert.equal(sample.skipped.duplicate, 1);
+    assert.equal(sample.skipped.reversed, 2);
+  });
+
+  it("leaves out seasons in another format and counts every exclusion once", async () => {
+    const time = "2026-02-01T00:00:00.000Z";
+    const other = traded(time, [player("102")], [player("101")]);
+    const faab = traded(
+      "2026-02-02T00:00:00.000Z",
+      [player("102")],
+      [player("101")],
+      { hasFaab: true },
+    );
+    const kicker = traded(
+      "2026-02-03T00:00:00.000Z",
+      [player("201")],
+      [player("101")],
+    );
+    const { rows, skipped } = await priceSample({
+      trades: [swap, other, faab, kicker],
+      valuesAt: () => Promise.resolve(values),
+      pickTier: () => undefined,
+      sameFormat: (trade) => trade.completedAt !== time,
+    });
+    assert.deepEqual(
+      rows.map((row) => row.at),
+      [swap.trade.completedAt],
+    );
+    assert.deepEqual(skipped, {
+      duplicate: 0,
+      other_format: 1,
+      reversed: 0,
+      multi_team: 0,
+      faab: 1,
+      no_values: 0,
+      unpriced: 1,
+      little_value: 0,
+    });
   });
 
   it("relies on scores that keep the order the assets were sent in", () => {
@@ -419,7 +532,11 @@ describe("priceRows", () => {
     // A repeat of the trade after the undo stands.
     const again = {
       ...swap,
-      trade: { ...swap.trade, completedAt: "2026-01-11T13:00:00.000Z" },
+      trade: {
+        ...swap.trade,
+        id: "another deal",
+        completedAt: "2026-01-11T13:00:00.000Z",
+      },
     };
     assert.equal((await rowsFor([swap, undone, again])).length, 1);
     // An undo of a FAAB trade is still an undo.
@@ -432,7 +549,11 @@ describe("priceRows", () => {
       traded("2026-01-11T00:00:00.000Z", [player("101")], [player("102")]),
       {
         ...swap,
-        trade: { ...swap.trade, completedAt: "2026-01-11T00:00:00.000Z" },
+        trade: {
+          ...swap.trade,
+          id: "another deal",
+          completedAt: "2026-01-11T00:00:00.000Z",
+        },
       },
     ]) {
       assert.equal((await rowsFor([swap, other])).length, 2);

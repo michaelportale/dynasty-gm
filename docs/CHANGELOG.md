@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-28 - Leave other formats and repeated records out of the league price
+- Why: a season played in 1QB prices quarterbacks differently from a superflex one, and a repeated trade record could survive its own undo.
+- `npm run prices` now reads each season's format from its own lineup slots, leaves out seasons that differ, and counts each transaction once. It prints how many completed trades were left out and why.
+- A failed save now says that an earlier saved result remains and may still be used. The pass rule and the backtest are unchanged.
+
 ## 2026-12-28 - Test whether the league pays differently from the market
 - Why: an offer can look fair at market value while the league pays more or less for a position or a pick round.
 - `npm run prices` fits one factor per category on the oldest 70% of completed trades and tests it on the rest. [ADR 0005](adr/0005-league-price-rule.md) fixed the rule before any real run.

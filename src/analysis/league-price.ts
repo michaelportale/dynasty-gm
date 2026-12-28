@@ -12,7 +12,12 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 
-import type { Asset, AssetTransfer, DraftPickAsset } from "../domain/types.ts";
+import type {
+  Asset,
+  AssetTransfer,
+  DraftPickAsset,
+  Trade,
+} from "../domain/types.ts";
 import type { HistoricalTrade } from "../sleeper/history.ts";
 import type { ValueFormat, ValueTable } from "../values/dynastyprocess.ts";
 import { MIN_TOTAL_VALUE, type BacktestInput } from "./backtest.ts";
@@ -147,18 +152,60 @@ function sideValues(
   return side;
 }
 
+/** Why a completed trade is not in the sample; the first that applies. */
+export type SkipReason =
+  | "duplicate"
+  | "other_format"
+  | "reversed"
+  | "multi_team"
+  | "faab"
+  | "no_values"
+  | "unpriced"
+  | "little_value";
+
+export type PriceInput = Pick<
+  BacktestInput,
+  "trades" | "valuesAt" | "pickTier" | "leagueSize"
+> & {
+  /** Whether the trade's season used the format its values are read in. */
+  readonly sameFormat: (trade: Trade) => boolean;
+};
+
 /** League history as study rows, after every sample rule in ADR 0005. */
-export async function priceRows(
-  input: Pick<BacktestInput, "trades" | "valuesAt" | "pickTier" | "leagueSize">,
-): Promise<PriceRow[]> {
-  const reversed = reversedTrades(input.trades);
-  const rows: PriceRow[] = [];
+export async function priceSample(input: PriceInput): Promise<{
+  readonly rows: PriceRow[];
+  readonly skipped: Readonly<Record<SkipReason, number>>;
+}> {
+  const skipped: Record<SkipReason, number> = {
+    duplicate: 0,
+    other_format: 0,
+    reversed: 0,
+    multi_team: 0,
+    faab: 0,
+    no_values: 0,
+    unpriced: 0,
+    little_value: 0,
+  };
+  // Before reversals: an undo cancels one record, so a repeat would survive it.
+  const byId = new Map<string, HistoricalTrade>();
   for (const historical of input.trades) {
+    if (byId.has(historical.trade.id)) skipped.duplicate++;
+    else byId.set(historical.trade.id, historical);
+  }
+  const trades = [...byId.values()];
+  const reversed = reversedTrades(trades);
+
+  const rowOrReason = async (
+    historical: HistoricalTrade,
+  ): Promise<PriceRow | SkipReason> => {
     const { trade, hasFaab } = historical;
     const [first, second, ...others] = trade.sides;
-    if (others.length > 0 || hasFaab || reversed.has(historical)) continue;
+    if (!input.sameFormat(trade)) return "other_format";
+    if (reversed.has(historical)) return "reversed";
+    if (others.length > 0) return "multi_team";
+    if (hasFaab) return "faab";
     const values = await input.valuesAt(trade.completedAt);
-    if (values === undefined) continue;
+    if (values === undefined) return "no_values";
     const size = input.leagueSize?.(trade);
     const score = scoreTrade(trade, {
       values,
@@ -167,18 +214,30 @@ export async function priceRows(
       pickTier: (pick: DraftPickAsset) => input.pickTier(trade, pick),
       ...(size !== undefined && { leagueSize: size }),
     });
+    // `gives` and `gets` follow the order of `sends`; a test pins that.
+    const a = sideValues(first.sends, score.gives, values);
+    const b = sideValues(second.sends, score.gets, values);
+    if (!a || !b) return "unpriced";
     if (
       score.marketGive <= 0 ||
       score.marketGet <= 0 ||
       score.marketGive + score.marketGet < MIN_TOTAL_VALUE
     )
-      continue;
-    // `gives` and `gets` follow the order of `sends`; a test pins that.
-    const a = sideValues(first.sends, score.gives, values);
-    const b = sideValues(second.sends, score.gets, values);
-    if (a && b) rows.push({ at: trade.completedAt, a, b });
+      return "little_value";
+    return { at: trade.completedAt, a, b };
+  };
+
+  const rows: PriceRow[] = [];
+  for (const historical of trades) {
+    const result = await rowOrReason(historical);
+    if (typeof result === "string") skipped[result]++;
+    else rows.push(result);
   }
-  return rows;
+  return { rows, skipped };
+}
+
+export async function priceRows(input: PriceInput): Promise<PriceRow[]> {
+  return (await priceSample(input)).rows;
 }
 
 type Factors = Record<Category, number>;
