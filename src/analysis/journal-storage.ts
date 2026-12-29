@@ -129,12 +129,18 @@ export function entries(folder: string): string[] {
     throw new Error("Unexpected file in journal scope.");
   return names;
 }
-/** True when the journal root is missing or has no folders. Throws on unsafe permissions. */
+/** True when the journal root is missing or has no folders. Throws on unsafe permissions and links. */
 export function journalIsEmpty(override: string | undefined): boolean {
   const root = journalRoot(override, false);
   return (
     !root ||
-    !listed(root).some((name) => lstatSync(join(root, name)).isDirectory())
+    !listed(root).some((name) => {
+      const stat = lstatSync(join(root, name));
+      // Reading that scope would refuse it, so it must not pass for empty.
+      if (stat.isSymbolicLink())
+        throw new Error("Journal path contains a symbolic link.");
+      return stat.isDirectory();
+    })
   );
 }
 export function readEntry(path: string): unknown {

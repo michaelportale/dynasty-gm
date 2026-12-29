@@ -130,10 +130,15 @@ function talkFolder(
   const scoped = z.object(scopeShape).parse(scope);
   return journalDirectory(options.directory, hash(["talks", scoped]), create);
 }
-/** The time logged is left out, so the same round saved again is one file. */
+/**
+ * The time logged is left out, so the same round saved again with the same
+ * sequence is one file. With a later sequence it is a new round.
+ */
 function identity(record: StoredRecord): string {
   return hash({ ...record, loggedAt: undefined });
 }
+/** Refusals about the file itself. Any other system error may pass. */
+const UNSAFE = ["EACCES", "EPERM", "ELOOP"];
 /** Undefined when anything about the file does not fit. */
 function read(
   folder: string,
@@ -151,7 +156,15 @@ function read(
     )
       return undefined;
     return { ...record, id: name.slice(0, -".json".length) };
-  } catch {
+  } catch (e) {
+    // The disk or the process failed, which says nothing about this file.
+    if (
+      e instanceof Error &&
+      "code" in e &&
+      typeof e.code === "string" &&
+      !UNSAFE.includes(e.code)
+    )
+      throw e;
     // Parse errors quote the file, so none of them may travel further.
     return undefined;
   }

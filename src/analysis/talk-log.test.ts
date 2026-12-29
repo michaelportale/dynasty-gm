@@ -15,8 +15,11 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import type { Trade } from "../domain/types.ts";
+import { SHA_NEW, table } from "../testing/fixtures.ts";
 import { journalIsEmpty } from "./journal-storage.ts";
-import { readDecisions } from "./journal.ts";
+import { scoreTrade } from "./evaluator.ts";
+import { readDecisions, saveDecision } from "./journal.ts";
 import {
   readTalkLog,
   saveTalkEntry,
@@ -300,10 +303,95 @@ test("refuses a symbolic link and a shared folder", (t) => {
 test("leaves decisions alone", (t) => {
   const o = sandbox(t);
   const saved = saveTalkEntry(round, o).entry;
+  const path = file(o.directory, saved);
+  const decidedAt = "2026-11-14T12:00:00.000Z";
   const decisions = { ...scope, rosterId: 1 };
-  assert.deepEqual(readDecisions(decisions, o), []);
-  writeFileSync(file(o.directory, saved), "damaged");
-  assert.deepEqual(readDecisions(decisions, o), []);
+  const trade: Trade = {
+    leagueId: scope.leagueId,
+    id: "offer/1",
+    completedAt: decidedAt,
+    sides: [
+      {
+        rosterId: 1,
+        sends: [{ asset: { kind: "player", playerId: "102" }, toRosterId: 2 }],
+      },
+      {
+        rosterId: 2,
+        sends: [{ asset: { kind: "player", playerId: "101" }, toRosterId: 1 }],
+      },
+    ],
+  };
+  const options = { ...o, now: new Date("2026-11-30T00:00:00Z") };
+  saveDecision(
+    decisions,
+    {
+      trade,
+      observedAt: decidedAt,
+      decidedAt,
+      decision: "pass",
+      reason: "Synthetic.",
+      unresolvedFaab: [],
+      market: {
+        snapshot: { sha: SHA_NEW, committedAt: "2026-11-13T12:00:00.000Z" },
+        format: "1qb",
+        asOf: "2026-11-13",
+      },
+      baseline: scoreTrade(trade, {
+        rosterId: 1,
+        evaluationTime: decidedAt,
+        values: table(),
+      }),
+      rosterEvidence: {},
+      offerEvidence: {},
+    },
+    options,
+  );
+  const reasons = () => readDecisions(decisions, options).map((d) => d.reason);
+  assert.deepEqual(reasons(), ["Synthetic."]);
+  writeFileSync(path, "damaged");
+  assert.deepEqual(readTalkLog(scope, o).damaged, [saved.id.slice(0, 8)]);
+  assert.deepEqual(reasons(), ["Synthetic."]);
+});
+
+test("lists damaged files in order", (t) => {
+  const o = sandbox(t);
+  saveTalkEntry(round, o);
+  const names = ["b".repeat(64) + ".json", "a".repeat(64) + ".json", "Z.txt"];
+  for (const name of names)
+    writeFileSync(join(talkFolder(o.directory), name), "damaged");
+  assert.deepEqual(readTalkLog(scope, o).damaged, [
+    "Z.txt",
+    "a".repeat(8),
+    "b".repeat(8),
+  ]);
+});
+
+test("does not report a failed read as damage", (t) => {
+  const o = sandbox(t);
+  saveTalkEntry(round, o);
+  const real = fs.openSync;
+  let code = "EMFILE";
+  const mocked = t.mock.method(
+    fs,
+    "openSync",
+    (...args: Parameters<typeof fs.openSync>) => {
+      if (String(args[0]).endsWith(".json"))
+        throw Object.assign(new Error("Synthetic fault."), { code });
+      return real(...args);
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    for (code of ["EMFILE", "EIO"]) {
+      assert.throws(() => readTalkLog(scope, o), { code });
+      assert.throws(() => saveTalkEntry(round, o), { code });
+    }
+    for (code of ["EACCES", "EPERM", "ELOOP"])
+      assert.equal(readTalkLog(scope, o).damaged.length, 1, code);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("journalIsEmpty", (t) => {
@@ -314,6 +402,15 @@ test("journalIsEmpty", (t) => {
   assert.equal(journalIsEmpty(o.directory), true);
   saveTalkEntry(round, o);
   assert.equal(journalIsEmpty(o.directory), false);
+});
+
+test("a linked folder is refused, not read as empty", (t) => {
+  const o = sandbox(t);
+  mkdirSync(o.directory, { mode: 0o700 });
+  const elsewhere = o.directory + "-elsewhere";
+  mkdirSync(elsewhere, { mode: 0o700 });
+  symlinkSync(elsewhere, join(o.directory, "a".repeat(64)));
+  assert.throws(() => journalIsEmpty(o.directory), /link/i);
 });
 
 test("says a round may have been saved when the directory sync fails", (t) => {
