@@ -6,7 +6,7 @@ This repository evaluates trades in one Sleeper dynasty fantasy football league 
 
 Run `node src/cli.ts review --days 30 --json` and raise anything graded that the manager has not heard yet. It prints one document with a row per decision; `notes` and `detail` carry its caveats. A row is a decision, not proof that the trade happened: the actual outcome is unknown. `cuts` are players who would have been released if the trade were accepted, and `values.give` includes their value. `roster <ID>` or `player:<ID>` means no name was found. A leaguemate name comes from that season's roster list, so it can be a later manager. A `favorable`, `unfavorable` or `even` grade judges the recorded decision by market value, not by points scored. `immature` and `unavailable` rows have no grade. Decisions from earlier seasons are found through Sleeper's link between league IDs, and `season` says which one, or `null` when it could not be read. If `complete` is false, earlier seasons could not be read, so say that some may be missing. A graded row can state an assumption about a draft pick: repeat it. After the championship, use `node src/cli.ts review --until <YYYY-MM-DD> --json` to grade every decision at one date.
 
-Read the manager's private notes for rules, preferences and player research. Look for negotiations in the talk log: when a leaguemate or player comes up, run `node src/cli.ts talks --with "Manager B" --json` or `talks --player "Player A" --json`. Use the notes for negotiations only until the old talks are moved. Take ownership, picks, prices and points only from the answer below, never from older notes.
+Read the manager's private notes for rules, preferences and player research. Look for negotiations in the talk log. Every trade answer brings up the ones that bear on it, in `history`. When a leaguemate or player comes up without a trade to evaluate, run `node src/cli.ts talks --with "Manager B" --json` or `talks --player "Player A" --json`. Use the notes for negotiations only until the old talks are moved. Take ownership, picks, prices and points only from the answer below, never from older notes.
 
 ## When the league moves to a new season
 
@@ -48,6 +48,13 @@ The output is one JSON document. `{"version":1,"error":"..."}` means there is no
     - `generic`: the test did not show that this league pays differently. That does not mean it pays the same.
     - `unavailable`: see `reason`.
   - `weeklyPoints.status` is `ok` (`season`, `before`, `after`, `change`, `leftOut`) or `unavailable` (`reason`, `missing`). It is the best starting lineup on past weekly averages, not a projection, and says nothing about rookies. `leftOut` names rostered players counted in neither lineup, because they have under 4 games or no known position. Players on IR or taxi now are never started, and a caveat names them. `missing` names the traded or cut players that prevented a comparison.
+  - `history`: past talks and decisions with the same leaguemate, or about a player or exact pick in this trade.
+    - `status` is `ok`, `partial` or `unavailable`; the last two come with a `reason`, which is also a caveat. `ok` with empty lists means nothing saved matches.
+    - `matched` says why an entry is there: `leaguemate` is true for the same leaguemate, and `assets` names the shared players and picks. When `leaguemate` is false, the entry was with someone else: say who.
+    - `talks[]` holds every round, oldest first, in the same form as `talks --json`. `state` is `open`, `quiet` (no round for over 30 days), `died` or `offer`.
+    - `decisions[]` holds the date, decision, reason, package and leaguemates. A leaguemate name comes from that season's roster list, so it can be a later manager.
+    - An asset marked `(that team has a different manager now)` is a pick whose original team changed hands.
+    - `omitted` counts the matches left out after the first five of each. `talks` and `review` list them all.
   - `caveats` and `report` (the text report, with its track record).
 
 The verdict follows market value alone. The league price compares this league's accepted trades with one value source. Extreme factors are a rough guide, not a price to pay, and it never changes the verdict. If `stale` is true, or the reason says no usable price is saved, run `node src/cli.ts prices`, then evaluate again.
@@ -61,6 +68,8 @@ The verdict follows market value alone. The league price compares this league's 
 5. Relevant history
 6. Your recommendation, labelled as your judgment
 7. What would change it
+
+For relevant history, use `history`: what was on the table, how each side's temperature moved between rounds, how it ended, and what the manager decided before and why. Give the dates. Skip this part when nothing matched. An old talk is not a current offer, and it never changes the verdict.
 
 State every `unavailable` part with its reason, and every caveat. Never invent or estimate a number the answer does not give. When value and points disagree, say so and leave the choice to the manager.
 
