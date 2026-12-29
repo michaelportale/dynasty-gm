@@ -50,3 +50,19 @@ export function journalError(error: unknown): CliError {
     "The private journal could not be read or updated. Check its path, permissions, and evidence.",
   );
 }
+
+/** The one roster this account owns. */
+export function accountRoster(
+  rosters: readonly {
+    roster_id: number;
+    owner_id?: string | null | undefined;
+  }[],
+  userId: string,
+) {
+  const mine = rosters.filter((r) => r.owner_id === userId);
+  if (mine.length !== 1 || !mine[0])
+    throw new CliError(
+      "Your account must own exactly one roster in this league.",
+    );
+  return mine[0].roster_id;
+}

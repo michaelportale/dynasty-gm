@@ -104,7 +104,7 @@ export async function observedOffers({
     snapshot.myRosterId !== myRosterId
   ) {
     throw new CliError(
-      "The offer snapshot belongs to a different league, account, or roster. Re-run the reader.",
+      "The offer snapshot belongs to a different league, account, or roster. Run `python3 scripts/sleeper_reader.py offers`. If the league moved to a new season, first move the `sleeper` folder beside the config somewhere else, whole.",
     );
   }
   out(

@@ -3,10 +3,11 @@ import { getLiveWeek, renderRecon } from "./commands/recon.ts";
 import { backtest } from "./commands/backtest.ts";
 import { prices } from "./commands/prices.ts";
 import { parseCommand, USAGE } from "./commands/options.ts";
-import { CliError, journalError, parseAssets } from "./commands/input.ts";
+import { accountRoster, CliError, parseAssets } from "./commands/input.ts";
 export { CliError, parseAssets } from "./commands/input.ts";
 import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
 import { observedOffers } from "./commands/observed-offers.ts";
+import { review } from "./commands/review.ts";
 import { recordedLine, tryRecord } from "./commands/record-decision.ts";
 import {
   buildAnswer,
@@ -23,7 +24,6 @@ import {
   loadProposalInventory,
   type ProposalInventory,
 } from "./analysis/validity.ts";
-import { reviewDecisions, renderDecisionReview } from "./analysis/journal.ts";
 import { loadTrackRecord, trackRecordScope } from "./analysis/track-record.ts";
 import { OfferReadError } from "./offer-review.ts";
 import {
@@ -51,20 +51,6 @@ export interface CliDeps {
   readonly out?: (line: string) => void;
 }
 
-function accountRoster(
-  rosters: readonly {
-    roster_id: number;
-    owner_id?: string | null | undefined;
-  }[],
-  userId: string,
-) {
-  const mine = rosters.filter((r) => r.owner_id === userId);
-  if (mine.length !== 1 || !mine[0])
-    throw new CliError(
-      "Your account must own exactly one roster in this league.",
-    );
-  return mine[0].roster_id;
-}
 /** The calendar date where this runs, YYYY-MM-DD. */
 function localDate(time: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -178,24 +164,15 @@ export async function main(
       }),
     };
     if (command === "review") {
-      const rosterId =
-        flags.roster === undefined
-          ? accountRoster(await api.rosters(config.leagueId), config.userId)
-          : Number(flags.roster);
-      try {
-        const rows = await reviewDecisions(
-          { leagueId: config.leagueId, userId: config.userId, rosterId },
-          horizon,
-          source,
-          journalOptions,
-        );
-        out(
-          `Decision review at ${typeof horizon === "number" ? `${String(horizon)} days` : `the end of ${horizon.until} UTC`} · ${String(rows.length)} recorded decision(s)`,
-        );
-        renderDecisionReview(rows).forEach(out);
-      } catch (e) {
-        throw journalError(e);
-      }
+      await review(
+        api,
+        config,
+        flags.roster === undefined ? undefined : Number(flags.roster),
+        horizon,
+        source,
+        journalOptions,
+        out,
+      );
       return 0;
     }
     const league = await api.league(config.leagueId);

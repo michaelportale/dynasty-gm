@@ -132,6 +132,11 @@ Neither command searches other directories or moves existing history. Run
 An empty destination starts a new change baseline. A prior latest snapshot
 for a different league, user or roster blocks publication and evaluation.
 
+**New season:** Sleeper gives the league a new ID each season. After updating
+`leagueId`, move the whole `sleeper/` directory somewhere private outside Git,
+then run `offers`. Moving only `latest.json` is not enough, because the reader
+also checks the history files.
+
 - `latest.json`: last successfully saved decoded report and change summary.
 - `snapshot-*.json`: individual successful observations with unique names.
 - `.lock`: serializes concurrent snapshot writes.
@@ -176,6 +181,9 @@ Text and `--json` use that command's published report even if another writer
 immediately refreshes latest. Labels are limited to 150 characters after
 filtering control characters. An alias left blank by filtering or clipping
 displays as `Unknown manager`.
+
+Player IDs are digits, or two or three capital letters for a team defense
+(such as `DET`). Any other player ID fails the whole read.
 
 New proposal IDs must be strings of 1 to 24 ASCII digits. Keep every digit,
 including leading zeros. The [public transaction examples](https://docs.sleeper.com/#get-transactions)

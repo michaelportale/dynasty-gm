@@ -4,9 +4,13 @@ This repository evaluates trades in one Sleeper dynasty fantasy football league 
 
 ## Start of a trade conversation
 
-Run `node src/cli.ts review --days 30` and raise anything graded that the manager has not heard yet. It prints text. A `favorable`, `unfavorable` or `even` grade judges the recorded decision by market value, not by points scored. `immature` and `unavailable` rows have no grade. After the championship, use `node src/cli.ts review --until <YYYY-MM-DD>` to grade every decision at one date.
+Run `node src/cli.ts review --days 30` and raise anything graded that the manager has not heard yet. It prints text. A `favorable`, `unfavorable` or `even` grade judges the recorded decision by market value, not by points scored. `immature` and `unavailable` rows have no grade. Decisions from earlier seasons are found through Sleeper's link between league IDs and appear under a season heading; if a line says earlier seasons could not be read, say so. A graded row can state an assumption about a draft pick: repeat it. After the championship, use `node src/cli.ts review --until <YYYY-MM-DD>` to grade every decision at one date.
 
 Read the manager's private notes for rules, negotiations, preferences and player research. Take ownership, picks, prices and points only from the answer below, never from older notes.
+
+## When the league moves to a new season
+
+Sleeper gives the league a new ID each season. After the manager updates `leagueId` in the config, the reader refuses to mix the new league's offers with the old ones. The manager then moves the whole `sleeper` folder beside the config somewhere else and runs `offers` again. Do not delete it. Saved decisions stay where they are, and `review` still finds them.
 
 ## Get an answer
 

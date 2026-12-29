@@ -151,6 +151,8 @@ week, week 14 when the playoffs start in week 15. Check:
   mode, scope hash, format check and 30-day limit. It holds trade counts and
   factors, so it is never committed. A file whose pass does not follow from
   its own numbers loads as missing.
+- The decision journal is filed by league ID. `review` (`src/commands/review.ts`)
+  follows Sleeper's previous-league links to find decisions from earlier seasons.
 - The decision journal is opt-in and owner-private: under
   `$XDG_STATE_HOME/dynasty-gm/journal/` (or `DYNASTY_GM_JOURNAL_DIR`, absolute
   only), outside any Git repository, directories 0700 and files 0600,
