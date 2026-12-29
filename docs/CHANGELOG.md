@@ -6,8 +6,9 @@ Newest first.
 - Why: most negotiations die without an offer, and nothing kept them. The decision journal needs a complete trade with verified ownership, so "he wants a 1st, did not say which" had nowhere to go.
 - `talk` saves one dated round: the package, a temperature and words for each side, and how it ended. `talks` lists them by leaguemate, player or open talks. Both print JSON.
 - Rounds within 30 days of each other form one talk, by the date of the round and not the day it was logged. Talks are keyed by the leaguemate's account, so they survive a renamed team and a new league ID.
-- A pick named without its original team is saved exactly only when that side holds one such pick today. Otherwise it is kept as said, with a note. If Sleeper's pick data cannot be read, nothing is saved.
+- A pick named without its original team is saved exactly only when that side holds one such pick today. Otherwise it is kept as said. A note says which, with roster IDs. If Sleeper's pick data cannot be read, nothing is saved.
 - Nothing is overwritten. Corrections and withdrawals are added to the log, and the same command run twice saves one round.
+- What could be lost or wrong is said, because a saved round cannot be edited: an option given twice and a pick from a roster outside the league are refused, a player ID nothing can name gets a note, and a correction or withdrawal names the date of its round. `talks` prints each round's ID.
 - Negotiations now belong in this log and not in the private notes.
 
 ## 2026-12-29 - Show names in review and print it as JSON
