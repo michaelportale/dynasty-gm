@@ -27,8 +27,11 @@ window.
 | Source | Owns |
 | --- | --- |
 | Sleeper, read live | rosters, picks, scores, completed trades, current settings |
-| Private notes | rule clarifications, negotiations, preferences, player research |
-| This repo | the math, and the private journal of decisions and reasons |
+| Private notes | rule clarifications, preferences, player research |
+| This repo | the math, and the private journal of decisions, reasons and trade talks |
+
+Trade talks moved here from the private notes on 2026-12-29
+([ADR 0006](../adr/0006-talks-in-the-private-journal.md)).
 
 No league facts live in the repo's code. Older roster notes stay as history and
 are never used as current facts. The notes link to a journal entry instead of
@@ -46,7 +49,7 @@ math, reads the private notes for context, and answers with:
 2. Generic market value
 3. The league-adjusted price, with how many trades it rests on
 4. The change in weekly starting points
-5. Relevant history from the notes
+5. Relevant history: past talks and decisions from the journal
 6. The agent's recommendation, and what would change its mind
 
 Long-term value and weekly points are shown side by side and never blended.

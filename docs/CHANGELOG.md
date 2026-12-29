@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-29 - Record why trade talks live here
+- ADR 0006 says why negotiations moved from the private notes to a log beside the decision journal, and what that costs. The December direction plan now says the same.
+- The notes keep rules, preferences and player research. They stay a fallback for negotiations until the old talks that still matter are logged with the manager.
+
 ## 2026-12-29 - Show past talks and decisions in every trade answer
 - Why: a saved talk only helps if it comes up again, and that must not depend on anyone remembering to look.
 - `evaluate` shows saved talks and decisions with the same leaguemate, or about a player or exact pick in the trade. JSON has them in `history` on each answer; the text report has its own section when there is something to show. With `--offers`, each offer gets its own.
