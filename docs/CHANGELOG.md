@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-29 - Log trade talks
+- Why: most negotiations die without an offer, and nothing kept them. The decision journal needs a complete trade with verified ownership, so "he wants a 1st, did not say which" had nowhere to go.
+- `talk` saves one dated round: the package, a temperature and words for each side, and how it ended. `talks` lists them by leaguemate, player or open talks. Both print JSON.
+- Rounds within 30 days of each other form one talk, by the date of the round and not the day it was logged. Talks are keyed by the leaguemate's account, so they survive a renamed team and a new league ID.
+- A pick named without its original team is saved exactly only when that side holds one such pick today. Otherwise it is kept as said, with a note. If Sleeper's pick data cannot be read, nothing is saved.
+- Nothing is overwritten. Corrections and withdrawals are added to the log, and the same command run twice saves one round.
+- Negotiations now belong in this log and not in the private notes.
+
 ## 2026-12-29 - Show names in review and print it as JSON
 - Why: `review` printed ID numbers and only text, so neither the manager nor the agent could use it directly. It is also the groundwork for saving trade talks ([plan](plans/2026-12-29-negotiation-memory.md)).
 - `review` names leaguemates, players and picks. It falls back to IDs when Sleeper or the value source cannot be read, and never fails because of a name.
