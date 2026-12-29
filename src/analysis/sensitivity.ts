@@ -25,8 +25,12 @@ interface PickFlow {
   side: Side;
 }
 
-interface TierOption {
-  readonly tier: PickTier;
+/**
+ * A price a pick could have: at an early, mid or late slot, or, for a class
+ * the source prices only as a whole round, the lowest or highest possible.
+ */
+interface PriceOption {
+  readonly tier: PickTier | "lowest" | "highest";
   readonly get: number | undefined;
   readonly give: number | undefined;
 }
@@ -35,11 +39,11 @@ interface ScenarioGroup {
   readonly season: number;
   readonly round: number;
   readonly originalRosterId: number;
-  readonly options: readonly TierOption[];
+  readonly options: readonly PriceOption[];
 }
 
 interface PricedScenarioGroup extends ScenarioGroup {
-  readonly options: readonly (TierOption & Record<Side, number>)[];
+  readonly options: readonly (PriceOption & Record<Side, number>)[];
 }
 
 export interface PriceSensitivity {
@@ -79,6 +83,8 @@ export function analyzePriceSensitivity(
   const groups: ScenarioGroup[] = [];
   const missing: string[] = [];
   let hasPlayers = false;
+  /** Whether a pick is held to price bounds because its class has no tiers. */
+  let bounded = false;
   const lines = ["Price sensitivity uses market value."];
   const record = (side: Side, label: string, price: number | undefined) => {
     if (price !== undefined) priced[side] += price;
@@ -153,15 +159,49 @@ export function analyzePriceSensitivity(
       continue;
     }
 
+    // A class with one price for the whole round says nothing about where in
+    // the round this pick falls. Its price is bounded instead, by nothing and
+    // the highest quote for any pick in the round. More value on one side can
+    // only move the margin one way, so a verdict that holds at both ends holds
+    // at every price between them.
+    const untiered = TIERS.every(
+      (option) => quote(first.pick, option) === undefined,
+    );
+    const highest =
+      untiered && values.pick(season, round) !== undefined
+        ? values.highestInRound(round)
+        : undefined;
     for (const { pick, side } of parts) {
       unknown[side]++;
       const classQuote = values.pickClass(pick.season, pick.round);
-      if (TIERS.every((option) => quote(pick, option) === undefined)) {
+      if (untiered) {
         const coverage = classQuote
           ? `class quote ${format(classQuote.value)}, with tier prices unavailable`
           : "no usable in-season tier quote";
         lines.push(`${groupLabel} has ${coverage}.`);
       }
+    }
+    if (highest !== undefined) {
+      bounded = true;
+      const count = (side: Side) =>
+        parts.filter((part) => part.side === side).length;
+      groups.push({
+        season,
+        round,
+        originalRosterId,
+        options: (["lowest", "highest"] as const).map((option) => {
+          const price = option === "lowest" ? 0 : highest;
+          return {
+            tier: option,
+            get: price * count("get"),
+            give: price * count("give"),
+          };
+        }),
+      });
+      lines.push(
+        `${groupLabel} is tested at every price from 0 to ${format(highest)}, the highest quote for any round ${String(round)} pick.`,
+      );
+      continue;
     }
     const options = TIERS.map((option) => {
       const totals: Record<Side, number | undefined> = { get: 0, give: 0 };
@@ -256,12 +296,15 @@ export function analyzePriceSensitivity(
   }
 
   // Limit the full Cartesian product. Sampled combinations cannot certify a stable result.
-  if (groups.length > 0) {
+  if (groups.some(({ options }) => options.length === TIERS.length)) {
     lines.push(
       "Each unique draft right shares one tier across the package. Different rights vary independently across the quoted tiers because order can differ by round.",
     );
   }
-  const combinationCount = TIERS.length ** groups.length;
+  const combinationCount = groups.reduce(
+    (total, { options }) => total * options.length,
+    1,
+  );
   const overLimit = combinationCount > MAX_COMBINATIONS;
   const completeGroups = groups.filter((group): group is PricedScenarioGroup =>
     group.options.every(
@@ -302,7 +345,7 @@ export function analyzePriceSensitivity(
         const tier = groups[0]?.options[evaluatedCombinations]?.tier;
         if (tier !== undefined) {
           lines.push(
-            `With a quoted ${tier} tier, market totals are ${format(get)} received and ${format(give)} sent (${DIRECTION_LABEL[direction]}).`,
+            `With ${tier === "lowest" || tier === "highest" ? `that pick at its ${tier} price` : `a quoted ${tier} tier`}, market totals are ${format(get)} received and ${format(give)} sent (${DIRECTION_LABEL[direction]}).`,
           );
         }
       }
@@ -320,9 +363,10 @@ export function analyzePriceSensitivity(
     };
     evaluate(0, priced.get, priced.give);
   }
+  const combinations = bounded ? "price combinations" : "tier combinations";
   if (gapRange !== undefined && groups.length > 0) {
     lines.push(
-      `Across ${format(evaluatedCombinations)} quoted tier combinations, the market received-minus-sent gap ranges from ${format(gapRange[0])} to ${format(gapRange[1])}.`,
+      `Across ${format(evaluatedCombinations)} ${bounded ? "" : "quoted "}${combinations}, the market received-minus-sent gap ranges from ${format(gapRange[0])} to ${format(gapRange[1])}.`,
     );
   }
 
@@ -332,15 +376,22 @@ export function analyzePriceSensitivity(
       ? "incomplete"
       : directions.size === 1
         ? "stable"
-        : "mixed";
+        : // Wide bounds are missing evidence, not quotes that disagree.
+          bounded
+          ? "incomplete"
+          : "mixed";
   const directionalSide =
     status === "stable" ? directions.values().next().value : undefined;
   if (status === "stable" && groups.length > 0) {
     lines.push(
-      `All evaluated tier combinations favor the same result (${directionalSide ?? "unavailable"}).`,
+      `All evaluated ${combinations} favor the same result (${directionalSide ?? "unavailable"}).`,
     );
   } else if (status === "mixed") {
     lines.push("Quoted tier scenarios change the price verdict.");
+  } else if (status === "incomplete" && !incomplete) {
+    lines.push(
+      "The verdict depends on what a pick priced only as a whole round is worth.",
+    );
   } else if (incomplete) {
     lines.push("Price coverage is incomplete.");
   }

@@ -181,3 +181,60 @@ it("words a near-even trade's record as the side slightly ahead, not as a verdic
   );
   assert.doesNotMatch(text, /matched the later market|Check the news/);
 });
+
+/** Roster 1 holds three players in two active slots and trades 107 for `receive`. */
+function evaluateOverLimit(receive: readonly string[], cut?: string) {
+  const full = [
+    { roster_id: 1, players: ["103", "104", "107"] },
+    { roster_id: 2, players: ["101", "102"] },
+  ];
+  const values = table();
+  const swap: Trade = {
+    ...trade,
+    sides: [
+      trade.sides[0],
+      {
+        rosterId: 2,
+        sends: receive.map((playerId) => ({
+          toRosterId: 1,
+          asset: { kind: "player", playerId },
+        })),
+      },
+    ],
+  };
+  return proposalEvaluator(
+    full,
+    {
+      league_id: trade.leagueId,
+      season: "2026",
+      status: "in_season",
+      total_rosters: 2,
+      roster_positions: ["FLEX", "BN"],
+      settings: { reserve_slots: 0, taxi_slots: 0 },
+    },
+    values,
+    1,
+    { status: "missing" },
+  )(
+    swap,
+    { rosters: full },
+    { rosterId: 1, values, evaluationTime: now },
+    [],
+    cut,
+  );
+}
+
+it("gives a verdict when a trade does not add to a roster already over the limit", () => {
+  const even = evaluateOverLimit(["101"]);
+  assert.equal(even.supported, true);
+  assert.match(even.lines.join("\n"), /^Verdict: Strong accept/m);
+  // The roster is still over, and the report still says so.
+  assert.match(even.lines.join("\n"), /Offer is 1 over the active limit/);
+});
+
+it("still withholds when a trade puts a roster further over the limit", () => {
+  const worse = evaluateOverLimit(["101", "102"]);
+  assert.equal(worse.supported, false);
+  assert.match(worse.withheld ?? "", /roster remedy and its cost/);
+  assert.equal(evaluateOverLimit(["101", "102"], "player:103").supported, true);
+});

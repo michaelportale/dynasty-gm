@@ -153,16 +153,17 @@ test("live draft picks are checked against original slots before verifying right
     roster_positions: ["QB"],
     settings: { type: 2, draft_rounds: 3, pick_trading: 1 },
   };
+  const draft = {
+    season: "2026",
+    status: "drafting",
+    type: "linear",
+    slot_to_roster_id: { "1": 2, "2": 1 },
+    settings: { rounds: 2 },
+  };
   const routes = {
     [root + "/league/123/traded_picks"]: [],
     [root + "/league/123/drafts"]: [{ draft_id: "456" }],
-    [root + "/draft/456"]: {
-      season: "2026",
-      status: "drafting",
-      type: "linear",
-      slot_to_roster_id: { "1": 2, "2": 1 },
-      settings: { rounds: 2 },
-    },
+    [root + "/draft/456"]: draft,
     [root + "/draft/456/picks"]: [{ round: 1, draft_slot: 1, player_id: "P" }],
   };
   const inventory = await loadProposalInventory(
@@ -192,6 +193,31 @@ test("live draft picks are checked against original slots before verifying right
     undefined,
   );
   assert.equal(currentPickTier(pick, inventory), undefined);
+  // A running draft does not put an untraded future pick in doubt.
+  for (const status of ["drafting", "paused"]) {
+    const running = await loadProposalInventory(
+      new SleeperPublic(
+        fakeFetch({
+          ...routes,
+          [root + "/draft/456"]: { ...draft, status },
+        }),
+      ),
+      league,
+      inv.rosters,
+    );
+    assert.equal(resolveOwnership(pick, running).owner, 2, status);
+    assert.equal(
+      resolveOwnership({ ...pick, season: 2028 }, running).owner,
+      2,
+      status,
+    );
+    // The third future class opens when this draft finishes.
+    assert.equal(
+      resolveOwnership({ ...pick, season: 2029 }, running).status,
+      "impossible",
+      status,
+    );
+  }
   const malformed = await loadProposalInventory(
     new SleeperPublic(
       fakeFetch({

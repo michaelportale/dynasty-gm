@@ -354,6 +354,21 @@ export class ValueTable {
     }
     return undefined;
   }
+
+  /** The highest quote for any pick in this round, whatever its class or slot. */
+  highestInRound(round: number): number | undefined {
+    const inRound = <T>(quotes: ReadonlyMap<string, T>) =>
+      [...quotes].flatMap(([key, value]) =>
+        key.endsWith(`-${String(round)}`) ? [value] : [],
+      );
+    const quotes = [
+      ...inRound(this.#slots).flat(),
+      ...inRound(this.#tiers).flatMap((tiers) => [...tiers.values()]),
+      ...inRound(this.#years),
+    ].filter((value) => value > 0);
+    return quotes.length ? Math.max(...quotes) : undefined;
+  }
+
   pickSlot(
     season: number,
     round: number,

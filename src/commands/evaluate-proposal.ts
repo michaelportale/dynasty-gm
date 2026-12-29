@@ -56,10 +56,12 @@ export function proposalEvaluator(
       rosterCosts: cuts,
     };
     let rosterVerdict: string | undefined;
-    if (lineup.overLimit === undefined)
+    if (lineup.addedOver === undefined)
       rosterVerdict =
         "Verdict withheld until active roster capacity can be verified.";
-    else if (lineup.overLimit > 0)
+    // A roster already over the limit needs its cut with or without the trade,
+    // so only the places this trade adds are a cost of it.
+    else if (lineup.addedOver > 0)
       rosterVerdict =
         "Verdict withheld until the roster remedy and its cost are known.";
     const report = assessProposal(
