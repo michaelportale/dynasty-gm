@@ -291,6 +291,7 @@ test("review readback identifies the original baseline, observation and market; 
   );
   assert.equal(rows[0]?.status, "unavailable");
   const text = renderDecisionReview(rows).join("\n");
+  assert.match(text, /^Roster 1 → Roster 2: player 102$/m);
   for (const detail of [
     input.baseline.direction,
     input.market.asOf,

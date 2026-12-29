@@ -1,0 +1,155 @@
+import type { DecisionNames } from "../analysis/journal.ts";
+import type { DraftPickAsset } from "../domain/types.ts";
+import { NetworkError } from "../net.ts";
+import type {
+  LeagueUser,
+  SleeperPublic,
+  SleeperRoster,
+} from "../sleeper/public.ts";
+import type { ValueTable } from "../values/dynastyprocess.ts";
+import { CliError } from "./input.ts";
+
+export interface Leaguemate {
+  readonly userId: string;
+  readonly rosterId: number;
+  readonly name: string;
+}
+
+/** Sleeper names are typed by strangers and printed to a terminal. */
+export function safeLabel(text: string | null | undefined): string {
+  // Cut by grapheme, so a long name never ends on half an emoji or flag.
+  return Array.from(
+    new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
+      text?.replace(/\p{C}/gu, "") ?? "",
+    ),
+    ({ segment }) => segment,
+  )
+    .slice(0, 80)
+    .join("")
+    .trim();
+}
+
+/** Every managed roster with all the names it goes by, preferred first. */
+function namedRosters(
+  rosters: readonly SleeperRoster[],
+  users: readonly LeagueUser[],
+  managerNames: ReadonlyMap<string, string>,
+) {
+  return rosters.flatMap((roster) => {
+    const userId = roster.owner_id;
+    if (!userId) return [];
+    const user = users.find((u) => u.user_id === userId);
+    const names = [
+      managerNames.get(user?.display_name?.toLowerCase() ?? ""),
+      user?.display_name,
+      user?.metadata?.team_name,
+    ]
+      .map(safeLabel)
+      .filter((name) => name !== "");
+    return [{ userId, rosterId: roster.roster_id, names }];
+  });
+}
+
+function preferred({
+  userId,
+  rosterId,
+  names,
+}: ReturnType<typeof namedRosters>[number]): Leaguemate {
+  return { userId, rosterId, name: names[0] ?? `roster ${String(rosterId)}` };
+}
+
+/** Every roster with a manager. Name: managerNames, then display name, then team name, then "roster <ID>". */
+export function leaguemates(
+  rosters: readonly SleeperRoster[],
+  users: readonly LeagueUser[],
+  managerNames: ReadonlyMap<string, string>,
+): Leaguemate[] {
+  return namedRosters(rosters, users, managerNames).map(preferred);
+}
+
+/** Case-insensitive exact match on config name, display name, team name; all digits means a roster ID. */
+export function findLeaguemate(
+  text: string,
+  rosters: readonly SleeperRoster[],
+  users: readonly LeagueUser[],
+  managerNames: ReadonlyMap<string, string>,
+  myRosterId: number,
+): Leaguemate {
+  // Cleaned like the names, so a joiner or a long name still matches.
+  const wanted = safeLabel(text).toLowerCase();
+  const all = namedRosters(rosters, users, managerNames);
+  const byId = /^\d+$/.test(wanted);
+  const matches = all.filter((p) =>
+    byId
+      ? p.rosterId === Number(wanted)
+      : p.names.some((name) => name.toLowerCase() === wanted),
+  );
+  const [match, ...more] = matches;
+  if (more.length > 0)
+    throw new CliError(
+      `That name fits rosters ${matches.map((p) => String(p.rosterId)).join(", ")}. Use the roster ID.`,
+    );
+  if (!match) {
+    if (byId && rosters.some((r) => r.roster_id === Number(wanted)))
+      throw new CliError("That roster has no manager.");
+    const available = all
+      .filter((p) => p.rosterId !== myRosterId)
+      .map((p) => `${preferred(p).name} (roster ${String(p.rosterId)})`);
+    throw new CliError(
+      `No leaguemate matches that. Available: ${available.join(", ")}.`,
+    );
+  }
+  if (match.rosterId === myRosterId)
+    throw new CliError("That is your own roster. Name a leaguemate.");
+  return preferred(match);
+}
+
+export function pickLabel(
+  pick: DraftPickAsset,
+  myRosterId: number,
+  people: readonly Leaguemate[],
+): string {
+  const { season, round, originalRosterId } = pick;
+  const ordinal = `${String(round)}${["st", "nd", "rd"][round - 1] ?? "th"}`;
+  const name =
+    people.find((p) => p.rosterId === originalRosterId)?.name ??
+    `roster ${String(originalRosterId)}`;
+  const whose = originalRosterId === myRosterId ? "your own" : `${name}'s`;
+  return `${String(season)} ${ordinal} (${whose})`;
+}
+
+/** The names in a saved decision, seen by the manager on `rosterId`. */
+export function decisionNames(
+  rosterId: number,
+  people: readonly Leaguemate[],
+  values: ValueTable | undefined,
+): DecisionNames {
+  return {
+    roster: (id) =>
+      id === rosterId
+        ? "You"
+        : (people.find((p) => p.rosterId === id)?.name ??
+          `roster ${String(id)}`),
+    asset: (asset) => {
+      if (asset.kind === "draft_pick")
+        return pickLabel(asset, rosterId, people);
+      const { playerId } = asset;
+      // Kickers and defenses have a name but no price.
+      const listed = values?.player(playerId) ?? values?.unpriced(playerId);
+      return safeLabel(listed?.name) || `player:${playerId}`;
+    },
+  };
+}
+
+/** Users, or [] when Sleeper cannot be read. Other errors still throw. */
+export async function readUsers(
+  api: SleeperPublic,
+  leagueId: string,
+): Promise<LeagueUser[]> {
+  try {
+    return await api.users(leagueId);
+  } catch (e) {
+    if (!(e instanceof NetworkError)) throw e;
+    return [];
+  }
+}

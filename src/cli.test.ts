@@ -31,6 +31,9 @@ import {
 } from "./analysis/league-price.ts";
 import { CliError, main, parseAssets } from "./cli.ts";
 import type { AnswerEnvelope } from "./analysis/trade-answer.ts";
+import { readDecisions, saveDecision } from "./analysis/journal.ts";
+import type { TradeScore } from "./analysis/evaluator.ts";
+import type { ReviewDocument } from "./commands/review.ts";
 import { trackRecordTable } from "./commands/backtest.ts";
 import {
   fakeFetch,
@@ -1613,6 +1616,249 @@ describe("review after the league moves to a new season", () => {
     assert.equal(r.code, 0, r.text);
     assert.match(r.text, /Earlier seasons could not be read/);
   });
+
+  const NOTE =
+    "Leaguemate names come from each season's roster list, so a team that changed hands shows its later manager.";
+  const INCOMPLETE =
+    "Earlier seasons could not be read from Sleeper, so decisions saved under them may be missing. Retry later.";
+  const MANAGER_B = {
+    user_id: "700000000000000002",
+    display_name: "Manager B",
+  };
+  const USERS = `${SLEEPER}/users`;
+  const named = () => ({ ...renewed(), [USERS]: [MANAGER_B] });
+
+  async function document(
+    extra: readonly string[],
+    options: Parameters<typeof run>[1],
+  ) {
+    const { code, text } = await run([...args, ...extra, "--json"], {
+      now,
+      ...options,
+    });
+    assert.equal(code, 0, text);
+    assert.equal(text.split("\n").length, 1, text);
+    return JSON.parse(text) as ReviewDocument;
+  }
+
+  it("prints names", async () => {
+    const { env, useLeague } = await recorded();
+    useLeague(NEXT);
+    // The new league has no user list: names belong to the saved season.
+    const fetch = fakeFetch(named());
+    const r = await run(args, { env, now, fetch });
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.text, /You → Manager B: Bravo Catcher/);
+    assert.match(r.text, /Manager B → You: 2027 1st \(Manager B's\)/);
+    assert.doesNotMatch(r.text, /player 102/);
+    assert.equal(r.text.split(NOTE).length, 2, r.text);
+    assert.equal(fetch.calls.filter((u) => u === USERS).length, 1);
+  });
+
+  it("prints one JSON document", async () => {
+    const { env, useLeague } = await recorded();
+    useLeague(NEXT);
+    const body = await document([], { env, fetch: fakeFetch(named()) });
+    assert.equal(body.version, 1);
+    assert.equal(body.reviewedAt, "2027-01-10T12:00:00.000Z");
+    assert.deepEqual(body.horizon, { until: "2027-01-05" });
+    assert.equal(body.complete, true);
+    assert.deepEqual(body.notes, [NOTE]);
+    assert.equal(body.rows.length, 1);
+    const [row] = body.rows;
+    assert.ok(row);
+    assert.equal(row.season, 2026);
+    assert.equal(row.offerId, "manual-2026-11-19");
+    assert.equal(row.decidedAt, "2026-11-19T12:00:00.000Z");
+    assert.equal(row.decision, "pass");
+    assert.equal(row.reason, "Keep WR depth.");
+    assert.deepEqual(row.leaguemates, ["Manager B"]);
+    assert.deepEqual(row.give, ["Bravo Catcher"]);
+    assert.deepEqual(row.get, ["2027 1st (Manager B's)"]);
+    assert.deepEqual(row.cuts, []);
+    assert.equal(row.cutoff, "2027-01-05T23:59:59.999Z");
+    assert.equal(row.status, "graded");
+    assert.equal(row.grade, "favorable");
+    assert.ok(row.values);
+    assert.ok(row.values.give > row.values.get);
+    assert.match(row.detail, /^Market comparison/);
+
+    const later = await run(["review", "--days", "400", "--json"], {
+      env,
+      now,
+      fetch: fakeFetch(named()),
+    });
+    const immature = JSON.parse(later.text) as ReviewDocument;
+    assert.deepEqual(immature.horizon, { days: 400 });
+    assert.equal(immature.rows[0]?.grade, null);
+    assert.equal(immature.rows[0].values, null);
+  });
+
+  it("prints an empty document", async () => {
+    const { env } = workspace();
+    const fetch = fakeFetch(named());
+    env.DYNASTY_GM_JOURNAL_DIR = join(root, "nothing-saved");
+    const body = await document([], { env, fetch });
+    assert.deepEqual(body.rows, []);
+    assert.deepEqual(body.notes, []);
+    assert.equal(body.complete, true);
+    // Names and values are read only for rows that need them.
+    assert.ok(!fetch.calls.includes(USERS));
+    assert.ok(!fetch.calls.includes(COMMITS));
+    const given = fakeFetch(named());
+    await document(["--roster", "6"], { env, fetch: given });
+    assert.ok(!given.calls.includes(`${SLEEPER}/rosters`));
+  });
+
+  it("falls back to IDs", async () => {
+    const { env } = await recorded();
+    const body = await document(["--roster", "6"], {
+      env,
+      fetch: fakeFetch({}),
+    });
+    const [row] = body.rows;
+    assert.deepEqual(row?.give, ["player:102"]);
+    assert.deepEqual(row.get, ["2027 1st (roster 2's)"]);
+    assert.deepEqual(row.leaguemates, ["roster 2"]);
+    assert.equal(row.season, null);
+    assert.equal(body.complete, false);
+    assert.deepEqual(body.notes, [INCOMPLETE]);
+
+    const text = await run([...args, "--roster", "6"], {
+      env,
+      now,
+      fetch: fakeFetch({}),
+    });
+    assert.match(text.text, /You → roster 2: player 102$/m);
+    assert.ok(!text.text.includes(NOTE));
+  });
+
+  it("reads rosters for names when a roster is given", async () => {
+    const { env } = await recorded();
+    const fetch = fakeFetch(named());
+    const body = await document(["--roster", "6"], { env, fetch });
+    assert.deepEqual(body.rows[0]?.leaguemates, ["Manager B"]);
+    const unread = { ...named(), [`${SLEEPER}/rosters`]: undefined };
+    const without = await document(["--roster", "6"], {
+      env,
+      fetch: fakeFetch(unread),
+    });
+    assert.deepEqual(without.rows[0]?.leaguemates, ["roster 2"]);
+    assert.deepEqual(without.rows[0].give, ["Bravo Catcher"]);
+    assert.deepEqual(without.notes, []);
+  });
+
+  it("keeps the review when the value file is unreadable", async () => {
+    const { env } = await recorded();
+    const body = await document([], {
+      env,
+      fetch: fakeFetch({
+        ...named(),
+        [raw(SHA_JAN, "values-players")]: "a,b\n1,2\n",
+      }),
+    });
+    assert.deepEqual(body.rows[0]?.give, ["player:102"]);
+    assert.deepEqual(body.rows[0].leaguemates, ["Manager B"]);
+  });
+
+  it("names cut players", async () => {
+    const all = named();
+    const rostered = {
+      ...all,
+      [`${SLEEPER}/rosters`]: routes()[`${SLEEPER}/rosters`].map((r) =>
+        r.roster_id === 6 ? { ...r, players: ["102", "104"] } : r,
+      ),
+    };
+    const { dir, env } = workspace();
+    env.DYNASTY_GM_JOURNAL_DIR = join(dir, "journal");
+    const saved = await run(
+      [
+        "evaluate",
+        "--give",
+        "Bravo Catcher",
+        "--get",
+        "Alpha Runner",
+        "--cut",
+        "Delta Thrower",
+        "--decision",
+        "pass",
+        "--reason",
+        "Synthetic.",
+      ],
+      { env, fetch: fakeFetch(rostered) },
+    );
+    assert.equal(saved.code, 0, saved.text);
+    const body = await document([], { env, fetch: fakeFetch(rostered) });
+    assert.deepEqual(body.rows[0]?.cuts, ["Delta Thrower"]);
+    const text = await run(args, { env, now, fetch: fakeFetch(rostered) });
+    assert.match(text.text, /retained when holding\): Delta Thrower$/m);
+
+    // A month on, the cached value index is stale and cannot be refreshed.
+    const offline = {
+      env,
+      now: "2027-02-10T12:00:00Z",
+      fetch: fakeFetch({}),
+    };
+    const bare = await document(["--roster", "6"], offline);
+    assert.deepEqual(bare.rows[0]?.cuts, ["player:104"]);
+    const plain = await run([...args, "--roster", "6"], offline);
+    assert.match(plain.text, /retained when holding\): 104$/m);
+  });
+
+  it("lists every other side of a three-team trade", async () => {
+    const { env } = await recorded();
+    const scope = { leagueId: LEAGUE, userId: USER, rosterId: 6 };
+    const journal = {
+      directory: env.DYNASTY_GM_JOURNAL_DIR ?? "",
+      now: new Date(now),
+    };
+    const [saved] = readDecisions(scope, journal);
+    assert.ok(saved);
+    const send = (playerId: string, toRosterId: number) => ({
+      asset: { kind: "player" as const, playerId },
+      toRosterId,
+    });
+    saveDecision(
+      scope,
+      {
+        trade: {
+          leagueId: LEAGUE,
+          id: "three-way",
+          completedAt: saved.decidedAt,
+          sides: [
+            { rosterId: 2, sends: [send("101", 4)] },
+            { rosterId: 4, sends: [send("104", 6)] },
+            { rosterId: 6, sends: [send("102", 2)] },
+          ],
+        },
+        observedAt: null,
+        decidedAt: saved.decidedAt,
+        decision: "hold",
+        reason: "Synthetic.",
+        unresolvedFaab: [],
+        market: saved.market,
+        baseline: saved.baseline as unknown as TradeScore,
+        rosterEvidence: saved.rosterEvidence,
+        offerEvidence: saved.offerEvidence,
+      },
+      journal,
+    );
+    const body = await document([], { env, fetch: fakeFetch(named()) });
+    const row = body.rows.find((r) => r.offerId === "three-way");
+    assert.deepEqual(row?.leaguemates, ["Manager B", "roster 4"]);
+    assert.deepEqual(row.give, ["Bravo Catcher"]);
+    assert.deepEqual(row.get, ["Delta Thrower"]);
+    assert.deepEqual(body.notes, [NOTE]);
+  });
+
+  it("reports an argument error as JSON", async () => {
+    const r = await run(["review", "--days", "0", "--json"]);
+    assert.equal(r.code, 1);
+    assert.deepEqual(JSON.parse(r.text), {
+      version: 1,
+      error: "Review days must be a positive whole number.",
+    });
+  });
 });
 
 it("compares legal slots and shows the chosen player's cost after an uneven trade", async () => {
@@ -2495,7 +2741,6 @@ describe("evaluate --json", () => {
       ],
       [["evaluate", "--bogus"], /Unknown option '--bogus'/],
       [["evaluate", "--offers"], /No readable offer snapshot/],
-      [["review"], /Incompatible options/],
       [["recon"], /Incompatible options/],
       [["backtest"], /Incompatible options/],
       [["prices"], /Incompatible options/],
