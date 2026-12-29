@@ -156,6 +156,30 @@ test("matches a player who changed teams", () => {
   });
 });
 
+test("matches an asset that was only on the get side", () => {
+  const past = talk("t", "cy", ["2026-11-01"]);
+  const asked = {
+    ...past,
+    rounds: past.rounds.map((round) => ({
+      ...round,
+      content: {
+        leaguemate: past.leaguemate,
+        date: round.content.date,
+        get: { assets: [saved(player("b"), "B")] },
+      },
+    })),
+  };
+  const history = matchHistory(
+    source({ talks: [asked] }),
+    trade([player("a")], [player("b")]),
+    1,
+  );
+  assert.deepEqual(history.talks[0]?.matched, {
+    leaguemate: false,
+    assets: ["B"],
+  });
+});
+
 test("lists each asset once, in trade order, under its newest label", () => {
   const history = matchHistory(
     source({

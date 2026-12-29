@@ -29,13 +29,24 @@ export function safeLabel(text: string | null | undefined): string {
     .trim();
 }
 
-/** Every managed roster with all the names it goes by, preferred first. */
+/** Names are typed by hand, so they compare by their cleaned, lowercase form. */
+export const folded = (name: string): string => safeLabel(name).toLowerCase();
+
+const ROSTER_SUFFIX = / \(roster \d+\)$/u;
+/** A shown name without the roster that told it apart from an equal one. */
+export const plainName = (name: string): string =>
+  name.replace(ROSTER_SUFFIX, "");
+
+/**
+ * Every managed roster with all the names it goes by, preferred first, and
+ * the one to show, which tells equal names apart.
+ */
 function namedRosters(
   rosters: readonly SleeperRoster[],
   users: readonly LeagueUser[],
   managerNames: ReadonlyMap<string, string>,
 ) {
-  return rosters.flatMap((roster) => {
+  const all = rosters.flatMap((roster) => {
     const userId = roster.owner_id;
     if (!userId) return [];
     const user = users.find((u) => u.user_id === userId);
@@ -46,19 +57,31 @@ function namedRosters(
     ]
       .map(safeLabel)
       .filter((name) => name !== "");
-    return [{ userId, rosterId: roster.roster_id, names }];
+    const rosterId = roster.roster_id;
+    const plain = names[0] ?? `roster ${String(rosterId)}`;
+    return [{ userId, rosterId, names, plain }];
+  });
+  return all.map((person) => {
+    const { rosterId, plain } = person;
+    const shared = all.some(
+      (other) => other !== person && folded(other.plain) === folded(plain),
+    );
+    if (!shared) return { ...person, name: plain };
+    const name = `${plain} (roster ${String(rosterId)})`;
+    // A name copied from a list must find the same person.
+    return { ...person, name, names: [...person.names, name] };
   });
 }
 
 function preferred({
   userId,
   rosterId,
-  names,
+  name,
 }: ReturnType<typeof namedRosters>[number]): Leaguemate {
-  return { userId, rosterId, name: names[0] ?? `roster ${String(rosterId)}` };
+  return { userId, rosterId, name };
 }
 
-/** Every roster with a manager. Name: managerNames, then display name, then team name, then "roster <ID>". */
+/** Every roster with a manager. Name: managerNames, then display name, then team name, then "roster <ID>". Equal names get their roster ID. */
 export function leaguemates(
   rosters: readonly SleeperRoster[],
   users: readonly LeagueUser[],
@@ -70,7 +93,7 @@ export function leaguemates(
 /** A name that fits more than one roster. */
 export class AmbiguousName extends CliError {}
 
-/** Case-insensitive exact match on config name, display name, team name; all digits means a roster ID. */
+/** Case-insensitive exact match on config name, display name, team name or shown name; all digits means a roster ID. */
 export function findLeaguemate(
   text: string,
   rosters: readonly SleeperRoster[],
@@ -79,13 +102,13 @@ export function findLeaguemate(
   myRosterId: number,
 ): Leaguemate {
   // Cleaned like the names, so a joiner or a long name still matches.
-  const wanted = safeLabel(text).toLowerCase();
+  const wanted = folded(text);
   const all = namedRosters(rosters, users, managerNames);
   const byId = /^\d+$/.test(wanted);
   const matches = all.filter((p) =>
     byId
       ? p.rosterId === Number(wanted)
-      : p.names.some((name) => name.toLowerCase() === wanted),
+      : p.names.some((name) => folded(name) === wanted),
   );
   const [match, ...more] = matches;
   if (more.length > 0)
@@ -97,7 +120,7 @@ export function findLeaguemate(
       throw new CliError("That roster has no manager.");
     const available = all
       .filter((p) => p.rosterId !== myRosterId)
-      .map((p) => `${preferred(p).name} (roster ${String(p.rosterId)})`);
+      .map((p) => `${p.plain} (roster ${String(p.rosterId)})`);
     throw new CliError(
       `No leaguemate matches that. Available: ${available.join(", ")}.`,
     );

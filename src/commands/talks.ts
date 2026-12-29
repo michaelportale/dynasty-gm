@@ -32,7 +32,7 @@ import {
   localDate,
   parseAssets,
 } from "./input.ts";
-import { AmbiguousName, findLeaguemate, safeLabel } from "./names.ts";
+import { AmbiguousName, findLeaguemate, folded, plainName } from "./names.ts";
 import type { TalksOptions } from "./options.ts";
 import { leagueSeasons } from "./seasons.ts";
 
@@ -143,9 +143,6 @@ async function loadTalks({ api, config, journal }: Command) {
 }
 
 type Filter = (talk: Talk) => boolean;
-/** Names compare the way findLeaguemate compares them. */
-const folded = (name: string) => safeLabel(name).toLowerCase();
-
 /** A leaguemate by a current name, or by any name saved in a talk. */
 async function withLeaguemate(
   { api, config }: Command,
@@ -158,7 +155,10 @@ async function withLeaguemate(
     talks.flatMap((talk) =>
       talk.rounds
         .map((round) => round.content.leaguemate)
-        .filter((mate) => folded(mate.name) === wanted)
+        // Saved with a roster ID when somebody else had the same name.
+        .filter(({ name }) =>
+          [name, plainName(name)].some((saved) => folded(saved) === wanted),
+        )
         .map((mate) => mate.userId),
     ),
   );

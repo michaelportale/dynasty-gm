@@ -4500,6 +4500,44 @@ describe("talk", () => {
       assert.match(await s.error("--player", "Echo Tight"), refusal);
     });
 
+    it("finds a talk by the plain name its leaguemate shares", async () => {
+      const s = listing();
+      const users = (...people: [string, string][]) =>
+        league({
+          [`${SLEEPER}/users`]: people.map(([user_id, display_name]) => ({
+            user_id,
+            display_name,
+          })),
+        });
+      const D = "700000000000000004";
+      s.use(users([MATE, "Twin"], [D, "Manager D"]));
+      const plain = await s.saved(["--with", "Twin", "--me", "warm"]);
+      s.use(users([MATE, "Twin"], [D, "Twin"]));
+      // Only one of them has a talk, so the name is clear enough.
+      assert.deepEqual(await s.ids("--with", "Twin"), [plain.roundId]);
+      assert.deepEqual(await s.ids("--with", "Twin (roster 2)"), [
+        plain.roundId,
+      ]);
+      const other = await s.saved(["--with", "4", "--me", "cool"]);
+      assert.equal(other.talk?.leaguemate, "Twin (roster 4)");
+      assert.match(await s.error("--with", "Twin"), /fits rosters 2, 4/);
+      // Neither goes by that name now, but both talks were saved under it.
+      s.use(users([MATE, "Manager B"], [D, "Manager D"]));
+      assert.deepEqual(await s.ids("--with", "twin"), [
+        other.roundId,
+        plain.roundId,
+      ]);
+      const wrongPick = await run(
+        ["talk", "--with", "4", "--get", "2027 1st from roster 9"],
+        {
+          env: s.env,
+          fetch: fakeFetch(users([MATE, "Twin"], [D, "Twin"])),
+        },
+      );
+      // That list prints each roster ID itself.
+      assert.match(wrongPick.text, / 2 \(Twin\), .* 4 \(Twin\),/);
+    });
+
     it("lists the rest when one file is damaged", async () => {
       const s = listing();
       const bad = await s.saved([...withB, "--them-said", SAID]);

@@ -113,6 +113,35 @@ test("refuses an unclear leaguemate", () => {
   assert.throws(() => find("4"), refusal(/^That roster has no manager\.$/));
 });
 
+test("tells leaguemates with the same name apart", () => {
+  // Compared as a typed name is, so case does not tell them apart either.
+  const twins = users.map((u) =>
+    u.user_id === "11"
+      ? u
+      : {
+          ...u,
+          display_name: u.user_id === "22" ? "Twin" : "TWIN",
+          metadata: { team_name: `Team ${u.user_id}` },
+        },
+  );
+  assert.deepEqual(
+    leaguemates(rosters, twins, names).map((p) => p.name),
+    ["Me", "Twin (roster 2)", "TWIN (roster 3)"],
+  );
+  assert.throws(() => find("twin", twins), refusal(/rosters 2, 3\b/));
+  // The name a list shows can be typed back.
+  for (const text of ["Team 22", "2", "twin (roster 2)"])
+    assert.deepEqual(
+      find(text, twins),
+      { userId: "22", rosterId: 2, name: "Twin (roster 2)" },
+      text,
+    );
+  assert.throws(
+    () => find("nobody", twins),
+    refusal(/Available: Twin \(roster 2\), TWIN \(roster 3\)\.$/),
+  );
+});
+
 test("treats digits only as a roster ID", () => {
   const numbered = users.map((u) =>
     u.user_id === "33" ? { ...u, metadata: { team_name: "2" } } : u,

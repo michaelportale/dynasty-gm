@@ -41,6 +41,7 @@ import {
   decisionNames,
   findLeaguemate,
   leaguemates,
+  plainName,
   type Leaguemate,
 } from "./names.ts";
 import type { TalkOptions } from "./options.ts";
@@ -291,7 +292,9 @@ async function readPackage(
       ? await loadProposalInventory(api, league, rosters)
       : undefined;
   const everyRoster = rosters
-    .map(({ roster_id: id }) => `${String(id)} (${names.roster(id)})`)
+    .map(
+      ({ roster_id: id }) => `${String(id)} (${plainName(names.roster(id))})`,
+    )
     .join(", ");
   const notes: string[] = [];
   const named = new Set<string>();
@@ -362,7 +365,7 @@ async function readPackage(
       );
     for (const typed of new Set(vague))
       notes.push(
-        `Saved "${typed}" as said, because it is not clear which pick it is. To save it exactly, correct this round with "${typed} from roster <ID>": yours is roster ${String(me)}, ${mate.name}'s is roster ${String(mate.rosterId)}.`,
+        `Saved "${typed}" as said, because it is not clear which pick it is. To save it exactly, correct this round with "${typed} from roster <ID>": yours is roster ${String(me)}, ${plainName(mate.name)}'s is roster ${String(mate.rosterId)}.`,
       );
     for (const asset of inventory ? assets : []) {
       const { status, owner } = resolveOwnership(asset, inventory ?? {});
