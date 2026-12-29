@@ -205,7 +205,7 @@ export function saveTalkEntry(
     folder,
     name,
     canonical({ record, checksum: hash(record) }),
-    "The round may have been saved. Run the same command again to check. After midnight, add --on with the round's date.",
+    "This may have been saved. Run `talks` to check before you run the command again.",
   );
   if (created) return { entry: { ...record, id }, created };
   const saved = read(folder, name, record.scope);

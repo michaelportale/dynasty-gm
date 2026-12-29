@@ -425,7 +425,7 @@ test("says a round may have been saved when the directory sync fails", (t) => {
   try {
     assert.throws(() => saveTalkEntry(round, o), {
       message:
-        "The round may have been saved. Run the same command again to check. After midnight, add --on with the round's date.",
+        "This may have been saved. Run `talks` to check before you run the command again.",
     });
   } finally {
     mocked.mock.restore();
