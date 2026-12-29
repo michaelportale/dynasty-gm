@@ -5,7 +5,6 @@ import {
   type ReviewRow,
   type RookieDraft,
 } from "../analysis/journal.ts";
-import type { Asset } from "../domain/types.ts";
 import { NetworkError } from "../net.ts";
 import type { SleeperPublic } from "../sleeper/public.ts";
 import { ValueDataError } from "../values/csv.ts";
@@ -14,16 +13,16 @@ import type { ValueSource } from "../values/source.ts";
 import { journalError } from "./input.ts";
 import {
   decisionNames,
-  leaguemates,
-  readUsers,
+  decisionTerms,
+  LATER_MANAGERS,
+  otherSides,
+  seasonPeople,
   type Leaguemate,
 } from "./names.ts";
 import { leagueSeasons, type LeagueSeason } from "./seasons.ts";
 
 const INCOMPLETE =
   "Earlier seasons could not be read from Sleeper, so decisions saved under them may be missing. Retry later.";
-const LATER_MANAGERS =
-  "Leaguemate names come from each season's roster list, so a team that changed hands shows its later manager.";
 
 export interface ReviewDocument {
   readonly version: 1;
@@ -50,26 +49,6 @@ export interface ReviewDocument {
   }[];
 }
 
-/** Who was on each roster that season. Only names depend on it. */
-async function seasonPeople(
-  api: SleeperPublic,
-  season: LeagueSeason,
-  managerNames: ReadonlyMap<string, string>,
-): Promise<Leaguemate[]> {
-  let { rosters } = season;
-  try {
-    rosters ??= await api.rosters(season.leagueId);
-  } catch (e) {
-    if (!(e instanceof NetworkError)) throw e;
-    return [];
-  }
-  return leaguemates(
-    rosters,
-    await readUsers(api, season.leagueId),
-    managerNames,
-  );
-}
-
 /** Today's player names, or undefined when they cannot be read. */
 async function namingValues(
   source: Pick<ValueSource, "asOf" | "table">,
@@ -86,16 +65,10 @@ async function namingValues(
   }
 }
 
-function otherSides({ record }: ReviewRow): number[] {
-  return record.sides
-    .map((s) => s.rosterId)
-    .filter((id) => id !== record.scope.rosterId);
-}
-
 /** Whether a row shows any leaguemate by name rather than by roster number. */
 function namesSomeone(row: ReviewRow, people: readonly Leaguemate[]): boolean {
   const mine = row.record.scope.rosterId;
-  const shown = new Set(otherSides(row));
+  const shown = new Set(otherSides(row.record));
   for (const { sends } of row.record.sides)
     for (const { asset } of sends)
       if (asset.kind === "draft_pick") shown.add(asset.originalRosterId);
@@ -113,20 +86,13 @@ function documentRow(
   names: ReturnType<typeof decisionNames>,
 ): ReviewDocument["rows"][number] {
   const { record } = row;
-  const mine = record.scope.rosterId;
-  const sends = record.sides.flatMap((s) =>
-    s.sends.map((send) => ({ ...send, fromRosterId: s.rosterId })),
-  );
-  const label = ({ asset }: { asset: Asset }) => names.asset(asset);
   return {
     season: season ?? null,
     offerId: record.offerId,
     decidedAt: record.decidedAt,
     decision: record.decision,
     reason: record.reason,
-    leaguemates: otherSides(row).map(names.roster),
-    give: sends.filter((s) => s.fromRosterId === mine).map(label),
-    get: sends.filter((s) => s.toRosterId === mine).map(label),
+    ...decisionTerms(record, names),
     cuts: (record.assessment?.cuts ?? []).map((playerId) =>
       names.asset({ kind: "player", playerId }),
     ),

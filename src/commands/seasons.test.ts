@@ -34,6 +34,32 @@ test("returns the rosters it read", async () => {
   );
 });
 
+test("does not read again what the caller already has", async () => {
+  const fetch = fakeFetch({
+    [url("100")]: league("100", "2026", null),
+    [`${url("100")}/rosters`]: [{ roster_id: 6, owner_id: "7" }],
+  });
+  const { seasons, complete } = await leagueSeasons(
+    new SleeperPublic(fetch),
+    "200",
+    "7",
+    undefined,
+    {
+      league: league("200", "2027", "100"),
+      rosters: [{ roster_id: 3, owner_id: "7" }],
+    },
+  );
+  assert.equal(complete, true);
+  assert.deepEqual(
+    seasons.map((s) => [s.season, s.rosterIds]),
+    [
+      [2027, [3]],
+      [2026, [6]],
+    ],
+  );
+  assert.deepEqual(fetch.calls, [`${url("100")}/rosters`, url("100")]);
+});
+
 test("leaves the configured league's rosters unread when a roster is given", async () => {
   const { seasons } = await leagueSeasons(api(), "200", "7", 3);
   assert.deepEqual(

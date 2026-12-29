@@ -6,6 +6,7 @@ import type { Asset, Trade } from "../domain/types.ts";
 import { assessProposal } from "../proposal-report.ts";
 import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
 import { kickerTable } from "../testing/fixtures.ts";
+import type { History } from "./history.ts";
 import { CATEGORIES, type LeaguePrices } from "./league-price.ts";
 import { buildAnswer } from "./trade-answer.ts";
 import { currentPickTier, type ProposalInventory } from "./validity.ts";
@@ -43,6 +44,14 @@ function seasonPoints(games: Readonly<Record<string, number>>): SeasonPoints {
   };
 }
 
+const NO_HISTORY: History = {
+  status: "ok",
+  reason: null,
+  talks: [],
+  decisions: [],
+  omitted: { talks: 0, decisions: 0 },
+};
+
 function answer(
   give: string,
   get: string,
@@ -77,6 +86,7 @@ function answer(
     offer: null,
     holds: [],
     ruleNotes: [],
+    history: NO_HISTORY,
     prices,
   });
 }
@@ -301,6 +311,7 @@ describe("buildAnswer", () => {
         offer: null,
         holds: [],
         ruleNotes: [],
+        history: NO_HISTORY,
         prices: saved(passed, "ok"),
       }).caveats.join("\n");
     const assumed = /same assumed slot as the market total.*could change/;
@@ -353,6 +364,7 @@ describe("buildAnswer", () => {
       offer: null,
       holds: [],
       ruleNotes: [],
+      history: NO_HISTORY,
       prices: { status: "missing" },
     });
   }
@@ -472,6 +484,7 @@ describe("buildAnswer", () => {
           offer: null,
           holds: [],
           ruleNotes: [],
+          history: NO_HISTORY,
           prices: saved(true, "ok"),
         }).caveats,
       };

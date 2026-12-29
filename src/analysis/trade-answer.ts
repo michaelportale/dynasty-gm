@@ -12,6 +12,7 @@ import {
   STALE_AFTER_DAYS,
   type EvaluationContext,
 } from "./evaluator.ts";
+import type { History } from "./history.ts";
 import {
   applyLeaguePrice,
   CATEGORY_LABEL,
@@ -67,6 +68,8 @@ export interface TradeAnswer {
   };
   readonly leaguePrice: LeaguePriceAnswer;
   readonly weeklyPoints: PointsChange;
+  /** Past talks and decisions. They never move the verdict or a price. */
+  readonly history: History;
   readonly caveats: readonly string[];
   readonly report: readonly string[];
 }
@@ -123,6 +126,7 @@ export function buildAnswer({
   sketch = false,
   ruleNotes,
   prices,
+  history,
 }: AnswerFacts & {
   trade: Trade;
   inventory: ProposalInventory;
@@ -135,6 +139,7 @@ export function buildAnswer({
   /** Whether --hypothetical was used, which rules out a verdict by itself. */
   sketch?: boolean;
   ruleNotes: readonly RuleNote[];
+  history: History;
 }): TradeAnswer {
   const { values, rosterId } = context;
   const { validity, score } = report;
@@ -249,6 +254,7 @@ export function buildAnswer({
       .map(
         (rule) => `League rule note for ${String(rule.season)}: ${rule.note}`,
       ),
+    ...(history.reason === null ? [] : [history.reason]),
   ];
 
   return {
@@ -271,6 +277,7 @@ export function buildAnswer({
       compared.status === "ok"
         ? { ...compared, leftOut: compared.leftOut.map(name) }
         : { ...compared, missing: compared.missing.map(name) },
+    history,
     caveats: [...new Set(caveats)],
     report: report.lines,
   };

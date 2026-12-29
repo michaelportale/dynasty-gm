@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import type { HistorySource } from "../analysis/history.ts";
 import type { SleeperLeague, SleeperRoster } from "../sleeper/public.ts";
 import { SHA_NEW, table } from "../testing/fixtures.ts";
 import { proposalEvaluator } from "./evaluate-proposal.ts";
@@ -50,8 +51,17 @@ const offer = (transactionId: string) => ({
   receives: [player("101", 2, 1)],
 });
 
+const NOTHING_SAVED: HistorySource = {
+  status: "ok",
+  reason: null,
+  today: "2026-11-19",
+  talks: [],
+  decisions: [],
+  owners: new Map(),
+};
+
 /** Records offer 71 out of two offers in a temporary directory. */
-function recording(t: TestContext, failLater: boolean) {
+function recording(t: TestContext, failLater: boolean, past = NOTHING_SAVED) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "observed-"));
   t.after(() => {
     rmSync(root, { recursive: true, force: true });
@@ -96,6 +106,7 @@ function recording(t: TestContext, failLater: boolean) {
       if (failLater && ++evaluated === 2) throw new Error("Later offer.");
       return evaluate(...args);
     },
+    past,
     journalOptions: { now: new Date(nowTime), directory: journal },
     out: (line) => lines.push(line),
   });
@@ -122,4 +133,41 @@ test("prints the saved line right after the recorded offer", async (t) => {
     ).length,
     1,
   );
+});
+
+test("prints an offer's history before what became of its decision", async (t) => {
+  const leaguemate = { userId: "8", name: "Manager A" };
+  const { done, lines } = recording(t, false, {
+    ...NOTHING_SAVED,
+    owners: new Map([
+      [1, "7"],
+      [2, "8"],
+    ]),
+    talks: [
+      {
+        id: "e".repeat(64),
+        leaguemate,
+        rounds: [
+          {
+            id: "e".repeat(64),
+            sequence: 1,
+            loggedAt: nowTime,
+            corrected: false,
+            content: { leaguemate, date: "2026-11-18" },
+          },
+        ],
+      },
+    ],
+  });
+  await done;
+  const saved = lines.indexOf("Saved decision to your private journal.");
+  const section = [
+    "Past talks and decisions:",
+    "  Manager A, 18 Nov 2026, 1 round, open [eeeeeeee]",
+    "    18 Nov  no package said [eeeeeeee]",
+    "            you: not said    them: not said",
+  ];
+  assert.deepEqual(lines.slice(saved - section.length, saved), section);
+  // The second offer is from the same leaguemate and shows it again.
+  assert.equal(lines.filter((line) => line === section[0]).length, 2);
 });

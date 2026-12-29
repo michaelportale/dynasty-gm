@@ -282,7 +282,29 @@ test("keeps other scopes apart", (t) => {
 test("refuses a folder inside Git", () => {
   const directory = join(process.cwd(), ".local", "journal");
   assert.throws(() => saveTalkEntry(round, { directory }), /git|repository/i);
-  assert.throws(() => journalIsEmpty(directory), /git|repository/i);
+});
+
+test("a missing journal is empty wherever it would be, and an unsafe one is refused", (t) => {
+  const parent = join(sandbox(t).directory, "..", "repository");
+  const directory = join(parent, "journal");
+  mkdirSync(join(parent, ".git"), { recursive: true, mode: 0o700 });
+  assert.equal(journalIsEmpty(directory), true);
+  assert.throws(() => saveTalkEntry(round, { directory }), /repository/i);
+  assert.equal(fs.existsSync(directory), false);
+  mkdirSync(directory, { mode: 0o700 });
+  assert.throws(() => journalIsEmpty(directory), /repository/i);
+
+  // A link is there even when what it points to is not.
+  const dangling = parent + "-dangling";
+  symlinkSync(parent + "-missing", dangling);
+  assert.throws(() => journalIsEmpty(dangling), /link/i);
+  const safe = parent + "-safe";
+  mkdirSync(join(safe, "journal"), { recursive: true, mode: 0o700 });
+  symlinkSync(safe, parent + "-link");
+  assert.throws(
+    () => journalIsEmpty(join(parent + "-link", "journal")),
+    /link/i,
+  );
 });
 
 test("refuses a symbolic link and a shared folder", (t) => {

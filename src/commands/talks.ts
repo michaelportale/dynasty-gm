@@ -32,7 +32,7 @@ import {
   localDate,
   parseAssets,
 } from "./input.ts";
-import { AmbiguousName, findLeaguemate, safeLabel } from "./names.ts";
+import { AmbiguousName, findLeaguemate, folded, plainName } from "./names.ts";
 import type { TalksOptions } from "./options.ts";
 import { leagueSeasons } from "./seasons.ts";
 
@@ -59,7 +59,7 @@ const PLAYER_ID = /^player:([A-Za-z0-9_-]+)$/i;
  * Saved words and names were typed by other people. They stay on their own
  * line and cannot drive the terminal, while emoji keep their joiners.
  */
-function printable(line: string): string {
+export function printable(line: string): string {
   return line
     .replace(/\r\n|[\t\n\v\f\r\u0085\u2028\u2029]/gu, " ")
     .replace(/[\p{Cc}\p{Bidi_Control}]/gu, "");
@@ -143,9 +143,6 @@ async function loadTalks({ api, config, journal }: Command) {
 }
 
 type Filter = (talk: Talk) => boolean;
-/** Names compare the way findLeaguemate compares them. */
-const folded = (name: string) => safeLabel(name).toLowerCase();
-
 /** A leaguemate by a current name, or by any name saved in a talk. */
 async function withLeaguemate(
   { api, config }: Command,
@@ -158,7 +155,10 @@ async function withLeaguemate(
     talks.flatMap((talk) =>
       talk.rounds
         .map((round) => round.content.leaguemate)
-        .filter((mate) => folded(mate.name) === wanted)
+        // Saved with a roster ID when somebody else had the same name.
+        .filter(({ name }) =>
+          [name, plainName(name)].some((saved) => folded(saved) === wanted),
+        )
         .map((mate) => mate.userId),
     ),
   );
@@ -256,7 +256,7 @@ function lastRound({ rounds }: Talk): Round {
   if (!last) throw new Error("A talk has no rounds.");
   return last;
 }
-function newestFirst(a: Talk, b: Talk): number {
+export function newestFirst(a: Talk, b: Talk): number {
   const x = lastRound(a),
     y = lastRound(b);
   return (

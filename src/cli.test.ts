@@ -138,13 +138,33 @@ function routes(rosterPositions = ["QB", "RB", "WR", "TE", "FLEX", "BN"]) {
   };
 }
 
+/** SYNTHETIC points: ten scored weeks of the current season. */
+function matchupRoutes() {
+  return {
+    "https://api.sleeper.app/v1/state/nfl": {
+      season: "2026",
+      week: 11,
+      leg: 11,
+      season_type: "regular",
+    },
+    ...Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [
+        `${SLEEPER}/matchups/${String(i + 1)}`,
+        [{ roster_id: 6, players_points: { "101": 18, "102": 12 } }],
+      ]),
+    ),
+  };
+}
+
 const root = mkdtempSync(join(tmpdir(), "dynasty-gm-cli-"));
 after(() => {
   rmSync(root, { recursive: true, force: true });
 });
+// Evaluating reads the journal, so a run whose env names none stays in here.
+process.env.DYNASTY_GM_JOURNAL_DIR = join(root, "unnamed-journal");
 let count = 0;
 
-/** A private directory holding a synthetic league config. */
+/** A private directory holding a synthetic league config and its journal. */
 function workspace(): { dir: string; env: NodeJS.ProcessEnv } {
   const dir = join(root, String(count++));
   mkdirSync(dir);
@@ -153,7 +173,13 @@ function workspace(): { dir: string; env: NodeJS.ProcessEnv } {
     path,
     JSON.stringify({ leagueId: LEAGUE, userId: USER, account: "manager_l" }),
   );
-  return { dir, env: { DYNASTY_GM_CONFIG: path } };
+  return {
+    dir,
+    env: {
+      DYNASTY_GM_CONFIG: path,
+      DYNASTY_GM_JOURNAL_DIR: join(dir, "journal"),
+    },
+  };
 }
 
 /** A saved track record for the synthetic league. SYNTHETIC tallies. */
@@ -973,7 +999,7 @@ describe("Python reader v1 contract", () => {
     assert.ok(config);
     for (const path of [relative(process.cwd(), config), config]) {
       const result = await run(["evaluate", "--offer", id], {
-        env: { DYNASTY_GM_CONFIG: path },
+        env: { ...loaded.env, DYNASTY_GM_CONFIG: path },
         fetch: loaded.fetch,
       });
       assert.equal(result.code, 0, result.text);
@@ -995,7 +1021,7 @@ describe("Python reader v1 contract", () => {
     const link = join(other.dir, "link");
     symlinkSync(child, link, "dir");
     const result = await run(["evaluate", "--offer", id], {
-      env: { DYNASTY_GM_CONFIG: `${link}/../league.json` },
+      env: { ...intended.env, DYNASTY_GM_CONFIG: `${link}/../league.json` },
       fetch: intended.fetch,
     });
     assert.equal(result.code, 0, result.text);
@@ -1010,7 +1036,7 @@ describe("Python reader v1 contract", () => {
     const link = join(intended.dir, "linked.json");
     symlinkSync(join(target.dir, "league.json"), link);
     const result = await run(["evaluate", "--offer", id], {
-      env: { DYNASTY_GM_CONFIG: link },
+      env: { ...intended.env, DYNASTY_GM_CONFIG: link },
       fetch: intended.fetch,
     });
     assert.equal(result.code, 0, result.text);
@@ -2390,23 +2416,6 @@ describe("evaluate --json", () => {
     "alpha runner, 2027 1st",
   ];
 
-  /** SYNTHETIC points: ten scored weeks of the current season. */
-  function matchupRoutes() {
-    return {
-      "https://api.sleeper.app/v1/state/nfl": {
-        season: "2026",
-        week: 11,
-        leg: 11,
-        season_type: "regular",
-      },
-      ...Object.fromEntries(
-        Array.from({ length: 10 }, (_, i) => [
-          `${SLEEPER}/matchups/${String(i + 1)}`,
-          [{ roster_id: 6, players_points: { "101": 18, "102": 12 } }],
-        ]),
-      ),
-    };
-  }
   const scored = () => fakeFetch({ ...routes(), ...matchupRoutes() });
 
   async function answered(
@@ -2906,7 +2915,9 @@ describe("evaluate --json", () => {
     assert.equal(saved.observedAt, null);
     assert.equal(saved.retrievedAt, undefined);
     assert.equal(saved.decidedAt, "2026-11-19T12:00:00.000Z");
-    assert.deepEqual(saved.offerEvidence.answer, body.answers[0]);
+    const { history, ...answer } = body.answers[0] ?? {};
+    assert.equal(history?.status, "ok");
+    assert.deepEqual(saved.offerEvidence.answer, answer);
     assert.deepEqual(Object.keys(saved.offerEvidence).sort(), [
       "answer",
       "assessment",
@@ -2964,7 +2975,12 @@ describe("evaluate --json", () => {
       status: "failed",
       reason: "Conflicting reason for an existing immutable decision.",
     });
-    assert.deepEqual(conflict.body.answers, first.answers);
+    // The first run's decision is history by now. Nothing else changed.
+    const [before] = first.answers;
+    const [after] = conflict.body.answers;
+    assert.ok(before && after);
+    assert.equal(after.history.decisions[0]?.reason, "Keep WR depth.");
+    assert.deepEqual({ ...after, history: before.history }, before);
     const text = await run(changed, { env });
     assert.equal(text.code, 1);
     assert.match(text.text, /^Conflicting reason for an existing/m);
@@ -3179,10 +3195,9 @@ describe("evaluate --json", () => {
     const json = journalled(inbox([quiet], "2026-11-19T11:00:00Z"));
     const first = await answered(record, { env: json.env });
     assert.ok(first.body.recorded?.status === "saved");
-    assert.deepEqual(
-      records(json.dir)[0]?.offerEvidence.answer,
-      first.body.answers[0],
-    );
+    const { history, ...answer } = first.body.answers[0] ?? {};
+    assert.equal(history?.status, "ok");
+    assert.deepEqual(records(json.dir)[0]?.offerEvidence.answer, answer);
     assert.deepEqual(
       Object.keys(records(json.dir)[0]?.offerEvidence ?? {}).sort(),
       [...keys, "answer"].sort(),
@@ -3791,7 +3806,7 @@ describe("talk", () => {
   const NEXT = "100000000000000002";
   const NEXT_URL = `https://api.sleeper.app/v1/league/${NEXT}`;
   /** The same league under next season's ID, and the config moved to it. */
-  function renew(s: ReturnType<typeof setup>): Record<string, unknown> {
+  function renew(s: { readonly dir: string }): Record<string, unknown> {
     const old: Record<string, unknown> = league();
     writeFileSync(
       join(s.dir, "league.json"),
@@ -4500,6 +4515,44 @@ describe("talk", () => {
       assert.match(await s.error("--player", "Echo Tight"), refusal);
     });
 
+    it("finds a talk by the plain name its leaguemate shares", async () => {
+      const s = listing();
+      const users = (...people: [string, string][]) =>
+        league({
+          [`${SLEEPER}/users`]: people.map(([user_id, display_name]) => ({
+            user_id,
+            display_name,
+          })),
+        });
+      const D = "700000000000000004";
+      s.use(users([MATE, "Twin"], [D, "Manager D"]));
+      const plain = await s.saved(["--with", "Twin", "--me", "warm"]);
+      s.use(users([MATE, "Twin"], [D, "Twin"]));
+      // Only one of them has a talk, so the name is clear enough.
+      assert.deepEqual(await s.ids("--with", "Twin"), [plain.roundId]);
+      assert.deepEqual(await s.ids("--with", "Twin (roster 2)"), [
+        plain.roundId,
+      ]);
+      const other = await s.saved(["--with", "4", "--me", "cool"]);
+      assert.equal(other.talk?.leaguemate, "Twin (roster 4)");
+      assert.match(await s.error("--with", "Twin"), /fits rosters 2, 4/);
+      // Neither goes by that name now, but both talks were saved under it.
+      s.use(users([MATE, "Manager B"], [D, "Manager D"]));
+      assert.deepEqual(await s.ids("--with", "twin"), [
+        other.roundId,
+        plain.roundId,
+      ]);
+      const wrongPick = await run(
+        ["talk", "--with", "4", "--get", "2027 1st from roster 9"],
+        {
+          env: s.env,
+          fetch: fakeFetch(users([MATE, "Twin"], [D, "Twin"])),
+        },
+      );
+      // That list prints each roster ID itself.
+      assert.match(wrongPick.text, / 2 \(Twin\), .* 4 \(Twin\),/);
+    });
+
     it("lists the rest when one file is damaged", async () => {
       const s = listing();
       const bad = await s.saved([...withB, "--them-said", SAID]);
@@ -4571,6 +4624,692 @@ describe("talk", () => {
       // JSON keeps the words exactly.
       assert.deepEqual((await s.document()).talks, [talk]);
       assert.equal(talk?.rounds[0]?.them.said, said);
+    });
+  });
+
+  describe("history in a trade answer", () => {
+    const D = "700000000000000004";
+    const withD = ["--with", "Manager D"];
+    const swap = [
+      "evaluate",
+      "--give",
+      "Alpha Runner",
+      "--get",
+      "Bravo Catcher",
+    ];
+    const passed = ["--decision", "pass", "--reason", "Too old."];
+    const NOTHING = {
+      status: "ok",
+      reason: null,
+      talks: [],
+      decisions: [],
+      omitted: { talks: 0, decisions: 0 },
+    };
+    const EARLIER =
+      "Past talks and decisions from earlier seasons could not be read. Retry later.";
+    const NAMES =
+      "Leaguemate names come from each season's roster list, so a team that changed hands shows its later manager.";
+    const talksUnread = (season: string) =>
+      `Saved talks for ${season} could not be read, so they are not shown. A corrected or withdrawn round may show in its old form.`;
+    const damagedTalk = (id: string) =>
+      `A saved entry is damaged and was left out: ${id.slice(0, 8)}. A corrected or withdrawn round may show in its old form.`;
+
+    function evaluating() {
+      const s = setup();
+      let world: Record<string, unknown> = league();
+      const text = (
+        args: readonly string[] = swap,
+        now?: string,
+        fetch = fakeFetch(world),
+      ) => run(args, { env: s.env, fetch, ...(now !== undefined && { now }) });
+      const json = async (...given: Parameters<typeof text>) => {
+        const [args = swap, ...rest] = given;
+        const r = await text([...args, "--json"], ...rest);
+        assert.equal(r.text.split("\n").length, 1, r.text);
+        return { code: r.code, body: JSON.parse(r.text) as AnswerEnvelope };
+      };
+      return {
+        ...s,
+        text,
+        json,
+        world: () => world,
+        use: (next: Record<string, unknown>) => {
+          world = next;
+          s.use(next);
+        },
+        /** The only answer of a run that must work. */
+        answer: async (...given: Parameters<typeof text>) => {
+          const { code, body } = await json(...given);
+          assert.equal(code, 0);
+          const [answer, ...more] = body.answers;
+          assert.ok(answer);
+          assert.deepEqual(more, []);
+          return answer;
+        },
+        decide: async (args: readonly string[] = swap, now?: string) => {
+          const r = await text([...args, ...passed], now);
+          assert.equal(r.code, 0, r.text);
+          assert.match(r.text, /^Saved decision/m);
+        },
+        /** The one saved file that holds a decision. */
+        decisionFile: () => {
+          const [path, ...more] = files(s.dir).filter((file) =>
+            readFileSync(file, "utf8").includes('"offerId"'),
+          );
+          assert.ok(path);
+          assert.deepEqual(more, []);
+          return path;
+        },
+      };
+    }
+    /** The verdict of the same trade with nothing saved. */
+    const market = async () => (await evaluating().answer()).market;
+    const section = (text: string) => {
+      const [, after] = text.split("Past talks and decisions:\n");
+      assert.ok(after !== undefined, text);
+      return after.split("\n").slice(
+        0,
+        after.split("\n").findIndex((l) => !l.startsWith("  ")),
+      );
+    };
+
+    it("shows a past talk without being asked", async () => {
+      const s = evaluating();
+      const loose = await s.saved([...withB, "--get-loose", "a running back"]);
+      const other = await s.saved([...withD, "--get", "Bravo Catcher"]);
+      const { history } = await s.answer();
+      assert.equal(history.status, "ok");
+      assert.deepEqual(
+        history.talks.map((t) => [t.id, t.matched]),
+        [
+          // Logged on one day, so the last one logged comes first.
+          [other.roundId, { leaguemate: false, assets: ["Bravo Catcher"] }],
+          [loose.roundId, { leaguemate: true, assets: [] }],
+        ],
+      );
+      assert.deepEqual(history.talks[1]?.rounds, loose.talk?.rounds);
+      // Neither the leaguemate nor the players came up before.
+      const unrelated = await s.answer([
+        "evaluate",
+        "--give",
+        "2027 2nd",
+        "--get",
+        "Foxtrot Catcher",
+      ]);
+      assert.deepEqual(unrelated.history, NOTHING);
+    });
+
+    it("shows a past decision", async () => {
+      const s = evaluating();
+      await s.decide(swap, "2026-11-14T12:00:00Z");
+      assert.deepEqual((await s.answer()).history, {
+        ...NOTHING,
+        decisions: [
+          {
+            season: 2026,
+            date: "2026-11-14",
+            decision: "pass",
+            reason: "Too old.",
+            leaguemates: ["Manager B"],
+            give: ["Alpha Runner"],
+            get: ["Bravo Catcher"],
+            matched: {
+              leaguemate: true,
+              assets: ["Alpha Runner", "Bravo Catcher"],
+            },
+          },
+        ],
+      });
+      // Names are a courtesy: without them nothing is missing.
+      s.use({ ...league(), [`${SLEEPER}/users`]: undefined });
+      const { history } = await s.answer();
+      assert.equal(history.status, "ok");
+      assert.deepEqual(history.decisions[0]?.leaguemates, ["roster 2"]);
+    });
+
+    it("shows the later of two decisions made in one day first", async () => {
+      const s = evaluating();
+      await s.decide(swap, "2026-11-14T12:00:00Z");
+      const hold = ["--decision", "hold", "--reason", "Wait."];
+      await s.text([...swap, ...hold], "2026-11-14T13:00:00Z");
+      const { history } = await s.answer();
+      assert.deepEqual(
+        history.decisions.map((d) => d.decision),
+        ["hold", "pass"],
+      );
+    });
+
+    it("prints a trade with several assets on a side", async () => {
+      const s = evaluating();
+      const bigger = [
+        "evaluate",
+        "--give",
+        "Alpha Runner, 2027 2nd",
+        "--get",
+        "Bravo Catcher",
+        "--decision",
+        "accept",
+        "--reason",
+        "Worth it.",
+      ];
+      const r = await s.text(bigger, "2026-11-14T12:00:00Z");
+      assert.match(r.text, /^Saved decision/m);
+      assert.deepEqual(section((await s.text()).text), [
+        '  You accepted on 14 Nov 2026 (Manager B): 2027 2nd (your own) + Alpha Runner for Bravo Catcher. "Worth it."',
+        `  ${NAMES}`,
+      ]);
+    });
+
+    it("dates a decision by the local day", async () => {
+      const s = evaluating();
+      process.env.TZ = "America/New_York";
+      try {
+        await s.decide(swap, "2026-11-15T02:00:00Z");
+        const { history } = await s.answer();
+        assert.equal(history.decisions[0]?.date, "2026-11-14");
+      } finally {
+        process.env.TZ = "UTC";
+      }
+    });
+
+    it("never matches a player who was only a hypothetical cut", async () => {
+      const s = evaluating();
+      const rosters = (
+        league()[`${SLEEPER}/rosters`] as { roster_id: number }[]
+      ).map((r) => (r.roster_id === 6 ? { ...r, players: ["101", "105"] } : r));
+      s.use(league({ [`${SLEEPER}/rosters`]: rosters }));
+      await s.decide([...swap, "--cut", "Echo Tight"]);
+      const { history } = await s.answer([
+        "evaluate",
+        "--give",
+        "Echo Tight",
+        "--get",
+        "Delta Thrower",
+      ]);
+      assert.deepEqual(history, NOTHING);
+    });
+
+    it("finds history after the league renews", async () => {
+      const s = evaluating();
+      const { roundId } = await s.saved([...withB, "--me", "warm"]);
+      const pick = ["2027 1st from roster 4", "--with", "4"];
+      await s.decide(["evaluate", "--give", "Alpha Runner", "--get", ...pick]);
+      // Manager B holds another roster number now, and roster 4 a new manager.
+      const world = {
+        ...renew(s),
+        [`${NEXT_URL}/rosters`]: [
+          { roster_id: 1, owner_id: "700000000000000001", players: ["107"] },
+          { roster_id: 2, owner_id: null, players: ["103"] },
+          { roster_id: 3, owner_id: MATE, players: ["102"] },
+          { roster_id: 4, owner_id: "700000000000000005", players: ["104"] },
+          { roster_id: 5, owner_id: D, players: ["106"] },
+          { roster_id: 6, owner_id: USER, players: ["101"] },
+        ],
+      };
+      s.use(world);
+      const later = "2026-12-01T12:00:00Z";
+      const fetch = fakeFetch(world);
+      const { history } = await s.answer(swap, later, fetch);
+      assert.equal(history.status, "ok");
+      assert.deepEqual(
+        history.talks.map((t) => [t.id, t.matched.leaguemate]),
+        [[roundId, true]],
+      );
+      assert.deepEqual(
+        history.decisions.map((d) => [d.season, d.leaguemates, d.matched]),
+        [
+          [
+            2026,
+            ["Manager D"],
+            { leaguemate: false, assets: ["Alpha Runner"] },
+          ],
+        ],
+      );
+      const times = (url: string) =>
+        fetch.calls.filter((call) => call === url).length;
+      // Evaluating reads this season's league and rosters, and history reuses them.
+      assert.equal(times(NEXT_URL), 1);
+      assert.equal(times(`${NEXT_URL}/rosters`), 1);
+      assert.equal(times(`${SLEEPER}/rosters`), 1);
+      // Nothing was decided this season, so nobody needs naming in it.
+      assert.equal(times(`${NEXT_URL}/users`), 0);
+      assert.equal(times(`${SLEEPER}/users`), 1);
+
+      const moved =
+        "2027 1st (Manager D's) (that team has a different manager now)";
+      const again = ["evaluate", "--give", "Alpha Runner", "--get", ...pick];
+      const held = await s.answer(again, later);
+      assert.deepEqual(held.history.decisions[0]?.matched.assets, [
+        "Alpha Runner",
+        moved,
+      ]);
+      assert.deepEqual(section((await s.text(again, later)).text), [
+        '  You passed on 19 Nov 2026 (Manager D): Alpha Runner for 2027 1st (Manager D\'s). "Too old."',
+        `    ${moved}`,
+        `  ${NAMES}`,
+      ]);
+    });
+
+    it("leaves the verdict alone", async () => {
+      const s = evaluating();
+      s.use(league(matchupRoutes()));
+      const before = await s.answer();
+      assert.equal(before.weeklyPoints.status, "ok");
+      assert.deepEqual(before.history, NOTHING);
+      await s.saved(example);
+      await s.decide();
+      const { history, ...after } = await s.answer();
+      assert.equal(history.talks.length, 1);
+      assert.equal(history.decisions.length, 1);
+      assert.deepEqual({ ...after, history: NOTHING }, before);
+    });
+
+    it("prints history in the text report", async () => {
+      const s = evaluating();
+      const plain = await s.text();
+      assert.doesNotMatch(plain.text, /Past talks/);
+      const { roundId } = await s.saved([
+        ...withB,
+        "--give",
+        "Alpha Runner",
+        "--them",
+        "cold",
+        "--them-said",
+        "wants\na 1st",
+      ]);
+      await s.decide(swap, "2026-11-14T12:00:00Z");
+      const id = `[${roundId.slice(0, 8)}]`;
+      const lines = [
+        `  Manager B, 19 Nov 2026, 1 round, open ${id}`,
+        `    19 Nov  you give Alpha Runner; you get not said ${id}`,
+        '            you: not said    them: cold, "wants a 1st"',
+        '  You passed on 14 Nov 2026 (Manager B): Alpha Runner for Bravo Catcher. "Too old."',
+        `  ${NAMES}`,
+      ];
+      const r = await s.text();
+      assert.equal(r.code, 0);
+      assert.equal(
+        r.text,
+        plain.text.replace(
+          ATTRIBUTION,
+          ["Past talks and decisions:", ...lines, ATTRIBUTION].join("\n"),
+        ),
+      );
+      // A trade with nothing in common stays as it was.
+      const other = ["--give", "2027 2nd", "--get", "Foxtrot Catcher"];
+      const quiet = await s.text(["evaluate", ...other]);
+      assert.doesNotMatch(quiet.text, /Past talks/);
+    });
+
+    it("keeps a decision's reason on one line", async () => {
+      const s = evaluating();
+      const reason = "no\ndeal\u001b[31m";
+      await s.text([...swap, "--decision", "hold", "--reason", reason]);
+      const [line] = section((await s.text()).text);
+      assert.equal(
+        line,
+        '  You held on 19 Nov 2026 (Manager B): Alpha Runner for Bravo Catcher. "no deal[31m"',
+      );
+    });
+
+    it("counts what it leaves out", async () => {
+      const s = evaluating();
+      for (const day of [1, 2, 3, 4, 5, 6, 7])
+        await s.saved([
+          ...withB,
+          "--me",
+          "warm",
+          "--new",
+          "--on",
+          `2026-11-0${String(day)}`,
+        ]);
+      const text = async () => section((await s.text()).text).at(-1);
+      assert.equal(
+        await text(),
+        "  Not shown: 2 talks. `talks` and `review` list them all.",
+      );
+      for (const day of [13, 14, 15, 16, 17, 18])
+        await s.decide(swap, `2026-11-${String(day)}T12:00:00Z`);
+      const { history } = await s.answer();
+      assert.deepEqual(history.omitted, { talks: 2, decisions: 1 });
+      assert.equal(history.decisions[0]?.date, "2026-11-18");
+      assert.equal(
+        await text(),
+        "  Not shown: 2 talks and 1 decision. `talks` and `review` list them all.",
+      );
+    });
+
+    /** Offers 71 from Manager B and 72 from Manager D. */
+    function inbox(dir: string) {
+      const player = (playerId: string, from: number, to: number) => ({
+        kind: "player",
+        label: playerId,
+        playerId,
+        senderRosterId: from,
+        recipientRosterId: to,
+      });
+      const offer = (id: string, rosterId: number, playerId: string) => ({
+        transactionId: id,
+        direction: "incoming",
+        partner: `Partner ${id}`,
+        participantRosterIds: [6, rosterId],
+        consenterRosterIds: [rosterId],
+        warnings: [],
+        unresolvedFaab: [],
+        sends: [player("101", 6, rosterId)],
+        receives: [player(playerId, rosterId, 6)],
+      });
+      mkdirSync(join(dir, "sleeper"));
+      writeFileSync(
+        join(dir, "sleeper", "latest.json"),
+        JSON.stringify({
+          leagueId: LEAGUE,
+          userId: USER,
+          myRosterId: 6,
+          retrievedAt: "2026-11-19T11:00:00Z",
+          possiblyTruncated: false,
+          warnings: [],
+          offers: [offer("71", 2, "102"), offer("72", 4, "104")],
+        }),
+      );
+    }
+
+    it("gives each offer its own history", async () => {
+      const s = evaluating();
+      inbox(s.dir);
+      const b = await s.saved([...withB, "--me", "warm"]);
+      const d = await s.saved([...withD, "--me", "cool"]);
+      const all = ["evaluate", "--offers"];
+      const { body } = await s.json(all);
+      assert.deepEqual(
+        body.answers.map((a) => [
+          a.offer?.id,
+          a.history.talks.map((t) => t.id),
+        ]),
+        [
+          ["71", [b.roundId]],
+          ["72", [d.roundId]],
+        ],
+      );
+      const { text } = await s.text(all);
+      const [, first = "", second = ""] = text.split(/^\[INCOMING\]/mu);
+      assert.match(first, /offer 71\n[^]*\nPast talks.*:\n {2}Manager B, /);
+      assert.doesNotMatch(first, /Manager D/);
+      assert.match(second, /offer 72\n[^]*\nPast talks.*:\n {2}Manager D, /);
+      assert.doesNotMatch(second, /Manager B/);
+      const one = await s.text(["evaluate", "--offer", "72"]);
+      assert.equal(one.text.split("Past talks").length, 2);
+      assert.match(one.text, /Manager D, /);
+      assert.doesNotMatch(one.text, /Manager B/);
+    });
+
+    it("keeps history out of saved decisions", async () => {
+      for (const offered of [false, true]) {
+        const s = evaluating();
+        inbox(s.dir);
+        const damaged = await s.saved([...withD, "--me", "warm"]);
+        const path = files(s.dir)[0];
+        assert.ok(path);
+        await s.saved([...withB, "--them-said", SAID]);
+        writeFileSync(path, "damaged");
+        const { code, body } = await s.json(
+          offered
+            ? ["evaluate", "--offer", "71", "--record", "71", ...passed]
+            : [...swap, ...passed],
+        );
+        assert.equal(code, 0);
+        const [printed] = body.answers;
+        assert.ok(printed);
+        const { history, ...answer } = printed;
+        assert.equal(history.talks[0]?.rounds[0]?.them.said, SAID);
+        // Read before saving, so a decision is not its own history.
+        assert.deepEqual(history.decisions, []);
+        const caveat = damagedTalk(damaged.roundId);
+        assert.equal(answer.caveats.filter((c) => c === caveat).length, 1);
+        const saved = readFileSync(s.decisionFile(), "utf8");
+        assert.doesNotMatch(saved, /"history"|PrivateWords|is damaged/);
+        const { record } = JSON.parse(saved) as {
+          record: { offerEvidence: { answer: unknown } };
+        };
+        assert.deepEqual(record.offerEvidence.answer, {
+          ...answer,
+          caveats: answer.caveats.filter((c) => c !== caveat),
+        });
+        const next = await s.json(swap);
+        assert.equal(next.body.answers[0]?.history.decisions.length, 1);
+      }
+    });
+
+    it("asks Sleeper for nothing more when nothing was ever saved", async () => {
+      const s = evaluating();
+      const world = renew(s);
+      const fetch = fakeFetch(world);
+      const answer = await s.answer(swap, undefined, fetch);
+      assert.deepEqual(answer.history, NOTHING);
+      assert.deepEqual(answer.market, await market());
+      assert.ok(!fetch.calls.some((url) => url.includes("/users")));
+      assert.ok(!fetch.calls.some((url) => url.includes(LEAGUE)));
+      for (const url of [NEXT_URL, `${NEXT_URL}/rosters`])
+        assert.equal(fetch.calls.filter((call) => call === url).length, 1);
+    });
+
+    /** What an answer says about history it could not fully read. */
+    async function checkProblem(
+      s: ReturnType<typeof evaluating>,
+      status: string,
+      reason: string,
+      now?: string,
+      fetch?: ReturnType<typeof fakeFetch>,
+    ) {
+      const answer = await s.answer(swap, now, fetch);
+      assert.equal(answer.history.status, status);
+      assert.equal(answer.history.reason, reason);
+      assert.equal(answer.caveats.filter((c) => c === reason).length, 1);
+      assert.deepEqual(answer.market, await market());
+      const r = await s.text(swap, now, fetch);
+      assert.equal(r.code, 0);
+      assert.equal(section(r.text)[0], `  ${reason}`);
+      return answer.history;
+    }
+
+    it("says when earlier seasons could not be read", async () => {
+      const s = evaluating();
+      const earlier = await s.saved([...withB, "--me", "warm"]);
+      const readable = renew(s);
+      s.use(readable);
+      const next = await s.saved([...withB, "--me", "cool"]);
+      const rounds = async () =>
+        (await checkProblem(s, "partial", EARLIER)).talks.map((t) =>
+          t.rounds.map((r) => r.id),
+        );
+      s.use({ ...readable, [`${SLEEPER}/rosters`]: undefined });
+      assert.deepEqual(await rounds(), [[next.roundId]]);
+      // The rosters were read, so that season's log can still be.
+      s.use({ ...readable, [SLEEPER]: undefined });
+      assert.deepEqual(await rounds(), [[earlier.roundId, next.roundId]]);
+    });
+
+    it("survives a response whose body cannot be closed", async () => {
+      const s = evaluating();
+      const { roundId } = await s.saved([...withB, "--me", "cool"]);
+      await s.decide();
+      /** Serves the world, but reading `broken` throws no NetworkError. */
+      const except = (broken: string) => {
+        const served = fakeFetch(s.world());
+        const cancel = () => {
+          throw new RangeError("PrivateWords");
+        };
+        return Object.assign(
+          (url: string, init: RequestInit) =>
+            url === broken
+              ? Promise.resolve(
+                  new Response(new ReadableStream({ cancel }), { status: 500 }),
+                )
+              : served(url, init),
+          { calls: served.calls, inits: served.inits },
+        );
+      };
+      const unnamed = await s.answer(
+        swap,
+        undefined,
+        except(`${SLEEPER}/users`),
+      );
+      assert.equal(unnamed.history.status, "ok");
+      assert.deepEqual(unnamed.history.decisions[0]?.leaguemates, ["roster 2"]);
+
+      s.use({ ...renew(s), [`${NEXT_URL}/users`]: undefined });
+      const earlier = except(`${SLEEPER}/rosters`);
+      const shown = await checkProblem(
+        s,
+        "partial",
+        EARLIER,
+        undefined,
+        earlier,
+      );
+      assert.deepEqual([shown.talks, shown.decisions], [[], []]);
+      s.use({
+        ...s.world(),
+        [`${NEXT_URL}/users`]: [{ user_id: MATE, display_name: "Manager B" }],
+      });
+      const next = await s.saved([...withB, "--me", "warm"]);
+      assert.equal(next.talk?.id, roundId);
+      const { talks } = await checkProblem(
+        s,
+        "partial",
+        EARLIER,
+        undefined,
+        earlier,
+      );
+      assert.deepEqual(
+        talks.map((t) => t.rounds.map((r) => r.id)),
+        [[next.roundId]],
+      );
+    });
+
+    it("skips a damaged talk file", async () => {
+      const s = evaluating();
+      const bad = await s.saved([...withB, "--them-said", SAID]);
+      const [path] = files(s.dir);
+      assert.ok(path);
+      const good = await s.saved([...withB, "--me", "warm", "--new"]);
+      writeFileSync(path, "damaged");
+      const { talks } = await checkProblem(
+        s,
+        "partial",
+        damagedTalk(bad.roundId),
+      );
+      assert.deepEqual(
+        talks.map((t) => t.id),
+        [good.roundId],
+      );
+    });
+
+    it("prints a problem even when nothing matches", async () => {
+      const s = evaluating();
+      const { roundId } = await s.saved([...withB, "--me", "warm"]);
+      const [path] = files(s.dir);
+      assert.ok(path);
+      writeFileSync(path, "damaged");
+      const { text } = await s.text();
+      assert.deepEqual(section(text), [`  ${damagedTalk(roundId)}`]);
+    });
+
+    it("leaves out a season whose decisions cannot be read", async () => {
+      const reason = (season: string) =>
+        `Saved decisions for ${season} could not be read, so they are not shown.`;
+      const s = evaluating();
+      await s.decide(swap, "2026-11-14T12:00:00Z");
+      const { roundId } = await s.saved([...withB, "--me", "warm"]);
+      const path = s.decisionFile();
+      writeFileSync(path, "damaged");
+      const shown = await checkProblem(s, "partial", reason("2026"));
+      assert.deepEqual(shown.decisions, []);
+      assert.deepEqual(
+        shown.talks.map((t) => t.id),
+        [roundId],
+      );
+      // The other season's decisions are still shown.
+      const readable = renew(s);
+      s.use(readable);
+      await s.decide(swap, "2026-11-18T12:00:00Z");
+      const both = await checkProblem(s, "partial", reason("2026"));
+      assert.deepEqual(
+        both.decisions.map((d) => d.season),
+        [2027],
+      );
+      s.use({ ...readable, [SLEEPER]: undefined });
+      await checkProblem(s, "partial", `${EARLIER} ${reason("one season")}`);
+    });
+
+    it("leaves out a season whose talks cannot be read", async () => {
+      const s = evaluating();
+      await s.saved([...withB, "--me", "warm"]);
+      const [path] = files(s.dir);
+      assert.ok(path);
+      await s.decide(swap, "2026-11-14T12:00:00Z");
+      chmodSync(dirname(path), 0o755);
+      const { talks, decisions } = await checkProblem(
+        s,
+        "partial",
+        talksUnread("2026"),
+      );
+      assert.deepEqual(talks, []);
+      assert.equal(decisions.length, 1);
+      // With the decisions refused too, nothing was read at all.
+      chmodSync(dirname(s.decisionFile()), 0o755);
+      await checkProblem(
+        s,
+        "unavailable",
+        "Past talks and decisions could not be read. Journal directory needs owner-private permissions.",
+      );
+    });
+
+    it("says a withdrawn round may show when its withdrawal is unreadable", async () => {
+      const s = evaluating();
+      const { roundId } = await s.saved([...withB, "--me", "warm"]);
+      const earlier = new Set(files(s.dir));
+      s.use(renew(s));
+      await s.saved(["--retract", roundId, "--reason", "Misheard."]);
+      assert.deepEqual((await s.answer()).history, NOTHING);
+      const [withdrawal, ...more] = files(s.dir).filter(
+        (path) => !earlier.has(path),
+      );
+      assert.ok(withdrawal);
+      assert.deepEqual(more, []);
+      chmodSync(dirname(withdrawal), 0o755);
+      const { talks } = await checkProblem(s, "partial", talksUnread("2027"));
+      assert.deepEqual(
+        talks.map((t) => t.id),
+        [roundId],
+      );
+    });
+
+    it("answers without a caveat where a journal could not be saved", async () => {
+      const s = evaluating();
+      mkdirSync(join(s.dir, ".git"));
+      const answer = await s.answer();
+      assert.deepEqual(answer.history, NOTHING);
+      assert.doesNotMatch(answer.caveats.join("\n"), /Past talks/);
+      const refused = await s.text([...swap, ...passed]);
+      assert.equal(refused.code, 1);
+      assert.match(refused.text, /outside a Git repository/);
+      assert.deepEqual(files(s.dir), []);
+    });
+
+    it("answers when the journal is unsafe to read", async () => {
+      const s = evaluating();
+      mkdirSync(join(s.dir, "journal"), { mode: 0o755 });
+      chmodSync(join(s.dir, "journal"), 0o755);
+      const fetch = fakeFetch(s.world());
+      const history = await checkProblem(
+        s,
+        "unavailable",
+        "Past talks and decisions could not be read. Journal directory needs owner-private permissions.",
+        undefined,
+        fetch,
+      );
+      assert.deepEqual([history.talks, history.decisions], [[], []]);
+      assert.ok(!fetch.calls.some((url) => url.includes("/users")));
     });
   });
 });

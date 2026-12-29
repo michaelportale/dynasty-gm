@@ -11,12 +11,14 @@ import {
 } from "./commands/input.ts";
 export { CliError, parseAssets } from "./commands/input.ts";
 import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
+import { loadHistory, renderHistory } from "./commands/load-history.ts";
 import { observedOffers } from "./commands/observed-offers.ts";
 import { readUsers, safeLabel } from "./commands/names.ts";
 import { review } from "./commands/review.ts";
 import { recordedLine, tryRecord } from "./commands/record-decision.ts";
 import { talk } from "./commands/talk.ts";
 import { talks } from "./commands/talks.ts";
+import { matchHistory } from "./analysis/history.ts";
 import {
   buildAnswer,
   type AnswerEnvelope,
@@ -264,6 +266,15 @@ export async function main(
           ),
         }
       : undefined;
+    // Read before anything is recorded, so a decision is never its own history.
+    const past = await loadHistory({
+      api,
+      config,
+      league,
+      rosters,
+      values,
+      ...journalOptions,
+    });
     const answers: TradeAnswer[] = [];
     // In JSON mode the document is the only thing printed.
     const text = json ? () => undefined : out;
@@ -295,6 +306,7 @@ export async function main(
         valueFormat,
         inventoryFor,
         applyProposal,
+        past,
         journalOptions,
         out: text,
         ...(facts && {
@@ -355,7 +367,10 @@ export async function main(
     };
     const holds = flags.hypothetical ? ["Explicit hypothetical estimate."] : [];
     const report = applyProposal(trade, inventory, context, holds, flags.cut);
-    ["Proposed trade", ...report.lines].forEach(text);
+    const history = matchHistory(past, trade, myRosterId);
+    ["Proposed trade", ...report.lines, ...renderHistory(history)].forEach(
+      text,
+    );
     let answer: TradeAnswer | undefined;
     if (facts) {
       answer = buildAnswer({
@@ -370,6 +385,7 @@ export async function main(
         holds,
         sketch: flags.hypothetical ?? false,
         ruleNotes: config.ruleNotes ?? [],
+        history,
       });
       answers.push(answer);
     }
