@@ -67,6 +67,9 @@ export function leaguemates(
   return namedRosters(rosters, users, managerNames).map(preferred);
 }
 
+/** A name that fits more than one roster. */
+export class AmbiguousName extends CliError {}
+
 /** Case-insensitive exact match on config name, display name, team name; all digits means a roster ID. */
 export function findLeaguemate(
   text: string,
@@ -86,7 +89,7 @@ export function findLeaguemate(
   );
   const [match, ...more] = matches;
   if (more.length > 0)
-    throw new CliError(
+    throw new AmbiguousName(
       `That name fits rosters ${matches.map((p) => String(p.rosterId)).join(", ")}. Use the roster ID.`,
     );
   if (!match) {

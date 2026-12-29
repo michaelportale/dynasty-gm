@@ -16,6 +16,7 @@ import { readUsers, safeLabel } from "./commands/names.ts";
 import { review } from "./commands/review.ts";
 import { recordedLine, tryRecord } from "./commands/record-decision.ts";
 import { talk } from "./commands/talk.ts";
+import { talks } from "./commands/talks.ts";
 import {
   buildAnswer,
   type AnswerEnvelope,
@@ -87,7 +88,8 @@ export async function main(
   try {
     const parsed = parseCommand(argv, out);
     if (parsed.exit !== undefined) return parsed.exit;
-    const { command, flags, recording, horizon, round, talking } = parsed;
+    const { command, flags, recording, horizon, round, talking, listing } =
+      parsed;
     const now = deps.now ?? (() => new Date());
     const path = configPath(deps.env);
     const config = requireLeagueConfig(path);
@@ -164,6 +166,10 @@ export async function main(
         json,
         out,
       );
+      return 0;
+    }
+    if (listing) {
+      await talks(api, config, listing, source, journalOptions, json, out);
       return 0;
     }
     if (talking)

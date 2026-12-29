@@ -18,6 +18,8 @@ export const USAGE = `Usage:
   node src/cli.ts talk --with "Manager B" --ended died --reason "..."      or --ended offer
   node src/cli.ts talk --with "Manager B" --corrects <ID> ...              replace a saved round
   node src/cli.ts talk --retract <ID> --reason "..."                       withdraw a saved round
+  node src/cli.ts talks [--with "Manager B"] [--player "Player A"] [--open] [--json]
+                                                 list saved talks
   npm run recon -- [--round <number>]            read-only playoff opponent and seeding
   npm run backtest -- --pick-history              separate traded picks from rookie outcomes
   npm run prices                                 test whether this league pays differently from the market
@@ -33,7 +35,10 @@ talk needs --with (a name, team name or roster ID) and something that was said:
 --ended. Temperatures are hot, warm, cool or cold. --on <YYYY-MM-DD> dates a past
 round. --talk <ID> continues one talk and --new starts one. Every ID can be cut to
 its first 8 characters. Words that start with a dash need --me-said='-...'.
---json prints one JSON document.`;
+--json prints one JSON document.
+
+talks --player takes a name or player:<Sleeper ID>. --open leaves out talks that
+ended or went quiet.`;
 
 /** A round to log, or one to withdraw, checked as far as the words alone allow. */
 export type TalkOptions =
@@ -53,6 +58,13 @@ export type TalkOptions =
       readonly corrects: string | undefined;
       readonly fresh: boolean;
     };
+
+/** Which saved talks to list. */
+export interface TalksOptions {
+  readonly with: string | undefined;
+  readonly player: string | undefined;
+  readonly open: boolean;
+}
 
 const TALK_TEXTS = [
   "with",
@@ -162,6 +174,21 @@ function talkOptions(flags: TalkFlags): TalkOptions {
   return { with: flags.with, ...said, on, talk, corrects, fresh };
 }
 
+function talksOptions(flags: {
+  readonly with?: string;
+  readonly player?: string;
+  readonly open?: boolean;
+}): TalksOptions {
+  for (const name of ["with", "player"] as const)
+    if (flags[name]?.trim() === "")
+      throw new CliError(`--${name} cannot be blank.`);
+  return {
+    with: flags.with,
+    player: flags.player,
+    open: flags.open ?? false,
+  };
+}
+
 export function parseCommand(
   argv: readonly string[],
   out: (line: string) => void,
@@ -199,6 +226,8 @@ export function parseCommand(
       new: { type: "boolean" },
       corrects: { type: "string" },
       retract: { type: "string" },
+      player: { type: "string" },
+      open: { type: "boolean" },
     },
   });
   if (flags.help) {
@@ -212,7 +241,8 @@ export function parseCommand(
     command !== "prices" &&
     command !== "review" &&
     command !== "recon" &&
-    command !== "talk"
+    command !== "talk" &&
+    command !== "talks"
   ) {
     // A program reading the output cannot take usage text for an answer.
     if (flags.json) throw new CliError("Unknown command. See usage.");
@@ -229,6 +259,7 @@ export function parseCommand(
   else if (command === "backtest") allowed = ["pick-history"];
   else if (command === "prices") allowed = [];
   else if (command === "talk") allowed = [...TALK_TEXTS, "new", "json"];
+  else if (command === "talks") allowed = ["with", "player", "open", "json"];
   else if (observed)
     allowed = [
       "offers",
@@ -253,6 +284,7 @@ export function parseCommand(
   if (Object.keys(flags).some((key) => !allowed.includes(key)))
     throw new CliError("Incompatible options for this command. See usage.");
   const talking = command === "talk" ? talkOptions(flags) : undefined;
+  const listing = command === "talks" ? talksOptions(flags) : undefined;
   if (flags.offer !== undefined && !/^\d{1,24}$/.test(flags.offer))
     throw new CliError("--offer must be a numeric offer ID.");
   if (flags.offers && flags.offer)
@@ -305,7 +337,15 @@ export function parseCommand(
   const round = Number(flags.round ?? 1);
   if (!Number.isSafeInteger(round) || round < 1 || round > 6)
     throw new CliError("Round must be a whole number from 1 to 6.");
-  return { command, flags, recording, horizon, round, talking } as const;
+  return {
+    command,
+    flags,
+    recording,
+    horizon,
+    round,
+    talking,
+    listing,
+  } as const;
 }
 export type ParsedCommand = Extract<
   ReturnType<typeof parseCommand>,

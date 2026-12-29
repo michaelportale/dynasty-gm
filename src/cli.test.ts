@@ -36,6 +36,7 @@ import type { TradeScore } from "./analysis/evaluator.ts";
 import type { TalkEntry } from "./analysis/talk-log.ts";
 import type { ReviewDocument } from "./commands/review.ts";
 import type { TalkResult } from "./commands/talk.ts";
+import type { TalksDocument } from "./commands/talks.ts";
 import { trackRecordTable } from "./commands/backtest.ts";
 import {
   fakeFetch,
@@ -4036,5 +4037,379 @@ describe("talk", () => {
       assert.match(r.text, /Incompatible/);
       assert.deepEqual(fetch.calls, []);
     }
+  });
+
+  describe("talks", () => {
+    const withD = ["--with", "Manager D"];
+    const DAY_1 = "2026-11-12T12:00:00Z";
+    const DAY_2 = "2026-11-15T12:00:00Z";
+
+    function listing() {
+      const s = setup();
+      let world: Record<string, unknown> = league();
+      const calls: string[] = [];
+      const text = async (args: readonly string[] = [], now?: string) => {
+        const fetch = fakeFetch(world);
+        const r = await run(["talks", ...args], {
+          env: s.env,
+          fetch,
+          ...(now !== undefined && { now }),
+        });
+        calls.push(...fetch.calls);
+        return r;
+      };
+      return {
+        ...s,
+        calls,
+        text,
+        use: (next: Record<string, unknown>) => {
+          world = next;
+          s.use(next);
+        },
+        /** The IDs listed, from a list that must work. */
+        ids: async (...args: string[]) => {
+          const r = await text([...args, "--json"]);
+          assert.equal(r.code, 0, r.text);
+          return (JSON.parse(r.text) as TalksDocument).talks.map((t) => t.id);
+        },
+        document: async (args: readonly string[] = []) => {
+          const r = await text([...args, "--json"]);
+          assert.equal(r.code, 0, r.text);
+          assert.equal(r.text.split("\n").length, 1, r.text);
+          return JSON.parse(r.text) as TalksDocument;
+        },
+        /** The error from a list that must be refused. */
+        error: async (...args: string[]) => {
+          const r = await text([...args, "--json"]);
+          assert.equal(r.code, 1, r.text);
+          assert.equal(r.text.split("\n").length, 1, r.text);
+          const body = JSON.parse(r.text) as { version: 1; error: string };
+          assert.equal(body.version, 1);
+          return body.error;
+        },
+      };
+    }
+
+    it("prints a talk as text", async () => {
+      const s = listing();
+      const first = await s.saved(
+        [
+          ...withB,
+          "--give",
+          "Alpha Runner",
+          "--get",
+          "Bravo Catcher",
+          "--me",
+          "warm",
+          "--them",
+          "cold",
+          "--them-said",
+          "wants a 1st to start",
+        ],
+        DAY_1,
+      );
+      await s.saved(
+        [
+          ...withB,
+          "--give",
+          "Alpha Runner, 2027 2nd",
+          "--get",
+          "Bravo Catcher",
+          "--me",
+          "warm",
+          "--them",
+          "cool",
+          "--ended",
+          "died",
+          "--reason",
+          "wouldn't move off a 1st",
+        ],
+        DAY_2,
+      );
+      const r = await s.text();
+      assert.equal(r.code, 0);
+      assert.equal(
+        r.text,
+        [
+          `Manager B, 12 Nov to 15 Nov 2026, 2 rounds, died: "wouldn't move off a 1st" [${first.roundId.slice(0, 8)}]`,
+          "  12 Nov  you give Alpha Runner; you get Bravo Catcher",
+          '          you: warm    them: cold, "wants a 1st to start"',
+          "  15 Nov  you give Alpha Runner + 2027 2nd (your own); you get Bravo Catcher",
+          "          you: warm    them: cool",
+        ].join("\n"),
+      );
+    });
+
+    it("says what was not said, carried or corrected", async () => {
+      const s = listing();
+      const late = "2026-12-28T12:00:00Z";
+      const a = await s.saved([...withB, "--me-said", "maybe"], late);
+      await s.saved(
+        [
+          ...withB,
+          "--give",
+          "Alpha Runner",
+          "--give-loose",
+          "a 1st, did not say which",
+        ],
+        "2027-01-02T12:00:00Z",
+      );
+      const third = await s.saved(
+        [...withB, "--them", "hot"],
+        "2027-01-03T12:00:00Z",
+      );
+      await s.saved(
+        [...withB, "--them", "cold", "--corrects", third.roundId],
+        "2027-01-03T12:00:00Z",
+      );
+      const offer = await s.saved(
+        [...withD, "--ended", "offer"],
+        "2027-01-01T12:00:00Z",
+      );
+      const sides =
+        'you give Alpha Runner + "a 1st, did not say which"; you get not said';
+      const r = await s.text([], "2027-01-03T12:00:00Z");
+      assert.equal(
+        r.text,
+        [
+          `Manager B, 28 Dec 2026 to 3 Jan 2027, 3 rounds, open [${a.roundId.slice(0, 8)}]`,
+          "  28 Dec  no package said",
+          '          you: "maybe"    them: not said',
+          `  2 Jan   ${sides}`,
+          "          you: not said    them: not said",
+          `  3 Jan   ${sides} (corrected) (package not restated)`,
+          "          you: not said    them: cold",
+          `Manager D, 1 Jan 2027, 1 round, became an offer [${offer.roundId.slice(0, 8)}]`,
+          "  1 Jan   no package said",
+          "          you: not said    them: not said",
+        ].join("\n"),
+      );
+      const quiet = await s.text([], "2027-03-01T12:00:00Z");
+      assert.match(quiet.text, /^Manager B, .*, 3 rounds, went quiet \[/);
+    });
+
+    it("narrows the list", async () => {
+      const s = listing();
+      const open = await s.saved([...withB, "--give", "Alpha Runner"]);
+      const offer = await s.saved([
+        ...withD,
+        "--get",
+        "Delta Thrower",
+        "--ended",
+        "offer",
+      ]);
+      const died = await s.saved(
+        [...withB, "--get", "Bravo Catcher", "--new", "--ended", "died"].concat(
+          "--reason",
+          "No.",
+        ),
+        DAY_2,
+      );
+      const quiet = await s.saved(
+        [...withD, "--me", "warm", "--new"],
+        "2026-10-01T12:00:00Z",
+      );
+      const [o, f, d, q] = [open, offer, died, quiet].map((r) => r.roundId);
+      // Newest round first, then the one logged last.
+      assert.deepEqual(await s.ids(), [f, o, d, q]);
+      assert.deepEqual(await s.ids("--with", "manager d"), [f, q]);
+      assert.deepEqual(await s.ids("--with", "2"), [o, d]);
+      assert.deepEqual(await s.ids("--player", "bravo catcher"), [d]);
+      assert.deepEqual(await s.ids("--player", "player:101"), [o]);
+      assert.deepEqual(await s.ids("--open"), [o]);
+      assert.deepEqual(await s.ids("--open", "--with", "Manager D"), []);
+      // Known, with nothing saved about them.
+      assert.deepEqual(await s.ids("--player", "Echo Tight"), []);
+      assert.deepEqual(await s.ids("--with", "5"), []);
+      const none = await s.text(["--player", "Echo Tight"]);
+      assert.equal(none.text, "No saved talks match.");
+      assert.equal(none.code, 0);
+      assert.match(await s.error("--with", "Nobody"), /^No leaguemate matches/);
+      assert.match(
+        await s.error("--player", "Nobody Atall"),
+        /^No valued player is named "Nobody Atall"/,
+      );
+      assert.match(await s.error("--player", "2027 1st"), /one player/);
+    });
+
+    it("prints one JSON document", async () => {
+      const s = listing();
+      const empty = {
+        version: 1,
+        listedAt: "2026-11-19T12:00:00.000Z",
+        complete: true,
+        problems: [],
+        talks: [],
+      };
+      assert.deepEqual(await s.document(), empty);
+      assert.deepEqual(await s.document(["--with", "Nobody"]), empty);
+      assert.equal((await s.text(["--open"])).text, "No saved talks.");
+      assert.deepEqual(s.calls, []);
+      const { talk } = await s.saved(example);
+      assert.deepEqual(await s.document(), { ...empty, talks: [talk] });
+    });
+
+    it("rejects options it does not take", async () => {
+      const s = listing();
+      for (const args of [
+        ["--new"],
+        ["--give", "Alpha Runner"],
+        ["--with", " "],
+        ["--player", ""],
+      ])
+        await s.error(...args);
+      for (const args of [
+        ["evaluate", "--offers", "--open"],
+        ["talk", "--player", "x"],
+      ])
+        assert.match((await run(args)).text, /Incompatible/);
+      assert.deepEqual(s.calls, []);
+    });
+
+    it("shows a talk with someone who left", async () => {
+      const s = listing();
+      const { roundId } = await s.saved([...withD, "--get", "Delta Thrower"]);
+      const rosters = (
+        league()[`${SLEEPER}/rosters`] as { roster_id: number }[]
+      ).map((r) =>
+        r.roster_id === 4 ? { roster_id: 4, owner_id: null, players: [] } : r,
+      );
+      const unlisted = PLAYERS.filter(([name]) => name !== "Delta Thrower");
+      const gone = league({
+        [`${SLEEPER}/rosters`]: rosters,
+        [`${SLEEPER}/users`]: [{ user_id: MATE, display_name: "Manager B" }],
+        [raw(SHA_NEW, "values-players")]: playersCsv("2026-11-13", unlisted),
+      });
+      s.use(gone);
+      for (const args of [
+        [],
+        ["--with", "MANAGER D"],
+        ["--player", "delta thrower"],
+      ]) {
+        const r = await s.text(args);
+        assert.equal(r.code, 0, r.text);
+        assert.match(r.text, /^Manager D, /, args.join(" "));
+        assert.match(r.text, /you get Delta Thrower/);
+      }
+      // Saved names still match when nothing else can be read.
+      s.use({
+        ...gone,
+        [`${SLEEPER}/users`]: undefined,
+        [raw(SHA_NEW, "values-players")]: undefined,
+      });
+      rmSync(join(s.dir, "values"), { recursive: true, force: true });
+      assert.deepEqual(await s.ids("--with", "manager d"), [roundId]);
+      assert.deepEqual(await s.ids("--player", "Delta Thrower"), [roundId]);
+      assert.match(await s.error("--with", "Nobody"), /HTTP 404/);
+      assert.match(await s.error("--player", "Echo Tight"), /HTTP 404/);
+    });
+
+    it("keeps an ambiguous name's refusal unless a saved name settles it", async () => {
+      const s = listing();
+      const { roundId } = await s.saved([...withB, "--me", "warm"]);
+      const users = (second: string) =>
+        league({
+          [`${SLEEPER}/users`]: [
+            { user_id: MATE, display_name: second },
+            { user_id: "700000000000000004", display_name: second },
+          ],
+        });
+      s.use(users("Twin"));
+      assert.match(await s.error("--with", "Twin"), /fits rosters 2, 4/);
+      s.use(users("Manager B"));
+      assert.deepEqual(await s.ids("--with", "Manager B"), [roundId]);
+
+      // Players 105 and 107 now share a name.
+      const twins = PLAYERS.map((row) =>
+        row[4] === "9007"
+          ? (["Echo Tight", row[1], row[2], row[3], row[4]] as const)
+          : row,
+      );
+      s.use(
+        league({
+          [raw(SHA_NEW, "values-players")]: playersCsv("2026-11-13", twins),
+        }),
+      );
+      rmSync(join(s.dir, "values"), { recursive: true, force: true });
+      const refusal = /^More than one valued player/;
+      assert.match(await s.error("--player", "Echo Tight"), refusal);
+      const one = await s.saved([...withD, "--get", "player:105"]);
+      assert.deepEqual(await s.ids("--player", "Echo Tight"), [one.roundId]);
+      await s.saved([...withD, "--get", "player:107"]);
+      assert.match(await s.error("--player", "Echo Tight"), refusal);
+    });
+
+    it("lists the rest when one file is damaged", async () => {
+      const s = listing();
+      const bad = await s.saved([...withB, "--them-said", SAID]);
+      const good = await s.saved([...withD, "--me", "warm"]);
+      const path = files(s.dir).find((file) => file.includes(bad.roundId));
+      assert.ok(path);
+      writeFileSync(path, "damaged");
+      const problem = `A saved round is damaged and was left out: ${bad.roundId.slice(0, 8)}.`;
+      const body = await s.document();
+      assert.equal(body.complete, false);
+      assert.deepEqual(body.problems, [problem]);
+      assert.deepEqual(
+        body.talks.map((t) => t.id),
+        [good.roundId],
+      );
+      const r = await s.text();
+      assert.equal(r.code, 0);
+      assert.ok(r.text.startsWith(`${problem}\nManager D, `), r.text);
+    });
+
+    it("says when earlier seasons cannot be read", async () => {
+      const s = listing();
+      await s.saved([...withB, "--me", "warm"]);
+      const readable = renew(s);
+      s.use(readable);
+      const next = await s.saved(
+        [...withB, "--me", "cool"],
+        "2026-12-01T12:00:00Z",
+      );
+      // Both seasons' rounds make one talk.
+      const [talk] = (await s.document()).talks;
+      assert.equal(talk?.rounds.length, 2);
+      s.use({ ...readable, [`${SLEEPER}/rosters`]: undefined });
+      const body = await s.document();
+      assert.equal(body.complete, false);
+      assert.deepEqual(body.problems, [
+        "Earlier seasons could not be read from Sleeper, so some rounds may be missing. Retry later.",
+      ]);
+      assert.deepEqual(
+        body.talks.map((t) => t.rounds.map((r) => r.id)),
+        [[next.roundId]],
+      );
+    });
+
+    it("reports a storage failure without names or words", async () => {
+      const s = listing();
+      mkdirSync(join(s.dir, "journal"), { mode: 0o700 });
+      symlinkSync(s.dir, join(s.dir, "journal", "a".repeat(64)));
+      assert.match(await s.error("--with", "Manager B"), /link/);
+      assert.deepEqual(s.calls, []);
+    });
+
+    it("keeps words on one line", async () => {
+      const s = listing();
+      const said = "no\r\ndeal\tyet\u001b[31m 👨‍👩‍👧\u202e";
+      const { talk } = await s.saved([
+        ...withB,
+        "--them-said",
+        said,
+        "--ended",
+        "died",
+        "--reason",
+        "too\nfar\u0007",
+      ]);
+      const r = await s.text();
+      assert.equal(r.text.split("\n").length, 3, r.text);
+      assert.match(r.text, /them: "no deal yet\[31m 👨‍👩‍👧"/);
+      assert.match(r.text, /died: "too far" \[/);
+      // JSON keeps the words exactly.
+      assert.deepEqual((await s.document()).talks, [talk]);
+      assert.equal(talk?.rounds[0]?.them.said, said);
+    });
   });
 });
