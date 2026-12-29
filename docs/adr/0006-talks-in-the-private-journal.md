@@ -23,7 +23,7 @@ The decision journal could not hold them. It saves only a complete trade with ve
 
 ## Consequences
 
-- The private notes keep rules, preferences and player research. They stay a fallback for negotiations until the old talks that still matter are logged. That is done with the manager and never automatically.
+- The private notes keep rules, preferences and player research. The old talks that still mattered were logged with the manager on 2026-12-29, never automatically, so the notes are no longer a source for negotiations.
 - A mistake cannot be erased, only corrected or withdrawn. The original stays on disk.
 - A damaged talk file is skipped and reported. It never stops a trade from being evaluated or a decision from being saved, but it blocks new rounds, corrections and withdrawals in that season's log until it is fixed.
 - Loose descriptions never match a trade, so they show only when the leaguemate or an exact asset in the same talk does.
