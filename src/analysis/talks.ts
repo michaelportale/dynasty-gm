@@ -83,13 +83,34 @@ const byTimeLogged = (
 ): number =>
   Date.parse(a.loggedAt) - Date.parse(b.loggedAt) || a.sequence - b.sequence;
 
+/**
+ * League IDs, newest first, as `leagueSeasons` returns them. New entries always
+ * go in the newest league's log. A sequence counts only what could be read, so
+ * it can start over there, and only the league says which entry came later.
+ */
+export type LeagueOrder = readonly string[];
+
+/** Orders entries by when they were logged: league, sequence, then time. */
+function byLogOrder(leagues: LeagueOrder) {
+  const age = ({ scope }: TalkEntry) => {
+    const index = leagues.indexOf(scope.leagueId);
+    return index === -1 ? leagues.length : index;
+  };
+  return (a: TalkEntry, b: TalkEntry): number =>
+    age(b) - age(a) || a.sequence - b.sequence || byTimeLogged(a, b);
+}
+
 function daysBetween(from: string, to: string): number {
   return (Date.parse(to) - Date.parse(from)) / 86_400_000;
 }
 
 /** Every readable round under the ID of each of its versions. */
-function savedRounds(entries: readonly TalkEntry[]): Map<string, Saved> {
+function savedRounds(
+  entries: readonly TalkEntry[],
+  leagues: LeagueOrder,
+): Map<string, Saved> {
   const versions = new Map<string, Saved>();
+  const order = byLogOrder(leagues);
   // A correction always has a higher sequence than its target, while a clock
   // set back could put its time first.
   const inSequence = [...entries].sort((a, b) => a.sequence - b.sequence);
@@ -97,7 +118,7 @@ function savedRounds(entries: readonly TalkEntry[]): Map<string, Saved> {
     if (entry.kind !== "round") continue;
     const target =
       entry.corrects === undefined ? undefined : versions.get(entry.corrects);
-    if (target) target.current = entry;
+    if (target && order(target.current, entry) < 0) target.current = entry;
     versions.set(
       entry.id,
       target ?? { first: entry, current: entry, retracted: false },
@@ -111,9 +132,13 @@ function savedRounds(entries: readonly TalkEntry[]): Map<string, Saved> {
   return versions;
 }
 
-export function buildTalks(entries: readonly TalkEntry[]): Talk[] {
+/** Needs the entries of every readable season, in any order. */
+export function buildTalks(
+  entries: readonly TalkEntry[],
+  leagues: LeagueOrder,
+): Talk[] {
   const groups = new Map<string, Round[]>();
-  for (const saved of new Set(savedRounds(entries).values())) {
+  for (const saved of new Set(savedRounds(entries, leagues).values())) {
     if (saved.retracted) continue;
     const { first, current } = saved;
     const id = talkIdOf(first);
@@ -155,8 +180,9 @@ export function fits(talk: Talk, date: string): boolean {
 export function findRound(
   entries: readonly TalkEntry[],
   prefix: string,
+  leagues: LeagueOrder,
 ): FoundRound[] {
-  const versions = savedRounds(entries);
+  const versions = savedRounds(entries, leagues);
   const found: FoundRound[] = entries.flatMap((version) => {
     const saved = versions.get(version.id);
     return version.kind === "round" && saved && version.id.startsWith(prefix)
@@ -204,7 +230,9 @@ function meaning(content: RoundContent): string {
 
 /**
  * The last thing logged with that leaguemate, if it says exactly this.
- * The target's IDs may be prefixes, as typed.
+ * The target's IDs may be prefixes, as typed. "Last" goes by league, then
+ * sequence, then time, so neither a clock set back nor a season that could not
+ * be read misplaces it.
  */
 export function repeatOf(
   entries: readonly TalkEntry[],
@@ -213,11 +241,11 @@ export function repeatOf(
     readonly talkId?: string | undefined;
     readonly corrects?: string | undefined;
   },
+  leagues: LeagueOrder,
 ): RoundEntry | undefined {
-  const versions = savedRounds(entries);
-  // By sequence, because a clock set back would misplace the last entry.
+  const versions = savedRounds(entries, leagues);
   const last = [...entries]
-    .sort((a, b) => a.sequence - b.sequence || byTimeLogged(a, b))
+    .sort(byLogOrder(leagues))
     .filter((entry) => {
       const round =
         entry.kind === "round" ? entry : versions.get(entry.retracts)?.first;

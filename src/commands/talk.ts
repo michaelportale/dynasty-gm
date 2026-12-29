@@ -13,6 +13,7 @@ import {
   repeatOf,
   viewTalk,
   type FoundRound,
+  type LeagueOrder,
   type Talk,
   type TalkView,
 } from "../analysis/talks.ts";
@@ -82,6 +83,7 @@ class Refusal extends Error {
 /** Every readable entry, and what is damaged where. */
 interface Log {
   readonly entries: readonly TalkEntry[];
+  readonly leagues: LeagueOrder;
   /** In the configured season's log, where new entries go. */
   readonly damaged: readonly string[];
   readonly notes: readonly string[];
@@ -125,7 +127,8 @@ async function loadLog({ api, config, journal }: Command) {
         ),
       );
   }
-  const log: Log = { entries, damaged, notes, complete };
+  const leagues = seasons.map((season) => season.leagueId);
+  const log: Log = { entries, leagues, damaged, notes, complete };
   return { log, rosters: seasons[0]?.rosters ?? [] };
 }
 
@@ -191,11 +194,11 @@ function result(
   status: Done["status"],
   roundId: string,
   talkId: string | undefined,
-  entries: readonly TalkEntry[],
+  { entries, leagues }: Pick<Log, "entries" | "leagues">,
   notes: readonly string[],
   started = false,
 ): Done {
-  const talk = buildTalks(entries).find((t) => t.id === talkId);
+  const talk = buildTalks(entries, leagues).find((t) => t.id === talkId);
   return {
     version: 1,
     status,
@@ -211,7 +214,7 @@ async function retractRound(
   { retract, reason }: Extract<TalkOptions, { retract: string }>,
 ): Promise<Done> {
   const { log } = await loadLog(command);
-  const found = findRound(log.entries, retract);
+  const found = findRound(log.entries, retract, log.leagues);
   const [first] = found;
   if (first?.retracted && found.length === 1)
     return result(
@@ -219,7 +222,7 @@ async function retractRound(
       "already",
       first.id,
       first.saved?.talkId,
-      log.entries,
+      log,
       log.notes,
     );
   requireSound(log);
@@ -234,7 +237,7 @@ async function retractRound(
     created ? "saved" : "already",
     version.id,
     talkId,
-    [...log.entries, entry],
+    { ...log, entries: [...log.entries, entry] },
     log.notes,
   );
 }
@@ -368,7 +371,7 @@ function placeRound(
   const { userId } = content.leaguemate;
   if (corrects !== undefined) {
     const { version, talkId } = currentRound(
-      findRound(log.entries, corrects),
+      findRound(log.entries, corrects, log.leagues),
       log,
     );
     if (version.content.leaguemate.userId !== userId)
@@ -377,7 +380,7 @@ function placeRound(
       );
     return { talkId, corrects: version.id };
   }
-  const talks = buildTalks(log.entries);
+  const talks = buildTalks(log.entries, log.leagues);
   if (talk !== undefined) {
     const named = only(
       talks.filter((t) => t.id.startsWith(talk)),
@@ -424,7 +427,7 @@ async function logRound(
   const [target] =
     options.corrects === undefined
       ? []
-      : findRound(log.entries, options.corrects);
+      : findRound(log.entries, options.corrects, log.leagues);
   const date = options.on ?? target?.saved?.version.content.date ?? today;
   const { sides, notes: checks } = await readPackage(
     command,
@@ -443,17 +446,22 @@ async function logRound(
     ...(options.ended && { ended: options.ended }),
   };
   const notes = [...checks, ...log.notes];
-  const repeat = repeatOf(log.entries, content, {
-    talkId: options.talk,
-    corrects: options.corrects,
-  });
+  const repeat = repeatOf(
+    log.entries,
+    content,
+    {
+      talkId: options.talk,
+      corrects: options.corrects,
+    },
+    log.leagues,
+  );
   if (repeat)
     return result(
       command,
       "already",
       repeat.id,
       repeat.talkId ?? repeat.id,
-      log.entries,
+      log,
       notes,
     );
   requireSound(log);
@@ -468,7 +476,7 @@ async function logRound(
     created ? "saved" : "already",
     entry.id,
     place.talkId ?? entry.id,
-    [...log.entries, entry],
+    { ...log, entries: [...log.entries, entry] },
     notes,
     created && place.talkId === null,
   );

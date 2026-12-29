@@ -1,17 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RoundContent, TalkEntry } from "./talk-log.ts";
-import {
-  buildTalks,
-  findRound,
-  fits,
-  repeatOf,
-  viewTalk,
-  type Talk,
-} from "./talks.ts";
+import * as talks from "./talks.ts";
+import { fits, viewTalk, type Talk } from "./talks.ts";
 
 type RoundEntry = Extract<TalkEntry, { kind: "round" }>;
 type Extra = Partial<Omit<RoundEntry, "content" | "kind">>;
+
+/** Newest first. Most tests use one league. */
+const LEAGUES = ["next-league", "demo-league"];
+const buildTalks = (entries: readonly TalkEntry[]) =>
+  talks.buildTalks(entries, LEAGUES);
+const findRound = (entries: readonly TalkEntry[], prefix: string) =>
+  talks.findRound(entries, prefix, LEAGUES);
+const repeatOf = (
+  entries: readonly TalkEntry[],
+  content: RoundContent,
+  target: Parameters<typeof talks.repeatOf>[2],
+) => talks.repeatOf(entries, content, target, LEAGUES);
 
 const MATE = { userId: "demo-mate", name: "Invented Manager" };
 const player = (playerId: string, label: string) => ({
@@ -195,6 +201,21 @@ test("goes by the sequence when the clock was set back", () => {
   assert.equal(repeatOf([b, a], b.content, {})?.id, "id-2");
   assert.equal(repeatOf([b, a], a.content, {}), undefined);
   assert.equal(repeatOf([retraction(2, "id-1"), a], a.content, {}), undefined);
+});
+
+test("goes by the league before the sequence", () => {
+  const scope = { leagueId: "next-league", userId: "demo-user" };
+  const old = entry(9, "2026-11-05", { give: ALPHA });
+  const fresh = entry(1, "2026-11-06", { give: BRAVO }, { scope });
+  assert.equal(repeatOf([fresh, old], fresh.content, {}), fresh);
+  assert.equal(repeatOf([fresh, old], old.content, {}), undefined);
+
+  // The same holds for two corrections of one round.
+  const first = entry(1, "2026-11-05");
+  const corrects = { ...inTalk, corrects: "id-1" };
+  const earlier = entry(9, "2026-11-05", { give: ALPHA }, corrects);
+  const later = entry(2, "2026-11-05", { give: BRAVO }, { ...corrects, scope });
+  assert.deepEqual(ids(only([first, earlier, later])), ["id-2"]);
 });
 
 test("never takes a withdrawn round for a repeat", () => {

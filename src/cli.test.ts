@@ -3791,6 +3791,23 @@ describe("talk", () => {
     assert.equal(joined.talk?.id, fresh.roundId);
   });
 
+  it("recognizes a rerun once earlier seasons can be read again", async () => {
+    const s = setup();
+    // Two older rounds, so the earlier league has the higher sequence.
+    await s.saved([...withB, "--me", "warm"]);
+    await s.saved([...withB, "--me", "cool"]);
+    const readable = renew(s);
+    s.use({ ...readable, [`${SLEEPER}/rosters`]: undefined });
+    const args = [...withB, "--me", "hot", "--new"];
+    const fresh = await s.saved(args);
+    assert.equal(fresh.status, "saved");
+    s.use(readable);
+    const again = await s.saved(args);
+    assert.equal(again.status, "already");
+    assert.equal(again.roundId, fresh.roundId);
+    assert.equal(files(s.dir).length, 3);
+  });
+
   it("corrects and retracts", async () => {
     const s = setup();
     const on = ["--on", "2026-11-10"];
