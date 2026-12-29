@@ -50,10 +50,10 @@ The output is one JSON document. `{"version":1,"error":"..."}` means there is no
   - `weeklyPoints.status` is `ok` (`season`, `before`, `after`, `change`, `leftOut`) or `unavailable` (`reason`, `missing`). It is the best starting lineup on past weekly averages, not a projection, and says nothing about rookies. `leftOut` names rostered players counted in neither lineup, because they have under 4 games or no known position. Players on IR or taxi now are never started, and a caveat names them. `missing` names the traded or cut players that prevented a comparison.
   - `history`: past talks and decisions with the same leaguemate, or about a player or exact pick in this trade.
     - `status` is `ok`, `partial` or `unavailable`; the last two come with a `reason`, which is also a caveat. `ok` with empty lists means nothing saved matches.
-    - `matched` says why an entry is there: `leaguemate` is true for the same leaguemate, and `assets` names the shared players and picks. When `leaguemate` is false, the entry was with someone else: say who.
-    - `talks[]` holds every round, oldest first, in the same form as `talks --json`. `state` is `open`, `quiet` (no round for over 30 days), `died` or `offer`.
-    - `decisions[]` holds the date, decision, reason, package and leaguemates. A leaguemate name comes from that season's roster list, so it can be a later manager.
-    - An asset marked `(that team has a different manager now)` is a pick whose original team changed hands.
+    - `matched` says why an entry is there: `leaguemate` is true for the same leaguemate, and `assets` names the shared players and picks. When `leaguemate` is false, the entry is there only for its assets: say who it was with. For a decision, `leaguemate` means whoever that season's roster list names, who may have taken the team over later.
+    - `talks[]` holds each matching talk with its rounds, oldest first, in the same form as `talks --json`. A talk keeps the leaguemate name saved with it, so after a rename it can differ from the name used today; `matched.leaguemate` still says it is the same person. `state` is `open`, `quiet` (no round for over 30 days), `died` or `offer`.
+    - `decisions[]` holds the season, date, decision, reason, package and leaguemates. The names come from the same roster list, so they can be a later manager's.
+    - An asset marked `(that team has a different manager now)` is a pick whose original team has another manager now than the one saved with the talk, or than the one on the decision season's roster list.
     - `omitted` counts the matches left out after the first five of each. `talks` and `review` list them all.
   - `caveats` and `report` (the text report, with its track record).
 
@@ -69,7 +69,7 @@ The verdict follows market value alone. The league price compares this league's 
 6. Your recommendation, labelled as your judgment
 7. What would change it
 
-For relevant history, use `history`: what was on the table, how each side's temperature moved between rounds, how it ended, and what the manager decided before and why. Give the dates. Skip this part when nothing matched. An old talk is not a current offer, and it never changes the verdict.
+For relevant history, use `history`: what was on the table, how each side's temperature moved between rounds, how it ended, and what the manager decided before and why. Give the dates. Skip this part only when `status` is `ok` and both lists are empty. Otherwise give the `reason`, and do not say there were no past talks. When there are matches too, report them and say that others may be missing if there is a `reason`. An old talk is not a current offer, and it never changes the verdict.
 
 State every `unavailable` part with its reason, and every caveat. Never invent or estimate a number the answer does not give. When value and points disagree, say so and leave the choice to the manager.
 

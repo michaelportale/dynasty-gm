@@ -7,7 +7,8 @@ Newest first.
 - `evaluate` shows saved talks and decisions with the same leaguemate, or about a player or exact pick in the trade. JSON has them in `history` on each answer; the text report has its own section when there is something to show. With `--offers`, each offer gets its own.
 - Matches on both the leaguemate and an asset come first, then the most recent. Five of each are shown and the rest are counted.
 - The verdict, prices and weekly points do not change, and history is not copied into a saved decision.
-- Damaged files and seasons that cannot be read are skipped and named. They never stop a trade from being evaluated. With nothing saved, no extra request is made.
+- What cannot be read never stops a trade from being evaluated, and a caveat says what is missing. A damaged talk file is left out and named by the start of its ID. One damaged decision file hides all of that season's decisions, and the caveat names only the season. Earlier seasons that Sleeper does not return are mentioned together, not one by one.
+- With nothing saved, no extra request is made.
 - Two leaguemates who go by the same name are shown with their roster IDs.
 
 ## 2026-12-29 - Log trade talks
