@@ -11,6 +11,7 @@ export const USAGE = `Usage:
   node src/cli.ts evaluate --offers --json         one JSON document, also with --offer or --give/--get
   npm run review -- --days 30 [--roster <ID>]      review journaled decisions at the same horizon
   npm run review -- --until <YYYY-MM-DD>           review them all at the end of that UTC day
+  node src/cli.ts review --json                    one JSON document, with --days, --until or --roster
   npm run recon -- [--round <number>]            read-only playoff opponent and seeding
   npm run backtest -- --pick-history              separate traded picks from rookie outcomes
   npm run prices                                 test whether this league pays differently from the market
@@ -70,7 +71,7 @@ export function parseCommand(
     throw new CliError("Supply one command and named options only.");
   let allowed: readonly string[];
   const observed = flags.offers === true || flags.offer !== undefined;
-  if (command === "review") allowed = ["days", "until", "roster"];
+  if (command === "review") allowed = ["days", "until", "roster", "json"];
   else if (command === "recon") allowed = ["round"];
   else if (command === "backtest") allowed = ["pick-history"];
   else if (command === "prices") allowed = [];

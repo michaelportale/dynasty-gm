@@ -8,7 +8,9 @@ import {
   type SleeperRoster,
 } from "../sleeper/public.ts";
 import { CliError } from "./input.ts";
+import { table } from "../testing/fixtures.ts";
 import {
+  decisionNames,
   findLeaguemate,
   leaguemates,
   pickLabel,
@@ -130,4 +132,30 @@ test("reads no users when Sleeper cannot be read", async () => {
   assert.deepEqual(await readUsers(offline, "100"), []);
   offline.users = () => Promise.reject(new RangeError("bug"));
   await assert.rejects(readUsers(offline, "100"), RangeError);
+});
+
+test("names the sides and assets of a saved decision", () => {
+  const names = decisionNames(
+    1,
+    leaguemates(rosters, users, new Map()),
+    table(),
+  );
+  assert.deepEqual([1, 2, 4].map(names.roster), [
+    "You",
+    "handle_b",
+    "roster 4",
+  ]);
+  const player = (playerId: string) =>
+    names.asset({ kind: "player", playerId });
+  assert.equal(player("102"), "Bravo Catcher");
+  assert.equal(player("999"), "player:999");
+  assert.equal(
+    names.asset({
+      kind: "draft_pick",
+      season: 2027,
+      round: 1,
+      originalRosterId: 1,
+    }),
+    "2027 1st (your own)",
+  );
 });

@@ -1,3 +1,4 @@
+import type { DecisionNames } from "../analysis/journal.ts";
 import type { DraftPickAsset } from "../domain/types.ts";
 import { NetworkError } from "../net.ts";
 import type {
@@ -5,6 +6,7 @@ import type {
   SleeperPublic,
   SleeperRoster,
 } from "../sleeper/public.ts";
+import type { ValueTable } from "../values/dynastyprocess.ts";
 import { CliError } from "./input.ts";
 
 export interface Leaguemate {
@@ -114,6 +116,29 @@ export function pickLabel(
     `roster ${String(originalRosterId)}`;
   const whose = originalRosterId === myRosterId ? "your own" : `${name}'s`;
   return `${String(season)} ${ordinal} (${whose})`;
+}
+
+/** The names in a saved decision, seen by the manager on `rosterId`. */
+export function decisionNames(
+  rosterId: number,
+  people: readonly Leaguemate[],
+  values: ValueTable | undefined,
+): DecisionNames {
+  return {
+    roster: (id) =>
+      id === rosterId
+        ? "You"
+        : (people.find((p) => p.rosterId === id)?.name ??
+          `roster ${String(id)}`),
+    asset: (asset) => {
+      if (asset.kind === "draft_pick")
+        return pickLabel(asset, rosterId, people);
+      const { playerId } = asset;
+      // Kickers and defenses have a name but no price.
+      const listed = values?.player(playerId) ?? values?.unpriced(playerId);
+      return safeLabel(listed?.name) || `player:${playerId}`;
+    },
+  };
 }
 
 /** Users, or [] when Sleeper cannot be read. Other errors still throw. */

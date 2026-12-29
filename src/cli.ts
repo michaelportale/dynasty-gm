@@ -160,6 +160,7 @@ export async function main(
         horizon,
         source,
         journalOptions,
+        json,
         out,
       );
       return 0;

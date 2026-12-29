@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Trade } from "../domain/types.ts";
+import type { Asset, Trade } from "../domain/types.ts";
 import type { Snapshot, ValueSource } from "../values/source.ts";
 import type { ValueFormat, ValueTable } from "../values/dynastyprocess.ts";
 import { STALE_AFTER_DAYS, type TradeScore } from "./evaluator.ts";
@@ -237,6 +237,7 @@ export function readDecisions(scope: Scope, options: Options = {}): Entry[] {
     .map((name) => read(folder, name, scoped, options.now ?? new Date()))
     .sort((a, b) => Date.parse(a.decidedAt) - Date.parse(b.decidedAt));
 }
+export type SavedDecision = ReviewRow["record"];
 export interface ReviewRow {
   record: Entry;
   cutoff: string;
@@ -543,7 +544,34 @@ function initialBaseline(r: Entry): string {
   return `Initial baseline (${basis}): ${r.baseline.direction}; market receive ${String(r.baseline.marketGet)}, give ${String(r.baseline.marketGive)}. ${r.baseline.summary}`;
 }
 const handEntered = z.object({ source: z.literal("hand-entered") });
-export function renderDecisionReview(rows: readonly ReviewRow[]): string[] {
+/** How a report refers to the teams and assets of a saved decision. */
+export interface DecisionNames {
+  readonly roster: (id: number) => string;
+  readonly asset: (asset: Asset) => string;
+}
+const BY_ID: DecisionNames = {
+  roster: (id) => `Roster ${String(id)}`,
+  asset: (a) =>
+    a.kind === "player"
+      ? "player " + a.playerId
+      : String(a.season) +
+        " round " +
+        String(a.round) +
+        " from roster " +
+        String(a.originalRosterId),
+};
+export function renderDecisionReview(
+  rows: readonly ReviewRow[],
+  names: DecisionNames = BY_ID,
+): string[] {
+  // A player without a name keeps the form each line has always used.
+  const player = (playerId: string, unnamed: string) => {
+    const asset = { kind: "player", playerId } as const;
+    const label = names.asset(asset);
+    return label === `player:${playerId}` || label === BY_ID.asset(asset)
+      ? unnamed
+      : label;
+  };
   if (!rows.length)
     return ["No saved decisions for this league, account and roster."];
   return rows.flatMap((r) => [
@@ -559,13 +587,13 @@ export function renderDecisionReview(rows: readonly ReviewRow[]): string[] {
     ...(r.record.assessment?.cuts.length
       ? [
           "Hypothetical cuts if accepting (retained when holding): " +
-            r.record.assessment.cuts.join(", "),
+            r.record.assessment.cuts.map((id) => player(id, id)).join(", "),
         ]
       : []),
     ...r.record.sides.flatMap((s) =>
       s.sends.map(
         ({ asset: a, toRosterId }) =>
-          `Roster ${String(s.rosterId)} → ${String(toRosterId)}: ${a.kind === "player" ? "player " + a.playerId : String(a.season) + " round " + String(a.round) + " from roster " + String(a.originalRosterId)}`,
+          `${names.roster(s.rosterId)} → ${names.roster(toRosterId)}: ${a.kind === "player" ? player(a.playerId, "player " + a.playerId) : names.asset(a)}`,
       ),
     ),
     ...(r.record.unresolvedFaab.length
