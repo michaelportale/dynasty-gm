@@ -337,3 +337,51 @@ it("keeps the signed net equation for a transfer with unresolved direction", () 
   });
   assert.match(result.lines.join("\n"), /2,500 net unknown points/);
 });
+
+it("supports a verdict that no price for a one-price class could change", () => {
+  // 1,000 and a 2028 2nd for 8,000. The highest 2nd quoted is 2026 2.01 at 626.
+  const thrownIn = analyzePriceSensitivity(
+    trade([player("107"), pick(2028, 2)], [player("101")]),
+    context,
+  );
+  assert.equal(thrownIn.status, "stable");
+  assert.equal(thrownIn.directionalSide, "accept");
+  assert.equal(thrownIn.supportsDirectionalVerdict, true);
+  assert.deepEqual(thrownIn.gapRange, [6374, 7000]);
+  const text = thrownIn.lines.join("\n");
+  assert.match(text, /class quote 193/);
+  assert.match(text, /from 0 to 626, the highest quote for any round 2 pick/);
+  assert.doesNotMatch(text, /quoted tier combinations|coverage is incomplete/);
+
+  // A class beyond the source's horizon is bounded the same way.
+  const beyond = analyzePriceSensitivity(
+    trade([player("107"), pick(2029, 2)], [player("101")]),
+    context,
+  );
+  assert.equal(beyond.directionalSide, "accept");
+});
+
+it("withholds when a one-price class could change the verdict or has no quote", () => {
+  // 2,500 for a 2028 1st listed at 1,602: worth 0 to 6,563.
+  const open = analyzePriceSensitivity(
+    trade([player("105")], [pick(2028)]),
+    context,
+  );
+  assert.equal(open.status, "incomplete");
+  assert.equal(open.supportsDirectionalVerdict, false);
+  // The source lists no 4th-round pick at all, so there is no upper bound.
+  const unquoted = analyzePriceSensitivity(
+    trade([player("107"), pick(2028, 4)], [player("101")]),
+    context,
+  );
+  assert.equal(unquoted.status, "incomplete");
+});
+
+it("bounds a one-price class together with tiered picks", () => {
+  const result = analyzePriceSensitivity(
+    trade([player("107"), pick(2028, 2)], [player("101"), pick(2027)]),
+    context,
+  );
+  assert.equal(result.evaluatedCombinations, 6);
+  assert.equal(result.directionalSide, "accept");
+});

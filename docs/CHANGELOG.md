@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-28 - Stop withholding verdicts the evidence supports
+- Why: a bug hunt found three cases where a clear verdict was withheld, one where weekly points were wrong, and a privacy check that did nothing.
+- The source prices a class two or more years out only as a whole round, which blocked every trade with such a pick. The pick is now tested from 0 to the highest quote for any pick in its round, and a verdict is given only when it is the same at both ends.
+- A roster already over the active limit no longer blocks a trade that does not put it further over. The report still says it is over.
+- While the rookie draft runs or is paused, untraded picks from the next two classes count as owned. Before, they could not be verified.
+- Weekly points no longer start players on IR or taxi. A caveat names them, or says so when Sleeper does not list who is there.
+- In a linked Git worktree the private-identity check found no terms and passed. It now reads the main checkout's config too, and says when nothing was checked.
+
 ## 2026-12-28 - Keep reviews and the reader working across a season change
 - Why: from January 1 no decision about that year's picks could be graded, and a new league ID hid every saved decision and left the reader stuck.
 - `review` follows Sleeper's links to earlier league IDs, using the roster your account held in each, and heads each season. If they cannot be read it says decisions may be missing.

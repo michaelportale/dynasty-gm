@@ -27,7 +27,7 @@ exchange pending offers through a private v1 snapshot
 | `src/sleeper/` | Unauthenticated public Sleeper reads (league, rosters, traded picks, drafts, transactions) and completed-trade history. |
 | `src/net.ts` | The only TypeScript module that opens a connection: GET only, fixed URL allowlist, no credentials or redirects, size cap, errors that never echo a path or body. |
 | `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest` (which also saves the track record that `evaluate` prints), `npm run prices` (the league price study). |
-| `scripts/dev/check_private.py` | Private-identity guard used by the pre-commit hook and CI. |
+| `scripts/dev/check_private.py` | Private-identity guard used by the pre-commit hook and CI. In a linked worktree it also reads the main checkout's config. |
 
 Setup and credential handling for the reader: [sleeper-reader.md](sleeper-reader.md).
 The recommendation output contract: [product/v0-incoming-trade-evaluation.md](product/v0-incoming-trade-evaluation.md).
@@ -159,8 +159,10 @@ week, week 14 when the playoffs start in week 15. Check:
   symbolic links refused, one folder per league scope. Records are immutable:
   a repeat is reported as already recorded and a different reason is refused.
 - Verdicts are withheld when evidence is stale or incomplete: observed offers
-  over 24 hours old, unverified ownership or pick rights, unpriced assets, or
-  unverified roster capacity. A withheld verdict prints no track record.
+  over 24 hours old, unverified ownership or pick rights, unpriced assets,
+  unverified roster capacity, or a trade that puts the roster over its active
+  limit or further over it. A pick class priced only as a whole round is tested
+  from 0 to the highest quote in its round, and both ends must agree. A withheld verdict prints no track record.
 - The verdict follows market value alone. An adjustment or forecast enters it
   only if its paired interval against market value alone is entirely above
   zero; none does. A settled pick slot identifies the asset and is outside

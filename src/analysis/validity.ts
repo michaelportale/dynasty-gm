@@ -266,8 +266,13 @@ export async function loadProposalInventory(
     ]);
   // Sleeper makes the third future draft available once this season's draft finishes.
   if (settings?.type === 2 || settings?.type === 1) {
-    if (state === "complete" || state === "pre_draft")
-      inv.lastTradableSeason = season + (state === "complete" ? 3 : 2);
+    if (state === "complete") inv.lastTradableSeason = season + 3;
+    else if (
+      state === "pre_draft" ||
+      state === "drafting" ||
+      state === "paused"
+    )
+      inv.lastTradableSeason = season + 2;
   } else if (settings?.type === 0) inv.lastTradableSeason = season;
   return inv;
 }

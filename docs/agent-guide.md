@@ -47,7 +47,7 @@ The output is one JSON document. `{"version":1,"error":"..."}` means there is no
     - `ok`: `give`, `get`, `margin`, and `basis[]` with each category's `factor` and `trades`. A category with under 30 trades is held at market value and was not measured. A factor listed in `atLimit` stopped at the model's limit.
     - `generic`: the test did not show that this league pays differently. That does not mean it pays the same.
     - `unavailable`: see `reason`.
-  - `weeklyPoints.status` is `ok` (`season`, `before`, `after`, `change`, `leftOut`) or `unavailable` (`reason`, `missing`). It is the best starting lineup on past weekly averages, not a projection, and says nothing about rookies. `leftOut` names rostered players counted in neither lineup, because they have under 4 games or no known position. `missing` names the traded or cut players that prevented a comparison.
+  - `weeklyPoints.status` is `ok` (`season`, `before`, `after`, `change`, `leftOut`) or `unavailable` (`reason`, `missing`). It is the best starting lineup on past weekly averages, not a projection, and says nothing about rookies. `leftOut` names rostered players counted in neither lineup, because they have under 4 games or no known position. Players on IR or taxi now are never started, and a caveat names them. `missing` names the traded or cut players that prevented a comparison.
   - `caveats` and `report` (the text report, with its track record).
 
 The verdict follows market value alone. The league price compares this league's accepted trades with one value source. Extreme factors are a rough guide, not a price to pay, and it never changes the verdict. If `stale` is true, or the reason says no usable price is saved, run `node src/cli.ts prices`, then evaluate again.

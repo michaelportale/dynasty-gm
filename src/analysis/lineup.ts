@@ -122,8 +122,10 @@ export function compareLineups({
   if (!rosterPositions?.length)
     issues.add("League slot configuration unavailable.");
   let overLimit: number | undefined;
+  /** How far the trade moves the roster past the limit from where it is now. */
+  let addedOver: number | undefined;
   if (issues.size || !rosterPositions)
-    return { lines, blockers: [...issues], cutIssue, overLimit };
+    return { lines, blockers: [...issues], cutIssue, overLimit, addedOver };
   const hold = [...owned].filter((id) => !inactive.has(id));
   const offer = new Set([
     ...hold.filter((id) => !give.includes(id) && !cuts.includes(id)),
@@ -169,7 +171,10 @@ export function compareLineups({
           ".",
       );
     const over = players.length - activeSlots.length;
-    if (label === "Offer") overLimit = Math.max(0, over);
+    if (label === "Offer") {
+      overLimit = Math.max(0, over);
+      addedOver = overLimit - Math.max(0, hold.length - activeSlots.length);
+    }
     if (over > 0)
       lines.push(
         `${label} is ${String(over)} over the active limit. Sleeper permits trades and scoring but locks starting-lineup edits and free-agent adds. To restore capacity, trade or drop active players, or move eligible players into open IR or taxi slots.`,
@@ -228,5 +233,5 @@ export function compareLineups({
       );
     }
   }
-  return { lines, blockers: [...issues], cutIssue, overLimit };
+  return { lines, blockers: [...issues], cutIssue, overLimit, addedOver };
 }

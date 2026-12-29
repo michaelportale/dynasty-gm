@@ -153,6 +153,16 @@ export function buildAnswer({
   const name = (id: string) =>
     listed(id)?.name ?? context.labels?.get(id) ?? `player:${id}`;
   const players = roster?.players;
+  // Sleeper keeps IR and taxi players on the roster but out of the lineup.
+  const benched = new Set([
+    ...(roster?.reserve ?? []),
+    ...(roster?.taxi ?? []),
+  ]);
+  const inactive = (players ?? []).filter((id) => benched.has(id));
+  // Null means nobody is there. A missing list means Sleeper did not say.
+  const squadsUnknown =
+    (roster?.reserve === undefined && league.settings?.reserve_slots !== 0) ||
+    (roster?.taxi === undefined && league.settings?.taxi_slots !== 0);
   const noComparison =
     issue ??
     (validity.status === "impossible"
@@ -167,7 +177,7 @@ export function buildAnswer({
       ? comparePoints({
           points,
           rosterPositions: league.roster_positions,
-          players: players ?? [],
+          players: (players ?? []).filter((id) => !benched.has(id)),
           give,
           receive,
           cuts: report.cuts,
@@ -200,6 +210,16 @@ export function buildAnswer({
     ...(cuts.length
       ? [
           `Includes cutting ${cuts.join(", ")}: the give total${compared.status === "ok" ? ", margin and weekly points" : " and margin"} count each cut as given up.`,
+        ]
+      : []),
+    ...(compared.status === "ok" && inactive.length
+      ? [
+          `Weekly points do not start ${inactive.map(name).join(", ")}: on IR or taxi now.`,
+        ]
+      : []),
+    ...(compared.status === "ok" && squadsUnknown
+      ? [
+          "Sleeper did not list who is on IR or taxi, so weekly points may start a player who cannot play.",
         ]
       : []),
     // "ok" all the same, though a likely starter can be among them.

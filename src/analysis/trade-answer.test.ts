@@ -109,6 +109,51 @@ describe("buildAnswer", () => {
     assert.doesNotMatch(all.caveats.join("\n"), /do not count/);
   });
 
+  it("never starts a player on IR or taxi, and names each one", () => {
+    const points = seasonPoints({ "101": 8, "102": 8, "105": 8 });
+    const lineup = (roster: Partial<SleeperRoster>) =>
+      answer("105", "101", points, undefined, {
+        roster_id: 1,
+        players: ["102", "105"],
+        reserve: null,
+        taxi: null,
+        ...roster,
+      });
+    const active = lineup({});
+    assert.equal(
+      active.weeklyPoints.status === "ok" && active.weeklyPoints.before,
+      10,
+    );
+    for (const squad of ["reserve", "taxi"] as const) {
+      const result = lineup({ [squad]: ["102"] });
+      // With Bravo Catcher inactive nobody can start before the trade.
+      assert.equal(result.weeklyPoints.status, "unavailable", squad);
+    }
+    const benched = lineup({
+      players: ["102", "105", "999"],
+      taxi: ["999"],
+    });
+    assert.deepEqual(
+      benched.weeklyPoints.status === "ok" && benched.weeklyPoints.leftOut,
+      [],
+    );
+    assert.ok(
+      benched.caveats.includes(
+        "Weekly points do not start player:999: on IR or taxi now.",
+      ),
+      benched.caveats.join("\n"),
+    );
+    assert.doesNotMatch(active.caveats.join("\n"), /IR or taxi/);
+  });
+
+  it("says when IR or taxi membership is unknown", () => {
+    assert.ok(
+      answer("102", "101").caveats.includes(
+        "Sleeper did not list who is on IR or taxi, so weekly points may start a player who cannot play.",
+      ),
+    );
+  });
+
   it("says when weekly points come from an earlier season", () => {
     const points = seasonPoints({ "101": 8, "102": 8 });
     assert.ok(
