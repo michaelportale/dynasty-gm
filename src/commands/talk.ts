@@ -1,4 +1,5 @@
 import {
+  damagedNote,
   readTalkLog,
   saveTalkEntry,
   type NewTalkEntry,
@@ -24,13 +25,14 @@ import {
   type ProposalInventory,
 } from "../analysis/validity.ts";
 import type { LeagueConfig } from "../config.ts";
-import type { Asset } from "../domain/types.ts";
+import type { DraftPickAsset } from "../domain/types.ts";
 import type { SleeperPublic, SleeperRoster } from "../sleeper/public.ts";
 import { formatForLineup } from "../values/dynastyprocess.ts";
 import type { ValueSource } from "../values/source.ts";
 import {
   accountRoster,
   CliError,
+  fullDay,
   journalError,
   localDate,
   parsePackage,
@@ -119,13 +121,7 @@ async function loadLog({ api, config, journal }: Command) {
     const log = stored(() => readTalkLog(scope, journal));
     entries.push(...log.entries);
     if (season.leagueId === leagueId) damaged.push(...log.damaged);
-    else
-      notes.push(
-        ...log.damaged.map(
-          (id) =>
-            `A saved round from an earlier season is damaged and was left out: ${id}.`,
-        ),
-      );
+    else notes.push(...log.damaged.map(damagedNote));
   }
   const leagues = seasons.map((season) => season.leagueId);
   const log: Log = { entries, leagues, damaged, notes, complete };
@@ -189,6 +185,26 @@ function currentRound(matches: readonly FoundRound[], log: Log) {
   return saved;
 }
 
+/** Names the round by date, so that a wrong ID is noticed. */
+function changed(
+  status: Done["status"],
+  verb: "corrected" | "retracted",
+  from: string | undefined,
+  to = from,
+): string[] {
+  // Its own file may be unreadable, and then no date is known.
+  if (from === undefined) return [];
+  const did =
+    status === "already"
+      ? `Already ${verb}`
+      : verb === "corrected"
+        ? "Corrected"
+        : "Retracted";
+  const moved =
+    to === undefined || to === from ? "" : `, now dated ${fullDay(to)}`;
+  return [`${did} the round of ${fullDay(from)}${moved}.`];
+}
+
 function result(
   { today }: Command,
   status: Done["status"],
@@ -217,14 +233,10 @@ async function retractRound(
   const found = findRound(log.entries, retract, log.leagues);
   const [first] = found;
   if (first?.retracted && found.length === 1)
-    return result(
-      command,
-      "already",
-      first.id,
-      first.saved?.talkId,
-      log,
-      log.notes,
-    );
+    return result(command, "already", first.id, first.saved?.talkId, log, [
+      ...changed("already", "retracted", first.saved?.current.content.date),
+      ...log.notes,
+    ]);
   requireSound(log);
   const { version, talkId } = currentRound(found, log);
   const { entry, created } = append(command, log, {
@@ -232,13 +244,14 @@ async function retractRound(
     retracts: version.id,
     reason,
   });
+  const status = created ? "saved" : "already";
   return result(
     command,
-    created ? "saved" : "already",
+    status,
     version.id,
     talkId,
     { ...log, entries: [...log.entries, entry] },
-    log.notes,
+    [...changed(status, "retracted", version.content.date), ...log.notes],
   );
 }
 
@@ -277,14 +290,18 @@ async function readPackage(
     date === today
       ? await loadProposalInventory(api, league, rosters)
       : undefined;
+  const everyRoster = rosters
+    .map(({ roster_id: id }) => `${String(id)} (${names.roster(id)})`)
+    .join(", ");
   const notes: string[] = [];
   const named = new Set<string>();
   /** A pick as typed without its team, such as "2027 2nd". */
-  const bareLabel = (pick: Asset) => names.asset(pick).replace(/ \(.*$/u, "");
+  const bareLabel = (pick: DraftPickAsset) =>
+    names.asset(pick).replace(/ \(.*$/u, "");
 
   const heldBy = (sender: number) => (season: number, round: number) => {
     if (!inventory) return undefined;
-    const picks = rosters.map((r): Asset => ({
+    const picks = rosters.map((r): DraftPickAsset => ({
       kind: "draft_pick",
       season,
       round,
@@ -315,18 +332,30 @@ async function readPackage(
       heldBy(sender),
     );
     for (const asset of assets) {
+      if (
+        asset.kind === "draft_pick" &&
+        !rosters.some((r) => r.roster_id === asset.originalRosterId)
+      )
+        throw new CliError(
+          `No roster ${String(asset.originalRosterId)} is in this league, so no pick comes from it. The rosters are ${everyRoster}.`,
+        );
       const key = assetKey(asset);
       if (named.has(key))
         throw new CliError(
           `${names.asset(asset)} is named twice. Name each player and pick once.`,
         );
       named.add(key);
+      // The label falls back to the ID when no source has a name for it.
+      if (asset.kind === "player" && names.asset(asset) === key)
+        notes.push(`No player is known by the ID ${asset.playerId}. Check it.`);
     }
     for (const pick of assumed)
-      notes.push(`Took "${bareLabel(pick)}" as ${names.asset(pick)}.`);
+      notes.push(
+        `Took "${bareLabel(pick)}" as ${names.asset(pick)}, from roster ${String(pick.originalRosterId)}.`,
+      );
     for (const typed of new Set(vague))
       notes.push(
-        `Saved "${typed}" as said, because it is not clear which pick it is.`,
+        `Saved "${typed}" as said, because it is not clear which pick it is. To save it exactly, correct this round with "${typed} from roster <ID>": yours is roster ${String(me)}, ${mate.name}'s is roster ${String(mate.rosterId)}.`,
       );
     for (const asset of inventory ? assets : []) {
       const { status, owner } = resolveOwnership(asset, inventory ?? {});
@@ -446,6 +475,13 @@ async function logRound(
     ...(options.ended && { ended: options.ended }),
   };
   const notes = [...checks, ...log.notes];
+  /** Says first which round was corrected, by the date it had until then. */
+  const withChange = (status: Done["status"], corrects: string | undefined) => {
+    const old = log.entries.find((e) => e.id === corrects);
+    return old?.kind === "round"
+      ? [...changed(status, "corrected", old.content.date, date), ...notes]
+      : notes;
+  };
   const repeat = repeatOf(
     log.entries,
     content,
@@ -462,7 +498,7 @@ async function logRound(
       repeat.id,
       repeat.talkId ?? repeat.id,
       log,
-      notes,
+      withChange("already", repeat.corrects),
     );
   requireSound(log);
   const place = placeRound(options, content, log);
@@ -471,13 +507,14 @@ async function logRound(
     content,
     ...place,
   });
+  const status = created ? "saved" : "already";
   return result(
     command,
-    created ? "saved" : "already",
+    status,
     entry.id,
     place.talkId ?? entry.id,
     { ...log, entries: [...log.entries, entry] },
-    notes,
+    withChange(status, place.corrects),
     created && place.talkId === null,
   );
 }

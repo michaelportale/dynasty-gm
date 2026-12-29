@@ -169,6 +169,11 @@ function read(
     return undefined;
   }
 }
+/** What to say about each of `readTalkLog`'s damaged files. */
+export function damagedNote(id: string): string {
+  // The file may be a correction or a retraction, and nothing can say which.
+  return `A saved entry is damaged and was left out: ${id}. A corrected or withdrawn round may show in its old form.`;
+}
 export function readTalkLog(
   scope: TalkEntry["scope"],
   options: LogOptions = {},

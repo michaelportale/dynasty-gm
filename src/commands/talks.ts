@@ -1,4 +1,8 @@
-import { readTalkLog, type TalkEntry } from "../analysis/talk-log.ts";
+import {
+  damagedNote,
+  readTalkLog,
+  type TalkEntry,
+} from "../analysis/talk-log.ts";
 import {
   buildTalks,
   viewTalk,
@@ -22,6 +26,8 @@ import type { ValueSource } from "../values/source.ts";
 import {
   accountRoster,
   CliError,
+  day,
+  fullDay,
   journalError,
   localDate,
   parseAssets,
@@ -47,7 +53,6 @@ interface Command {
   readonly journal: { readonly now: Date; readonly directory?: string };
 }
 
-const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const PLAYER_ID = /^player:([A-Za-z0-9_-]+)$/i;
 
 /**
@@ -60,18 +65,10 @@ function printable(line: string): string {
     .replace(/[\p{Cc}\p{Bidi_Control}]/gu, "");
 }
 
-/** "12 Nov", read from the text so that no time zone can move it. */
-function day(date: string): string {
-  const [, month, dayOfMonth] = date.split("-");
-  return `${String(Number(dayOfMonth))} ${MONTHS[Number(month) - 1] ?? ""}`;
-}
 function span(from: string, to: string): string {
-  const year = (date: string) => date.slice(0, 4);
-  const end = `${day(to)} ${year(to)}`;
-  if (from === to) return end;
-  const start =
-    year(from) === year(to) ? day(from) : `${day(from)} ${year(from)}`;
-  return `${start} to ${end}`;
+  if (from === to) return fullDay(to);
+  const sameYear = from.slice(0, 4) === to.slice(0, 4);
+  return `${sameYear ? day(from) : fullDay(from)} to ${fullDay(to)}`;
 }
 function packageText(side: PackageView | null): string {
   const loose = side?.loose ?? null;
@@ -96,16 +93,22 @@ export function renderTalk(talk: TalkView): string[] {
   const { id, leaguemate, from, to, rounds } = talk;
   const count = `${String(rounds.length)} ${rounds.length === 1 ? "round" : "rounds"}`;
   const header = `${leaguemate}, ${span(from, to)}, ${count}, ${stateText(talk)} [${id.slice(0, 8)}]`;
-  const lines = rounds.flatMap((round) => {
-    const { give, get, you, them } = round;
+  const lines = rounds.flatMap((round, i) => {
+    const { give, get, you, them, ended } = round;
     const said =
       give || get
         ? `you give ${packageText(give)}; you get ${packageText(get)}`
         : "no package said";
     const flags = `${round.corrected ? " (corrected)" : ""}${round.carried ? " (package not restated)" : ""}`;
     return [
-      `  ${day(round.date).padEnd(6)}  ${said}${flags}`,
+      `  ${day(round.date).padEnd(6)}  ${said}${flags} [${round.id.slice(0, 8)}]`,
       `          you: ${moodText(you)}    them: ${moodText(them)}`,
+      // The header shows how the last round ended.
+      ...(ended && i < rounds.length - 1
+        ? [
+            `          ended: ${ended.as === "died" ? `died, "${ended.reason}"` : "became an offer"}`,
+          ]
+        : []),
     ];
   });
   return [header, ...lines].map(printable);
@@ -129,11 +132,7 @@ async function loadTalks({ api, config, journal }: Command) {
       throw journalError(e);
     }
     entries.push(...log.entries);
-    problems.push(
-      ...log.damaged.map(
-        (id) => `A saved round is damaged and was left out: ${id}.`,
-      ),
-    );
+    problems.push(...log.damaged.map(damagedNote));
   }
   const leagues = seasons.map((season) => season.leagueId);
   return {

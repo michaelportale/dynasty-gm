@@ -1,4 +1,4 @@
-import type { Asset, RosterId } from "../domain/types.ts";
+import type { Asset, DraftPickAsset, RosterId } from "../domain/types.ts";
 import type { ValueTable } from "../values/dynastyprocess.ts";
 /** Safe, user-facing messages only. */
 export class CliError extends Error {
@@ -48,8 +48,11 @@ export function parsePackage(
   text: string,
   values: ValueTable,
   sender: RosterId,
-  heldPicks: (season: number, round: number) => readonly Asset[] | undefined,
-): { assets: Asset[]; vague: string[]; assumed: Asset[] } {
+  heldPicks: (
+    season: number,
+    round: number,
+  ) => readonly DraftPickAsset[] | undefined,
+): { assets: Asset[]; vague: string[]; assumed: DraftPickAsset[] } {
   const parts = text.split(",").flatMap((part) => {
     const typed = part.trim();
     return parseAssets(typed, values, sender).map((asset) => ({
@@ -60,7 +63,7 @@ export function parsePackage(
   });
   const assets: Asset[] = [],
     vague: string[] = [],
-    assumed: Asset[] = [];
+    assumed: DraftPickAsset[] = [];
   for (const { typed, asset, bare } of parts) {
     if (asset.kind === "player" || !bare) {
       assets.push(asset);
@@ -88,6 +91,18 @@ export function parsePackage(
 export function localDate(time: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${String(time.getFullYear())}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
+}
+
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+/** "12 Nov", read from the text so that no time zone can move it. */
+export function day(date: string): string {
+  const [, month, dayOfMonth] = date.split("-");
+  return `${String(Number(dayOfMonth))} ${MONTHS[Number(month) - 1] ?? ""}`;
+}
+/** "12 Nov 2026" */
+export function fullDay(date: string): string {
+  return `${day(date)} ${date.slice(0, 4)}`;
 }
 
 export function journalError(error: unknown): CliError {

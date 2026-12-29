@@ -3320,7 +3320,9 @@ describe("talk", () => {
     const first = await s.saved(example);
     assert.equal(first.status, "saved");
     assert.equal(first.started, true);
-    assert.deepEqual(first.notes, ['Took "2027 2nd" as 2027 2nd (your own).']);
+    assert.deepEqual(first.notes, [
+      'Took "2027 2nd" as 2027 2nd (your own), from roster 6.',
+    ]);
     const { talk } = first;
     assert.ok(talk);
     assert.equal(talk.id, first.roundId);
@@ -3380,7 +3382,7 @@ describe("talk", () => {
     const first = await s.text(example);
     assert.match(
       first.text,
-      /^Saved\. Started a talk with Manager B \([0-9a-f]{8}\)\.\nTook "2027 2nd" as 2027 2nd \(your own\)\.$/,
+      /^Saved\. Started a talk with Manager B \([0-9a-f]{8}\)\.\nTook "2027 2nd" as 2027 2nd \(your own\), from roster 6\.$/,
     );
     const next = await s.text([...withB, "--them", "warm"]);
     assert.match(
@@ -3486,6 +3488,9 @@ describe("talk", () => {
     assert.notEqual(next.talk?.id, first.roundId);
   });
 
+  const unclear = (typed: string) =>
+    `Saved "${typed}" as said, because it is not clear which pick it is. To save it exactly, correct this round with "${typed} from roster <ID>": yours is roster 6, Manager B's is roster 2.`;
+
   it("saves a vague pick as said", async () => {
     const held = async (rows: object[], args: readonly string[]) => {
       const s = setup();
@@ -3494,8 +3499,6 @@ describe("talk", () => {
       return { get: talk?.rounds[0]?.get, notes };
     };
     const bare = ["--get", "2027 2nd"];
-    const unclear = (typed: string) =>
-      `Saved "${typed}" as said, because it is not clear which pick it is.`;
     const loose = {
       get: { items: [], loose: "2027 2nd" },
       notes: [unclear("2027 2nd")],
@@ -3504,12 +3507,12 @@ describe("talk", () => {
     assert.deepEqual(await held([pickRow(4, 2)], bare), loose);
     assert.deepEqual(await held([], bare), {
       get: { items: ["2027 2nd (Manager B's)"], loose: null },
-      notes: ['Took "2027 2nd" as 2027 2nd (Manager B\'s).'],
+      notes: ['Took "2027 2nd" as 2027 2nd (Manager B\'s), from roster 2.'],
     });
     // Manager B traded their own away and holds only roster 4's.
     assert.deepEqual(await held([pickRow(4, 2), pickRow(2, 1)], bare), {
       get: { items: ["2027 2nd (Manager D's)"], loose: null },
-      notes: ['Took "2027 2nd" as 2027 2nd (Manager D\'s).'],
+      notes: ['Took "2027 2nd" as 2027 2nd (Manager D\'s), from roster 4.'],
     });
     assert.deepEqual(await held([], [...bare, "--on", "2026-10-19"]), loose);
     // Manager B traded their only one away.
@@ -3574,8 +3577,21 @@ describe("talk", () => {
       loose: "2027 2nd",
     });
     assert.deepEqual(fixed.notes, [
-      'Saved "2027 2nd" as said, because it is not clear which pick it is.',
+      "Corrected the round of 12 Nov 2026.",
+      unclear("2027 2nd"),
     ]);
+    // What the note says to type saves the pick exactly.
+    const exact = await s.saved([
+      ...withB,
+      "--give",
+      "Alpha Runner, 2027 2nd from roster 6",
+      "--corrects",
+      fixed.roundId,
+    ]);
+    assert.deepEqual(exact.talk?.rounds[0]?.give, {
+      items: ["Alpha Runner", "2027 2nd (your own)"],
+      loose: null,
+    });
   });
 
   it("refuses an asset named twice", async () => {
@@ -3632,6 +3648,42 @@ describe("talk", () => {
     const again = await t.saved(a, early);
     assert.equal(again.status, "saved");
     assert.equal(again.talk?.rounds.length, 1);
+  });
+
+  it("refuses a pick from a roster outside the league", async () => {
+    const s = setup();
+    for (const [id, ...day] of [["99"], ["0"], ["99", "--on", "2026-11-01"]]) {
+      const r = await s.text([
+        ...withB,
+        "--get",
+        `2027 1st from roster ${String(id)}`,
+        ...day,
+        "--json",
+      ]);
+      assert.equal(r.code, 1);
+      assert.deepEqual(JSON.parse(r.text), {
+        version: 1,
+        error: `No roster ${String(id)} is in this league, so no pick comes from it. The rosters are 1 (roster 1), 2 (Manager B), 3 (roster 3), 4 (Manager D), 5 (roster 5), 6 (You).`,
+      });
+    }
+    assert.deepEqual(files(s.dir), []);
+  });
+
+  it("notes a player ID that nothing can name", async () => {
+    const s = setup();
+    const args = [...withB, "--get", "player:99999, player:102"];
+    const unknown = "No player is known by the ID 99999. Check it.";
+    const past = await s.saved([...args, "--on", "2026-11-01"]);
+    assert.deepEqual(past.notes, [unknown]);
+    assert.deepEqual(past.talk?.rounds[0]?.get?.items, [
+      "player:99999",
+      "Bravo Catcher",
+    ]);
+    const now = await s.saved(args);
+    assert.deepEqual(now.notes, [
+      unknown,
+      "player:99999 is not on that side's roster now. Check the name.",
+    ]);
   });
 
   it("refuses an unknown player", async () => {
@@ -3764,7 +3816,7 @@ describe("talk", () => {
     const next = await s.saved([...withB, "--me", "cool"]);
     assert.equal(next.started, true);
     assert.deepEqual(next.notes, [
-      `A saved round from an earlier season is damaged and was left out: ${first.roundId.slice(0, 8)}.`,
+      `A saved entry is damaged and was left out: ${first.roundId.slice(0, 8)}. A corrected or withdrawn round may show in its old form.`,
     ]);
   });
 
@@ -3821,6 +3873,7 @@ describe("talk", () => {
 
     const fixed = await s.saved(fix);
     assert.equal(fixed.status, "saved");
+    assert.deepEqual(fixed.notes, ["Corrected the round of 10 Nov 2026."]);
     assert.equal(fixed.started, false);
     assert.equal(fixed.talk?.id, first.roundId);
     const [round, second] = fixed.talk.rounds;
@@ -3834,6 +3887,9 @@ describe("talk", () => {
     const again = await s.saved(fix);
     assert.equal(again.status, "already");
     assert.equal(again.roundId, fixed.roundId);
+    assert.deepEqual(again.notes, [
+      "Already corrected the round of 10 Nov 2026.",
+    ]);
 
     const current = fixed.roundId.slice(0, 8);
     for (const args of [
@@ -3844,7 +3900,7 @@ describe("talk", () => {
         (await s.refused(args)).reason,
         `That round was corrected. Its current ID is ${current}.`,
       );
-    const moved = await s.saved([
+    const move = [
       ...withB,
       "--them",
       "hot",
@@ -3852,14 +3908,24 @@ describe("talk", () => {
       current,
       "--on",
       "2026-11-14",
-    ]);
+    ];
+    const moved = await s.saved(move);
     assert.equal(moved.talk?.rounds.at(-1)?.date, "2026-11-14");
+    assert.deepEqual(moved.notes, [
+      "Corrected the round of 10 Nov 2026, now dated 14 Nov 2026.",
+    ]);
+    const movedAgain = await s.saved(move);
+    assert.equal(movedAgain.status, "already");
+    assert.deepEqual(movedAgain.notes, [
+      "Already corrected the round of 10 Nov 2026, now dated 14 Nov 2026.",
+    ]);
 
     const retract = ["--retract", moved.roundId, "--reason", "Never said."];
     const gone = await s.saved(retract);
     assert.equal(gone.status, "saved");
     assert.equal(gone.started, false);
     assert.equal(gone.roundId, moved.roundId);
+    assert.deepEqual(gone.notes, ["Retracted the round of 14 Nov 2026."]);
     assert.deepEqual(
       gone.talk?.rounds.map((r) => r.id),
       [second.id],
@@ -3867,6 +3933,9 @@ describe("talk", () => {
     const twice = await s.saved(retract);
     assert.equal(twice.status, "already");
     assert.equal(twice.roundId, moved.roundId);
+    assert.deepEqual(twice.notes, [
+      "Already retracted the round of 14 Nov 2026.",
+    ]);
     const late = await s.refused([
       ...withB,
       "--them",
@@ -3900,7 +3969,7 @@ describe("talk", () => {
     const short = roundId.slice(0, 8);
     assert.equal(
       fixed.text,
-      `Saved. Corrected your talk with Manager B (${short}), 1 round.`,
+      `Saved. Corrected your talk with Manager B (${short}), 1 round.\nCorrected the round of 19 Nov 2026.`,
     );
     const { roundId: id } = await s.saved([
       ...withB,
@@ -3912,11 +3981,11 @@ describe("talk", () => {
     const retract = ["--retract", id, "--reason", "Wrong."];
     assert.equal(
       (await s.text(retract)).text,
-      "Saved. Retracted the round. No rounds are left in that talk.",
+      "Saved. Retracted the round. No rounds are left in that talk.\nRetracted the round of 19 Nov 2026.",
     );
     assert.equal(
       (await s.text(retract)).text,
-      "Already retracted. No rounds are left in that talk.",
+      "Already retracted. No rounds are left in that talk.\nAlready retracted the round of 19 Nov 2026.",
     );
   });
 
@@ -4012,6 +4081,13 @@ describe("talk", () => {
       [...withB, "--get-loose", ""],
       [...withB, "--give", ""],
       [...withB, "--get", " , "],
+      // An option given twice would keep only the last value.
+      [...withB, "--give", "Alpha Runner", "--give", "2027 2nd"],
+      [...withB, "--get", "Bravo Catcher", "--get=2027 2nd"],
+      [...withB, "--them-said", "no", "--them-said", "maybe"],
+      [...withB, ...withB, ...me],
+      [...withB, ...me, "--new", "--new"],
+      ["--retract", id, "--retract", id, "--reason", "Wrong."],
       // Other commands' options.
       [...withB, ...me, "--offers"],
       [...withB, ...me, "--decision", "pass"],
@@ -4037,6 +4113,30 @@ describe("talk", () => {
       assert.match(r.text, /Incompatible/);
       assert.deepEqual(fetch.calls, []);
     }
+  });
+
+  it("names the option that was given twice", async () => {
+    const twice = async (...args: string[]) => {
+      const r = await run(["talk", ...withB, ...args], {
+        fetch: fakeFetch({}),
+      });
+      assert.equal(r.code, 1);
+      return r.text;
+    };
+    for (const side of ["--give", "--get"])
+      assert.equal(
+        await twice(side, "Alpha Runner", side, "2027 2nd"),
+        `${side} was given more than once. Use it once and separate assets with commas.`,
+      );
+    assert.equal(
+      await twice("--them-said", SAID, "--them-said", SAID),
+      "--them-said was given more than once. Use it once.",
+    );
+    // Other commands still take the last one.
+    const s = setup();
+    const days = ["review", "--days", "0", "--days", "30"];
+    const review = await run(days, { env: s.env, fetch: fakeFetch(league()) });
+    assert.equal(review.code, 0, review.text);
   });
 
   describe("talks", () => {
@@ -4108,7 +4208,7 @@ describe("talk", () => {
         ],
         DAY_1,
       );
-      await s.saved(
+      const second = await s.saved(
         [
           ...withB,
           "--give",
@@ -4132,9 +4232,9 @@ describe("talk", () => {
         r.text,
         [
           `Manager B, 12 Nov to 15 Nov 2026, 2 rounds, died: "wouldn't move off a 1st" [${first.roundId.slice(0, 8)}]`,
-          "  12 Nov  you give Alpha Runner; you get Bravo Catcher",
+          `  12 Nov  you give Alpha Runner; you get Bravo Catcher [${first.roundId.slice(0, 8)}]`,
           '          you: warm    them: cold, "wants a 1st to start"',
-          "  15 Nov  you give Alpha Runner + 2027 2nd (your own); you get Bravo Catcher",
+          `  15 Nov  you give Alpha Runner + 2027 2nd (your own); you get Bravo Catcher [${second.roundId.slice(0, 8)}]`,
           "          you: warm    them: cool",
         ].join("\n"),
       );
@@ -4144,7 +4244,7 @@ describe("talk", () => {
       const s = listing();
       const late = "2026-12-28T12:00:00Z";
       const a = await s.saved([...withB, "--me-said", "maybe"], late);
-      await s.saved(
+      const b = await s.saved(
         [
           ...withB,
           "--give",
@@ -4158,7 +4258,7 @@ describe("talk", () => {
         [...withB, "--them", "hot"],
         "2027-01-03T12:00:00Z",
       );
-      await s.saved(
+      const c = await s.saved(
         [...withB, "--them", "cold", "--corrects", third.roundId],
         "2027-01-03T12:00:00Z",
       );
@@ -4173,19 +4273,56 @@ describe("talk", () => {
         r.text,
         [
           `Manager B, 28 Dec 2026 to 3 Jan 2027, 3 rounds, open [${a.roundId.slice(0, 8)}]`,
-          "  28 Dec  no package said",
+          `  28 Dec  no package said [${a.roundId.slice(0, 8)}]`,
           '          you: "maybe"    them: not said',
-          `  2 Jan   ${sides}`,
+          `  2 Jan   ${sides} [${b.roundId.slice(0, 8)}]`,
           "          you: not said    them: not said",
-          `  3 Jan   ${sides} (corrected) (package not restated)`,
+          `  3 Jan   ${sides} (corrected) (package not restated) [${c.roundId.slice(0, 8)}]`,
           "          you: not said    them: cold",
           `Manager D, 1 Jan 2027, 1 round, became an offer [${offer.roundId.slice(0, 8)}]`,
-          "  1 Jan   no package said",
+          `  1 Jan   no package said [${offer.roundId.slice(0, 8)}]`,
           "          you: not said    them: not said",
         ].join("\n"),
       );
       const quiet = await s.text([], "2027-03-01T12:00:00Z");
       assert.match(quiet.text, /^Manager B, .*, 3 rounds, went quiet \[/);
+    });
+
+    it("shows an ending that a later round revived", async () => {
+      const s = listing();
+      const id = (r: { roundId: string }) => `[${r.roundId.slice(0, 8)}]`;
+      const died = await s.saved(
+        [...withB, "--them", "cold", "--ended", "died", "--reason", "Too far."],
+        DAY_1,
+      );
+      const named = ["--talk", died.roundId];
+      const offer = await s.saved(
+        [...withB, "--me", "warm", "--ended", "offer", ...named],
+        DAY_2,
+      );
+      const last = await s.saved([...withB, "--them", "warm", ...named]);
+      assert.equal(
+        (await s.text()).text,
+        [
+          `Manager B, 12 Nov to 19 Nov 2026, 3 rounds, open ${id(died)}`,
+          `  12 Nov  no package said ${id(died)}`,
+          "          you: not said    them: cold",
+          '          ended: died, "Too far."',
+          `  15 Nov  no package said ${id(offer)}`,
+          "          you: warm    them: not said",
+          "          ended: became an offer",
+          `  19 Nov  no package said ${id(last)}`,
+          "          you: not said    them: warm",
+        ].join("\n"),
+      );
+    });
+
+    it("finds a player whose typed name differs from the saved one", async () => {
+      const s = listing();
+      const { roundId } = await s.saved([...withB, "--get", "Bravo Catcher"]);
+      await s.saved([...withD, "--get", "Delta Thrower"]);
+      for (const typed of ["Bravo Catcher Jr.", "Bravo Catch'er"])
+        assert.deepEqual(await s.ids("--player", typed), [roundId], typed);
     });
 
     it("narrows the list", async () => {
@@ -4346,7 +4483,7 @@ describe("talk", () => {
       const path = files(s.dir).find((file) => file.includes(bad.roundId));
       assert.ok(path);
       writeFileSync(path, "damaged");
-      const problem = `A saved round is damaged and was left out: ${bad.roundId.slice(0, 8)}.`;
+      const problem = `A saved entry is damaged and was left out: ${bad.roundId.slice(0, 8)}. A corrected or withdrawn round may show in its old form.`;
       const body = await s.document();
       assert.equal(body.complete, false);
       assert.deepEqual(body.problems, [problem]);

@@ -25,17 +25,23 @@ export const USAGE = `Usage:
   npm run prices                                 test whether this league pays differently from the market
 
 Assets are comma-separated. Use player:<Sleeper ID> for an unlisted player.
-A pick is "<season> <round> from roster <original roster ID>". Without an origin,
-the pick denotes the sender's original right. Supply --with when ownership
+A pick is "<season> <round> from roster <original roster ID>". In evaluate, a pick
+without an origin denotes the sender's original right. Supply --with when ownership
 cannot identify one counterparty. --hypothetical shows estimates for a sketch.
 --cut simulates releasing a retained active player. All league access is read-only.
 
 talk needs --with (a name, team name or roster ID) and something that was said:
 --give, --get, --give-loose, --get-loose, --me, --them, --me-said, --them-said or
 --ended. Temperatures are hot, warm, cool or cold. --on <YYYY-MM-DD> dates a past
-round. --talk <ID> continues one talk and --new starts one. Every ID can be cut to
-its first 8 characters. Words that start with a dash need --me-said='-...'.
+round. --talk <ID> continues one talk and --new starts one. --corrects and --retract
+take a round's ID, not the talk's: talks prints it at the end of the round's first
+line, and as rounds[].id in JSON. Every ID can be cut to its first 8 characters.
+Words that start with a dash need --me-said='-...'. Give each option once.
 --json prints one JSON document.
+
+In talk, a pick without an origin is saved exactly only in a round dated today, when
+that side holds one such pick: that one, whoever's it was first. Otherwise it is kept
+as said. When you know whose pick it is, name its origin, also for a side's own.
 
 talks --player takes a name or player:<Sleeper ID>. --open leaves out talks that
 ended or went quiet.`;
@@ -119,6 +125,15 @@ function ending(
   return ended && { as: ended };
 }
 
+function refuseRepeats(names: readonly string[]): void {
+  const repeated = names.find((name, i) => names.indexOf(name) !== i);
+  if (repeated === undefined) return;
+  const once = ["give", "get"].includes(repeated)
+    ? "Use it once and separate assets with commas."
+    : "Use it once.";
+  throw new CliError(`--${repeated} was given more than once. ${once}`);
+}
+
 function talkOptions(flags: TalkFlags): TalkOptions {
   for (const name of TALK_TEXTS)
     if (flags[name]?.trim() === "")
@@ -193,8 +208,13 @@ export function parseCommand(
   argv: readonly string[],
   out: (line: string) => void,
 ) {
-  const { positionals, values: flags } = parseArgs({
+  const {
+    positionals,
+    values: flags,
+    tokens,
+  } = parseArgs({
     args: [...argv],
+    tokens: true,
     allowPositionals: true,
     options: {
       help: { type: "boolean", short: "h" },
@@ -283,6 +303,11 @@ export function parseCommand(
     ];
   if (Object.keys(flags).some((key) => !allowed.includes(key)))
     throw new CliError("Incompatible options for this command. See usage.");
+  // parseArgs keeps only the last value, and a saved round cannot be edited.
+  if (command === "talk")
+    refuseRepeats(
+      tokens.flatMap((token) => (token.kind === "option" ? [token.name] : [])),
+    );
   const talking = command === "talk" ? talkOptions(flags) : undefined;
   const listing = command === "talks" ? talksOptions(flags) : undefined;
   if (flags.offer !== undefined && !/^\d{1,24}$/.test(flags.offer))
