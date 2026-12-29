@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 2026-12-29 - Show names in review and print it as JSON
+- Why: `review` printed ID numbers and only text, so neither the manager nor the agent could use it directly. It is also the groundwork for saving trade talks ([plan](plans/2026-12-29-negotiation-memory.md)).
+- `review` names leaguemates, players and picks. It falls back to IDs when Sleeper or the value source cannot be read, and never fails because of a name.
+- Leaguemate names come from the roster list of the season the decision was saved in, so a team that changed hands shows its later manager. The output says so.
+- `review --json` prints one document with a row per decision. It was refused before. Grades and grading rules are unchanged.
+
 ## 2026-12-28 - Fix the last five bugs from the review
 - Why: these were lower priority, but each gave a wrong price, a refusal or a gap in the privacy check.
 - A pick with no settled slot in a class listed slot by slot is priced at the average of the league's own round, in the verdict, `review` and the backtest. When a slot has no quote it uses the source's round and says so. Leagues with 12 teams see no change.
