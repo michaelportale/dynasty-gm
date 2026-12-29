@@ -215,15 +215,21 @@ export function repeatOf(
   },
 ): RoundEntry | undefined {
   const versions = savedRounds(entries);
+  // By sequence, because a clock set back would misplace the last entry.
   const last = [...entries]
-    .sort(byTimeLogged)
+    .sort((a, b) => a.sequence - b.sequence || byTimeLogged(a, b))
     .filter((entry) => {
       const round =
         entry.kind === "round" ? entry : versions.get(entry.retracts)?.first;
       return round?.content.leaguemate.userId === content.leaguemate.userId;
     })
     .at(-1);
-  if (last?.kind !== "round" || meaning(last.content) !== meaning(content))
+  if (
+    last?.kind !== "round" ||
+    // Two runs at once can give a round and its retraction one sequence.
+    versions.get(last.id)?.retracted ||
+    meaning(last.content) !== meaning(content)
+  )
     return undefined;
   const sameTalk =
     target.talkId === undefined || talkIdOf(last).startsWith(target.talkId);

@@ -17,6 +17,7 @@ import {
   type TalkView,
 } from "../analysis/talks.ts";
 import {
+  assetKey,
   loadProposalInventory,
   resolveOwnership,
   type ProposalInventory,
@@ -274,6 +275,9 @@ async function readPackage(
       ? await loadProposalInventory(api, league, rosters)
       : undefined;
   const notes: string[] = [];
+  const named = new Set<string>();
+  /** A pick as typed without its team, such as "2027 2nd". */
+  const bareLabel = (pick: Asset) => names.asset(pick).replace(/ \(.*$/u, "");
 
   const heldBy = (sender: number) => (season: number, round: number) => {
     if (!inventory) return undefined;
@@ -284,9 +288,15 @@ async function readPackage(
       originalRosterId: r.roster_id,
     }));
     const owners = picks.map((pick) => resolveOwnership(pick, inventory));
-    return owners.some((o) => o.status === "unverified")
-      ? undefined
-      : picks.filter((_, i) => owners[i]?.owner === sender);
+    if (!owners.some((o) => o.status === "unverified"))
+      return picks.filter((_, i) => owners[i]?.owner === sender);
+    // Saved as loose now, the same command would be a second round once
+    // Sleeper answers again.
+    if (inventory.unread && picks[0])
+      throw new CliError(
+        `Could not check who holds "${bareLabel(picks[0])}", because Sleeper's pick data could not be read. Retry later, or name the pick's original team.`,
+      );
+    return undefined;
   };
   const side = (
     text: string | undefined,
@@ -301,10 +311,20 @@ async function readPackage(
       sender,
       heldBy(sender),
     );
-    for (const pick of assumed) {
-      const label = names.asset(pick);
-      notes.push(`Took "${label.replace(/ \(.*$/u, "")}" as ${label}.`);
+    for (const asset of assets) {
+      const key = assetKey(asset);
+      if (named.has(key))
+        throw new CliError(
+          `${names.asset(asset)} is named twice. Name each player and pick once.`,
+        );
+      named.add(key);
     }
+    for (const pick of assumed)
+      notes.push(`Took "${bareLabel(pick)}" as ${names.asset(pick)}.`);
+    for (const typed of new Set(vague))
+      notes.push(
+        `Saved "${typed}" as said, because it is not clear which pick it is.`,
+      );
     for (const asset of inventory ? assets : []) {
       const { status, owner } = resolveOwnership(asset, inventory ?? {});
       if (status === "unverified")

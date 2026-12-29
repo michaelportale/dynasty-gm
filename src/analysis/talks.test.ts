@@ -183,6 +183,30 @@ test("recognizes a rerun that ended or started a talk", () => {
   assert.equal(repeatOf([first], first.content, again), undefined);
 });
 
+test("goes by the sequence when the clock was set back", () => {
+  const day = "2026-11-05";
+  const a = entry(
+    1,
+    day,
+    { give: ALPHA },
+    { loggedAt: "2026-12-01T14:00:00Z" },
+  );
+  const b = entry(2, day, { give: BRAVO }, inTalk);
+  assert.equal(repeatOf([b, a], b.content, {})?.id, "id-2");
+  assert.equal(repeatOf([b, a], a.content, {}), undefined);
+  assert.equal(repeatOf([retraction(2, "id-1"), a], a.content, {}), undefined);
+});
+
+test("never takes a withdrawn round for a repeat", () => {
+  // Two runs at once can give both entries one sequence.
+  const a = entry(1, "2026-11-05");
+  const withdrawn = {
+    ...retraction(1, "id-1"),
+    loggedAt: "2026-11-30T12:00:00Z",
+  };
+  assert.equal(repeatOf([withdrawn, a], a.content, {}), undefined);
+});
+
 test("applies corrections and retractions", () => {
   const day = "2026-11-05";
   const entries = [

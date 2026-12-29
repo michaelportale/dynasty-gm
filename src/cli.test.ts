@@ -3493,7 +3493,12 @@ describe("talk", () => {
       return { get: talk?.rounds[0]?.get, notes };
     };
     const bare = ["--get", "2027 2nd"];
-    const loose = { get: { items: [], loose: "2027 2nd" }, notes: [] };
+    const unclear = (typed: string) =>
+      `Saved "${typed}" as said, because it is not clear which pick it is.`;
+    const loose = {
+      get: { items: [], loose: "2027 2nd" },
+      notes: [unclear("2027 2nd")],
+    };
     // Manager B also holds roster 4's.
     assert.deepEqual(await held([pickRow(4, 2)], bare), loose);
     assert.deepEqual(await held([], bare), {
@@ -3506,12 +3511,14 @@ describe("talk", () => {
       notes: ['Took "2027 2nd" as 2027 2nd (Manager D\'s).'],
     });
     assert.deepEqual(await held([], [...bare, "--on", "2026-10-19"]), loose);
+    // Manager B traded their only one away.
+    assert.deepEqual(await held([pickRow(2, 1)], bare), loose);
     // Two rows for one pick, so who holds it is unknown.
     assert.deepEqual(await held([pickRow(4, 1), pickRow(4, 5)], bare), loose);
     // Two were named and one is held, so neither can be placed.
     assert.deepEqual(await held([], ["--get", "2027 2nd, 2027 round 2"]), {
       get: { items: [], loose: "2027 2nd; 2027 round 2" },
-      notes: [],
+      notes: [unclear("2027 2nd"), unclear("2027 round 2")],
     });
     assert.deepEqual(
       await held(
@@ -3520,9 +3527,110 @@ describe("talk", () => {
       ),
       {
         get: { items: ["Bravo Catcher"], loose: "2027 2nd; maybe a 1st" },
-        notes: [],
+        notes: [unclear("2027 2nd")],
       },
     );
+  });
+
+  it("saves nothing when Sleeper's pick data cannot be read", async () => {
+    const s = setup();
+    for (const path of ["traded_picks", "drafts"]) {
+      s.use(league({ [`${SLEEPER}/${path}`]: undefined }));
+      const r = await s.text([...example, "--json"]);
+      assert.equal(r.code, 1, path);
+      assert.deepEqual(JSON.parse(r.text), {
+        version: 1,
+        error:
+          "Could not check who holds \"2027 2nd\", because Sleeper's pick data could not be read. Retry later, or name the pick's original team.",
+      });
+      assert.deepEqual(files(s.dir), [], path);
+    }
+    s.use(league());
+    await s.saved(example);
+    // Saved loose this time, a rerun would be a second round.
+    s.use(league({ [`${SLEEPER}/traded_picks`]: undefined }));
+    assert.equal((await s.text(example)).code, 1);
+    assert.equal(files(s.dir).length, 1);
+    // The answer on an earlier day never depends on today's picks.
+    const past = await s.saved([...example, "--on", "2026-11-01"]);
+    assert.equal(past.talk?.rounds[0]?.give?.loose, "2027 2nd");
+  });
+
+  it("says when correcting a round on a later day makes its pick loose", async () => {
+    const s = setup();
+    const first = await s.saved(example, "2026-11-12T12:00:00Z");
+    const fixed = await s.saved([
+      ...example,
+      "--ended",
+      "offer",
+      "--corrects",
+      first.roundId,
+    ]);
+    const [round] = fixed.talk?.rounds ?? [];
+    assert.equal(round?.date, "2026-11-12");
+    assert.deepEqual(round.give, {
+      items: ["Alpha Runner"],
+      loose: "2027 2nd",
+    });
+    assert.deepEqual(fixed.notes, [
+      'Saved "2027 2nd" as said, because it is not clear which pick it is.',
+    ]);
+  });
+
+  it("refuses an asset named twice", async () => {
+    const s = setup();
+    const twice = async (label: string, args: readonly string[]) => {
+      const r = await s.text([...withB, ...args, "--json"]);
+      assert.equal(r.code, 1, args.join(" "));
+      assert.deepEqual(JSON.parse(r.text), {
+        version: 1,
+        error: `${label} is named twice. Name each player and pick once.`,
+      });
+    };
+    const past = ["--on", "2026-11-01"];
+    for (const day of [[], past]) {
+      await twice("Alpha Runner", [
+        "--give",
+        "Alpha Runner, player:101",
+        ...day,
+      ]);
+      await twice("Alpha Runner", [
+        "--give",
+        "Alpha Runner",
+        "--get",
+        "Bravo Catcher, alpha runner",
+        ...day,
+      ]);
+    }
+    // The bare pick can only be the one already given.
+    await twice("2027 2nd (Manager B's)", [
+      "--give",
+      "2027 2nd from roster 2",
+      "--get",
+      "2027 2nd",
+    ]);
+    assert.deepEqual(files(s.dir), []);
+  });
+
+  it("reruns and logs again after the clock was set back", async () => {
+    const s = setup();
+    const late = "2026-11-19T14:00:00Z";
+    const early = "2026-11-19T12:00:00Z";
+    const a = [...withB, "--me", "warm"];
+    const b = [...withB, "--me", "cool"];
+    const first = await s.saved(a, late);
+    await s.saved(b, early);
+    assert.equal((await s.saved(b, early)).status, "already");
+    assert.equal((await s.saved(a, early)).status, "saved");
+    assert.equal(files(s.dir).length, 3);
+
+    const t = setup();
+    const { roundId } = await t.saved(a, late);
+    assert.equal(roundId, first.roundId);
+    await t.saved(["--retract", roundId, "--reason", "Wrong."], early);
+    const again = await t.saved(a, early);
+    assert.equal(again.status, "saved");
+    assert.equal(again.talk?.rounds.length, 1);
   });
 
   it("refuses an unknown player", async () => {
@@ -3554,7 +3662,7 @@ describe("talk", () => {
       "--give",
       "Bravo Catcher, 2027 1st from roster 4",
       "--get",
-      "Bravo Catcher",
+      "2027 1st from roster 2",
     ];
     const note = (label: string) =>
       `${label} is not on that side's roster now. Check the name.`;

@@ -67,7 +67,6 @@ export function parsePackage(
       continue;
     }
     const { season, round } = asset;
-    const [held, ...more] = heldPicks(season, round) ?? [];
     // Two picks named and one held: the held one cannot stand for both.
     const alike = parts.filter(
       (p) =>
@@ -75,7 +74,9 @@ export function parsePackage(
         p.asset.season === season &&
         p.asset.round === round,
     );
-    if (held && more.length === 0 && alike.length === 1) {
+    const [held, ...more] =
+      alike.length === 1 ? (heldPicks(season, round) ?? []) : [];
+    if (held && more.length === 0) {
       assets.push(held);
       assumed.push(held);
     } else vague.push(typed);
