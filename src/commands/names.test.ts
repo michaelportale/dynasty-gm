@@ -89,6 +89,16 @@ test("finds a leaguemate by any of their names", () => {
   assert.equal(find("handle_c", same).rosterId, 3);
 });
 
+test("finds a team name that the label rules changed", () => {
+  // The joiner is a format character, and labels drop those.
+  for (const team of ["\u{1F469}\u200D\u{1F680} Crew", "x".repeat(81)]) {
+    const renamed = users.map((u) =>
+      u.user_id === "33" ? { ...u, metadata: { team_name: team } } : u,
+    );
+    assert.equal(find(team, renamed).rosterId, 3, team);
+  }
+});
+
 test("refuses an unclear leaguemate", () => {
   const twins = users.map((u) =>
     u.user_id === "11" ? u : { ...u, metadata: { team_name: "Twins" } },

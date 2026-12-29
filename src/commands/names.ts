@@ -73,7 +73,8 @@ export function findLeaguemate(
   managerNames: ReadonlyMap<string, string>,
   myRosterId: number,
 ): Leaguemate {
-  const wanted = text.trim().toLowerCase();
+  // Cleaned like the names, so a joiner or a long name still matches.
+  const wanted = safeLabel(text).toLowerCase();
   const all = namedRosters(rosters, users, managerNames);
   const byId = /^\d+$/.test(wanted);
   const matches = all.filter((p) =>

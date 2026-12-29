@@ -7,7 +7,7 @@ import { accountRoster, CliError, parseAssets } from "./commands/input.ts";
 export { CliError, parseAssets } from "./commands/input.ts";
 import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
 import { observedOffers } from "./commands/observed-offers.ts";
-import { safeLabel } from "./commands/names.ts";
+import { readUsers, safeLabel } from "./commands/names.ts";
 import { review } from "./commands/review.ts";
 import { recordedLine, tryRecord } from "./commands/record-decision.ts";
 import {
@@ -96,10 +96,7 @@ export async function main(
         api.league(config.leagueId),
         api.rosters(config.leagueId),
         api.winnersBracket(config.leagueId),
-        api.users(config.leagueId).catch((e: unknown) => {
-          if (!(e instanceof NetworkError)) throw e;
-          return [];
-        }),
+        readUsers(api, config.leagueId),
       ]);
       const labels = new Map<number, string>();
       for (const roster of rosters) {
