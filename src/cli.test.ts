@@ -36,9 +36,11 @@ import {
   fakeFetch,
   IDS_CSV,
   KICKER_IDS_CSV,
+  PICKS,
   PICKS_CSV,
   PLAYERS,
   PLAYERS_CSV,
+  picksCsv,
   playersCsv,
   SHA_NEW,
   SHA_OLD,
@@ -537,7 +539,7 @@ describe("evaluate", () => {
       );
       assert.deepEqual(await run(["evaluate", "--offers"], { env }), {
         code: 1,
-        text: "The offer snapshot belongs to a different league, account, or roster. Re-run the reader.",
+        text: "The offer snapshot belongs to a different league, account, or roster. Run `python3 scripts/sleeper_reader.py offers`. If the league moved to a new season, first move the `sleeper` folder beside the config somewhere else, whole.",
       });
     }
     writeFileSync(join(dir, "sleeper", "latest.json"), JSON.stringify(saved));
@@ -1503,6 +1505,114 @@ it("reviews by date and rejects a bad or doubled horizon", async () => {
     assert.match(r.text, detail);
     assert.ok(r.text.includes(`cutoff ${until}T23:59:59.999Z`));
   }
+});
+
+describe("review after the league moves to a new season", () => {
+  const NEXT = "100000000000000002";
+  const NEXT_URL = `https://api.sleeper.app/v1/league/${NEXT}`;
+  const SHA_JAN = "c".repeat(40);
+  const COMMITS =
+    "https://api.github.com/repos/dynastyprocess/data/commits?path=files/values-players.csv&per_page=100&page=1";
+
+  /** Next season's league, linked to the one the decision was saved under. */
+  function renewed(draft: object = { status: "pre_draft" }) {
+    const all = routes();
+    return {
+      ...all,
+      [COMMITS]: [
+        {
+          sha: SHA_JAN,
+          commit: { committer: { date: "2027-01-02T09:00:00Z" } },
+        },
+        ...all[COMMITS],
+      ],
+      [raw(SHA_JAN, "db_playerids")]: IDS_CSV,
+      [raw(SHA_JAN, "values-players")]: playersCsv("2027-01-02", PLAYERS),
+      [raw(SHA_JAN, "values-picks")]: picksCsv("2027-01-02", PICKS),
+      [NEXT_URL]: {
+        ...all[SLEEPER],
+        league_id: NEXT,
+        season: "2027",
+        status: "pre_draft",
+        previous_league_id: LEAGUE,
+      },
+      // The account holds a different roster number in the new league.
+      [`${NEXT_URL}/rosters`]: [{ roster_id: 3, owner_id: USER }],
+      [`${NEXT_URL}/drafts`]: [{ draft_id: "789" }],
+      "https://api.sleeper.app/v1/draft/789": { season: "2027", ...draft },
+    };
+  }
+  async function recorded() {
+    const { dir, env } = workspace();
+    env.DYNASTY_GM_JOURNAL_DIR = join(dir, "journal");
+    const saved = await run(
+      [
+        "evaluate",
+        "--give",
+        "Bravo Catcher",
+        "--get",
+        "2027 1st from roster 2",
+        "--with",
+        "2",
+        "--decision",
+        "pass",
+        "--reason",
+        "Keep WR depth.",
+      ],
+      { env },
+    );
+    assert.equal(saved.code, 0, saved.text);
+    const useLeague = (leagueId: string) => {
+      writeFileSync(
+        join(dir, "league.json"),
+        JSON.stringify({ leagueId, userId: USER, account: "manager_l" }),
+      );
+    };
+    return { env, useLeague };
+  }
+  const args = ["review", "--until", "2027-01-05"];
+  const now = "2027-01-10T12:00:00Z";
+
+  it("grades a decision about this year's pick before the league renews", async () => {
+    const { env } = await recorded();
+    const r = await run(args, { env, now, fetch: fakeFetch(renewed()) });
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.text, /1 recorded decision\(s\)/);
+    assert.match(r.text, /favorable\..*Assumes the 2027 rookie draft/);
+    assert.doesNotMatch(r.text, /^Season /m);
+  });
+
+  it("finds decisions saved under the earlier league and reads the new draft", async () => {
+    const { env, useLeague } = await recorded();
+    useLeague(NEXT);
+    const r = await run(args, { env, now, fetch: fakeFetch(renewed()) });
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.text, /1 recorded decision\(s\)/);
+    assert.match(r.text, /^Season 2026, saved under an earlier league ID:$/m);
+    assert.match(r.text, /Reason: Keep WR depth\./);
+    assert.match(r.text, /favorable\./);
+    assert.doesNotMatch(r.text, /Assumes|No saved decisions/);
+
+    const started = await run(args, {
+      env,
+      now,
+      fetch: fakeFetch(
+        renewed({ status: "drafting", start_time: Date.UTC(2027, 0, 3) }),
+      ),
+    });
+    assert.match(started.text, /unavailable\. Pick exercise/);
+  });
+
+  it("says when earlier seasons could not be read", async () => {
+    const { env, useLeague } = await recorded();
+    useLeague(NEXT);
+    const fetch = fakeFetch({
+      [`${NEXT_URL}/rosters`]: [{ roster_id: 3, owner_id: USER }],
+    });
+    const r = await run(args, { env, now, fetch });
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.text, /Earlier seasons could not be read/);
+  });
 });
 
 it("compares legal slots and shows the chosen player's cost after an uneven trade", async () => {

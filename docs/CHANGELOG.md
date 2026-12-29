@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-28 - Keep reviews and the reader working across a season change
+- Why: from January 1 no decision about that year's picks could be graded, and a new league ID hid every saved decision and left the reader stuck.
+- `review` follows Sleeper's links to earlier league IDs, using the roster your account held in each, and heads each season. If they cannot be read it says decisions may be missing.
+- A pick is graded until its rookie draft starts. Sleeper shows no draft until the league renews, so before April an unseen one is assumed not to have started and the row says so.
+- Picks listed as early, middle and late had no price in `review`, so they never graded. They now grade when all three agree, and otherwise the row says it depends on the slot.
+- The reader names a different league or account as the reason instead of "unreadable", and both commands say to move the whole `sleeper` folder for a new season. It still never overwrites another league's snapshots.
+- One pending offer with a team defense no longer fails the whole read.
+
 ## 2026-12-28 - Maintainer's Claude settings; build plan removed
 - Why: the maintainer wants this project to use the same Claude settings as their other work, and the offseason trade plan is finished.
 - `.claude/settings.json` is now a copy of those settings. Claude no longer runs the Stop checks or the design detector here, asks before a force-push instead of refusing, and is not blocked from reading `.local/`. Codex reads the same deny list, so its guard changes too; it keeps its own Stop checks.

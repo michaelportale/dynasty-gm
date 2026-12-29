@@ -137,8 +137,8 @@ class ReaderContractTests(ReaderCliCase):
             ([first, first], {}, "duplicate proposal"),
             ([first, dict(second, drops={})], {}, "incomplete player"),
             ([first, dict(second, roster_ids=[6, 6])], {}, "participants"),
-            ([first], {"leagueId": "9"}, "unreadable"),
-            ([first], {"userId": "9"}, "unreadable"),
+            ([first], {"leagueId": "9"}, "different league or account"),
+            ([first], {"userId": "9"}, "different league or account"),
             ([first], {"myRosterId": 9}, "roster identity"),
         ]
         for trades, change, reason in cases:
@@ -150,6 +150,37 @@ class ReaderContractTests(ReaderCliCase):
                 self.assertIn(reason, error)
                 self.assertEqual(self.latest.read_bytes(), prior)
                 self.assertFalse(list(self.directory.glob("snapshot-*.json")))
+
+    def test_new_season_league_says_how_to_start_a_new_inbox(self):
+        self.directory.mkdir()
+        old = json.dumps({**fixture("offers"), "leagueId": "9"})
+        self.latest.write_text(old)
+        (self.directory / "snapshot-old.json").write_text(old)
+        code, _, error = self.publish(self.trades, "2026-11-19T11:55:00Z")
+        self.assertEqual(code, 1)
+        self.assertIn("move the whole sleeper folder", error)
+        # Moving only latest.json aside is the natural wrong turn.
+        self.latest.unlink()
+        code, _, error = self.publish(self.trades, "2026-11-19T11:55:00Z")
+        self.assertEqual(code, 1)
+        self.assertIn("move the whole sleeper folder", error)
+        self.directory.rename(self.directory.with_name("sleeper-old"))
+        code, _, error = self.publish(self.trades, "2026-11-19T11:55:00Z")
+        self.assertEqual((code, error), (0, ""))
+
+    def test_a_team_defense_does_not_block_the_batch(self):
+        self.inputs["players"] = {**self.inputs["players"],
+                                  "DET": {"first_name": "Detroit", "last_name": "Lions", "position": "DEF"}}
+        first = self.trades[0]
+        sender, recipient = first["roster_ids"]
+        offer = dict(first, transaction_id="77", adds={"DET": recipient}, drops={"DET": sender}, draft_picks=[])
+        for at in ("2026-11-19T11:55:00Z", "2026-11-19T11:56:00Z"):  # the second read uses the first as its baseline
+            code, output, error = self.publish([first, offer], at)
+            self.assertEqual((code, error), (0, ""))
+        defense = json.loads(output)["offers"][1]
+        asset, = defense["sends"] + defense["receives"]
+        self.assertEqual((asset["playerId"], asset["label"]), ("DET", "Detroit Lions"))
+        self.assertEqual(defense["warnings"], [])
 
     def test_consumer_only_legacy_files_and_corrupt_ids_cannot_become_diff_baselines(self):
         self.directory.mkdir()

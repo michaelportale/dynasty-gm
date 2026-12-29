@@ -31,6 +31,20 @@ def valid_transaction_id(value, *, allow_legacy=False):
             and (allow_legacy or (value.isascii() and len(value) <= 24)))
 
 
+def valid_player_id(value):
+    """Sleeper numbers its players and names a team defense by abbreviation, such as DET."""
+    return (isinstance(value, str) and value.isascii()
+            and (value.isdigit() or (2 <= len(value) <= 3 and value.isalpha() and value.isupper())))
+
+
+def player_name(player):
+    """A team defense can have only a city and a nickname."""
+    if player.get("full_name"):
+        return player["full_name"]
+    parts = [player.get(key) for key in ("first_name", "last_name")]
+    return " ".join(parts) if all(isinstance(part, str) and part for part in parts) else None
+
+
 def resolve_roster(rosters, user_id):
     if not isinstance(rosters, list):
         raise ReaderError("Sleeper returned invalid roster data.")
@@ -124,13 +138,14 @@ def normalize_offers(trades, players, rosters, users, traded_picks, my_roster_id
                 receives.append(asset)
 
         for player_id, recipient in adds.items():
-            if not isinstance(player_id, str) or not player_id.isdigit():
+            if not valid_player_id(player_id):
                 raise ReaderError("Sleeper returned an invalid trade player identifier.")
             player = players.get(player_id)
             if not isinstance(player, dict):
                 player = {}
-            name = safe_name(player.get("full_name"), f"Unknown player {player_id}")
-            if not player.get("full_name"):
+            known = player_name(player)
+            name = safe_name(known, f"Unknown player {player_id}")
+            if not known:
                 warnings.append(f"Player {player_id} could not be resolved.")
             place({"kind": "player", "playerId": player_id, "label": name}, drops[player_id], recipient)
 

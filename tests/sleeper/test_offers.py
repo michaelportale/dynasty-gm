@@ -88,6 +88,11 @@ class OfferTests(unittest.TestCase):
                 with self.assertRaises(self.module.ReaderError):
                     self.report([trade])
 
+    def test_malformed_player_ids_still_fail(self):
+        for bad in ("det", "D", "DETR", "DE1", "", "D\u00c9T", "\u0661\u0662"):
+            with self.subTest(bad=bad), self.assertRaises(self.module.ReaderError):
+                self.report([dict(copy.deepcopy(CMC), adds={bad: 3}, drops={bad: 11})])
+
     def test_duplicate_proposal_ids_fail(self):
         with self.assertRaises(self.module.ReaderError):
             self.report([CMC, CMC])

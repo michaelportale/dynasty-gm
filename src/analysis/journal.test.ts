@@ -395,6 +395,141 @@ test("pick-only horizons check the pick scrape independently of the player file"
   }
 });
 
+test("this year's pick is graded until its rookie draft starts", async (t) => {
+  const o = { ...sandbox(t), now: new Date("2027-09-01T00:00:00Z") };
+  const pick = {
+    kind: "draft_pick" as const,
+    season: 2027,
+    round: 1,
+    originalRosterId: 2,
+  };
+  saveDecision(
+    scope,
+    {
+      ...input,
+      trade: {
+        ...trade,
+        sides: [
+          trade.sides[0],
+          { rosterId: 2, sends: [{ asset: pick, toRosterId: 1 }] },
+        ],
+      },
+    },
+    o,
+  );
+  const assumed = "Assumes the 2027 rookie draft had not started";
+  for (const [until, draft, status, assumes] of [
+    // Last year's cutoff needs no draft state at all.
+    ["2026-12-31", undefined, "graded", false],
+    ["2027-01-05", undefined, "graded", true],
+    ["2027-03-31", undefined, "graded", true],
+    ["2027-04-01", undefined, "unavailable", false],
+    ["2027-05-01", { started: false }, "graded", false],
+    [
+      "2027-05-01",
+      { started: true, at: "2027-05-02T00:00:00.000Z" },
+      "graded",
+      false,
+    ],
+    [
+      "2027-05-02",
+      { started: true, at: "2027-05-02T00:00:00.000Z" },
+      "unavailable",
+      false,
+    ],
+    // A known draft beats the calendar, even in January.
+    [
+      "2027-01-05",
+      { started: true, at: "2027-01-04T00:00:00.000Z" },
+      "unavailable",
+      false,
+    ],
+    ["2027-01-05", { started: true }, "unavailable", false],
+  ] as const) {
+    const asked: number[] = [];
+    const [row] = await reviewDecisions(
+      scope,
+      { until },
+      {
+        asOf: () =>
+          Promise.resolve({ ...snapshot, committedAt: until + "T00:00:00Z" }),
+        table: () => Promise.resolve(table({ date: until })),
+      },
+      {
+        ...o,
+        rookieDraft: (season) => {
+          asked.push(season);
+          return Promise.resolve(draft);
+        },
+      },
+    );
+    const label = `${until} ${JSON.stringify(draft)}`;
+    assert.equal(row?.status, status, label);
+    assert.equal(row.detail.includes(assumed), assumes, label);
+    assert.deepEqual(asked, until.startsWith("2026") ? [] : [2027], label);
+  }
+});
+
+test("a pick listed by third is graded only when every third agrees", async (t) => {
+  // 2027 firsts are quoted at 4,613 early, 2,027 middle and 1,001 late.
+  for (const [value, status, detail] of [
+    [6000, "graded", /early, middle and late prices all give this grade/],
+    [500, "graded", /early, middle and late prices all give this grade/],
+    [3000, "unavailable", /depends on where in the round/],
+  ] as const) {
+    const o = sandbox(t);
+    saveDecision(
+      scope,
+      {
+        ...input,
+        trade: {
+          ...trade,
+          sides: [
+            trade.sides[0],
+            {
+              rosterId: 2,
+              sends: [
+                {
+                  asset: {
+                    kind: "draft_pick",
+                    season: 2027,
+                    round: 1,
+                    originalRosterId: 2,
+                  },
+                  toRosterId: 1,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      o,
+    );
+    const [row] = await reviewDecisions(
+      scope,
+      7,
+      {
+        asOf: () =>
+          Promise.resolve({ ...snapshot, committedAt: "2026-11-20T00:00:00Z" }),
+        table: () =>
+          Promise.resolve(
+            table({
+              date: "2026-11-20",
+              players: [["Bravo Catcher", "WR", 25, value, "9002"]],
+            }),
+          ),
+      },
+      o,
+    );
+    assert.equal(row?.status, status, String(value));
+    assert.match(row.detail, detail);
+    if (status === "graded") {
+      assert.equal(row.get, 2027);
+      assert.equal(row.grade, value > 2027 ? "favorable" : "unfavorable");
+    }
+  }
+});
+
 /** The review text for whatever is saved in `o`, with no later prices. */
 async function reviewText(o: ReturnType<typeof sandbox>): Promise<string> {
   const rows = await reviewDecisions(

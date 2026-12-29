@@ -11,9 +11,15 @@ import stat
 import uuid
 
 from .config import open_directory, open_text_at
-from .offers import LEAGUE_ID, USER_ID, ReaderError, positive_int, safe_name, valid_transaction_id
+from .offers import LEAGUE_ID, USER_ID, ReaderError, positive_int, safe_name, valid_player_id, valid_transaction_id
 
 MAX_SNAPSHOT_CHARS = 4 * 1024 * 1024
+NEW_SEASON = ("If the league moved to a new season, move the whole sleeper folder beside the config "
+              "somewhere else, then run offers again.")
+
+
+class _OtherScope(ReaderError):
+    """A readable snapshot that belongs to another league or account."""
 
 
 def _instant(value):
@@ -67,7 +73,7 @@ def sanitize_report(report, *, allow_legacy_ids=False):
                             "senderRosterId": positive_int(asset["senderRosterId"]),
                             "recipientRosterId": positive_int(asset["recipientRosterId"])}
                     if asset["kind"] == "player":
-                        if not isinstance(asset["playerId"], str) or not asset["playerId"].isdigit():
+                        if not valid_player_id(asset["playerId"]):
                             raise ValueError
                         item["playerId"] = asset["playerId"]
                     elif asset["kind"] == "draft_pick":
@@ -168,7 +174,15 @@ def _read_snapshot(inbox, name, current):
         raise ReaderError("The prior snapshot is oversized; it was not overwritten.")
     try:
         # Prior v1 writers allowed all Python digit strings. Keep those IDs for the diff only.
-        prior = sanitize_report(json.loads(body), allow_legacy_ids=True)
+        saved = json.loads(body)
+        if isinstance(saved, dict) and saved.get("schemaVersion") == 1:
+            owner = saved.get("leagueId"), saved.get("userId")
+            if all(isinstance(value, str) for value in owner) and owner != (LEAGUE_ID, USER_ID):
+                raise _OtherScope("The saved offers belong to a different league or account; "
+                                  f"they were not overwritten. {NEW_SEASON}")
+        prior = sanitize_report(saved, allow_legacy_ids=True)
+    except _OtherScope:
+        raise
     except (ValueError, UnicodeError, ReaderError):
         raise ReaderError("The prior snapshot is unreadable; it was not overwritten.") from None
     if prior["myRosterId"] != current["myRosterId"]:
@@ -187,6 +201,8 @@ def _validate_history(inbox, current):
         try:
             if _read_snapshot(inbox, name, current) is not None:
                 verified = True
+        except _OtherScope:
+            raise
         except (OSError, UnicodeError, ReaderError):
             raise ReaderError(
                 "Snapshot history is unreadable or belongs to another league, account or roster."

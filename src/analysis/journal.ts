@@ -75,6 +75,14 @@ interface Options {
   directory?: string;
   now?: Date;
 }
+/** Whether a season's rookie draft had started, and when, if Sleeper says. */
+export type RookieDraft =
+  | { readonly started: false }
+  | { readonly started: true; readonly at?: string };
+interface ReviewOptions extends Options {
+  /** Resolves to undefined when that season's draft cannot be seen. */
+  rookieDraft?: (season: number) => Promise<RookieDraft | undefined>;
+}
 interface Input {
   trade: Trade;
   observedAt: string | null;
@@ -267,38 +275,110 @@ function datedQuote(
     Date.parse(day(cutoff)) - Date.parse(date) <= STALE_AFTER_DAYS * DAY
   );
 }
-function total(
+/**
+ * Whether this season's picks were still picks at the cutoff. Until a league
+ * renews, Sleeper shows no draft for the new season, so before April, when
+ * the NFL draft is still ahead, an unseen one is assumed not to have started.
+ */
+async function picksUnused(
+  season: number,
+  cutoff: string,
+  draft: ReviewOptions["rookieDraft"],
+): Promise<"yes" | "assumed" | "no"> {
+  const year = new Date(cutoff).getUTCFullYear();
+  if (season !== year) return season > year ? "yes" : "no";
+  const state = await draft?.(season);
+  if (state === undefined)
+    return new Date(cutoff).getUTCMonth() < 3 ? "assumed" : "no";
+  if (!state.started) return "yes";
+  return state.at !== undefined && Date.parse(state.at) > Date.parse(cutoff)
+    ? "yes"
+    : "no";
+}
+interface Range {
+  readonly low: number;
+  readonly value: number;
+  readonly high: number;
+}
+/**
+ * One price when the source lists the class by year. A class listed by slot or
+ * by third is valued as `ValueTable.pick` values it, with the range its slot
+ * could cover, because the review does not know where the pick will fall.
+ */
+function pickQuote(
+  values: ValueTable,
+  season: number,
+  round: number,
+): Range | undefined {
+  const listed = values.pickClass(season, round)?.value;
+  if (listed !== undefined) return { low: listed, value: listed, high: listed };
+  const value = values.pick(season, round)?.value;
+  const thirds = (["early", "mid", "late"] as const).map(
+    (tier) => values.pickScenario(season, round, tier)?.value,
+  );
+  if (value === undefined || !thirds.every((third) => third !== undefined))
+    return undefined;
+  return { low: Math.min(...thirds), value, high: Math.max(...thirds) };
+}
+async function total(
   r: Entry,
   cutoff: string,
   values: ValueTable,
   published: string,
-): { get: number; give: number } | string {
-  let get = 0,
-    give = 0;
+  draft: ReviewOptions["rookieDraft"],
+): Promise<{ get: number; give: number; notes: string } | string> {
+  const sums = {
+    get: { low: 0, value: 0, high: 0 },
+    give: { low: 0, value: 0, high: 0 },
+  };
+  let assumed: number | undefined;
   for (const { asset: a, held } of portfolio(r)) {
     const date = a.kind === "player" ? values.asOf : values.picksAsOf;
     if (!datedQuote(date, cutoff, published, r.decidedAt))
       return "An asset quote is undated or outside its review window.";
-    let quote;
-    if (a.kind === "player") quote = values.player(a.playerId)?.value;
-    else {
-      if (a.season <= new Date(cutoff).getUTCFullYear())
+    let quote: Range | undefined;
+    if (a.kind === "player") {
+      const value = values.player(a.playerId)?.value;
+      if (value !== undefined) quote = { low: value, value, high: value };
+    } else {
+      const unused = await picksUnused(a.season, cutoff, draft);
+      if (unused === "assumed") assumed = a.season;
+      if (unused === "no")
         return "Pick exercise or drafted player at the cutoff is unverified.";
-      quote = values.pickClass(a.season, a.round)?.value;
+      quote = pickQuote(values, a.season, a.round);
     }
-    if (quote === undefined || !Number.isFinite(quote) || quote < 0)
+    if (quote === undefined || !Number.isFinite(quote.value) || quote.low < 0)
       return "An asset lacks a covered market quote.";
-    if (held) give += quote;
-    else get += quote;
+    const side = held ? sums.give : sums.get;
+    side.low += quote.low;
+    side.value += quote.value;
+    side.high += quote.high;
   }
-  return { get, give };
+  const { get, give } = sums;
+  const ranged = get.low !== get.high || give.low !== give.high;
+  if (
+    ranged &&
+    Math.sign(get.low - give.high) !== Math.sign(get.high - give.low)
+  )
+    return "The grade depends on where in the round a pick falls.";
+  return {
+    get: get.value,
+    give: give.value,
+    notes:
+      (ranged
+        ? " The pick's slot is not known here; early, middle and late prices all give this grade."
+        : "") +
+      (assumed === undefined
+        ? ""
+        : ` Assumes the ${String(assumed)} rookie draft had not started; its state could not be seen.`),
+  };
 }
 export async function reviewDecisions(
   scope: Scope,
   /** Days after each decision, or one date that every decision is graded at. */
   horizon: number | { until: string },
   source: Pick<ValueSource, "asOf" | "table">,
-  options: Options = {},
+  options: ReviewOptions = {},
 ): Promise<ReviewRow[]> {
   if (typeof horizon === "number") {
     if (!Number.isSafeInteger(horizon) || horizon < 1)
@@ -365,7 +445,13 @@ export async function reviewDecisions(
         });
         continue;
       }
-      const sums = total(record, cutoff, values, snapshot.committedAt);
+      const sums = await total(
+        record,
+        cutoff,
+        values,
+        snapshot.committedAt,
+        options.rookieDraft,
+      );
       if (typeof sums === "string") {
         rows.push({ ...base, snapshot, status: "unavailable", detail: sums });
         continue;
@@ -376,7 +462,8 @@ export async function reviewDecisions(
           : sums.give - sums.get;
       rows.push({
         ...base,
-        ...sums,
+        get: sums.get,
+        give: sums.give,
         snapshot,
         status: "graded",
         grade:
@@ -385,7 +472,9 @@ export async function reviewDecisions(
             : difference > 0
               ? "favorable"
               : "unfavorable",
-        detail: "Market comparison of the offered assets against holding.",
+        detail:
+          "Market comparison of the offered assets against holding." +
+          sums.notes,
       });
     } catch {
       rows.push({
