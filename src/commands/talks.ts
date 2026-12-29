@@ -59,7 +59,7 @@ const PLAYER_ID = /^player:([A-Za-z0-9_-]+)$/i;
  * Saved words and names were typed by other people. They stay on their own
  * line and cannot drive the terminal, while emoji keep their joiners.
  */
-function printable(line: string): string {
+export function printable(line: string): string {
   return line
     .replace(/\r\n|[\t\n\v\f\r\u0085\u2028\u2029]/gu, " ")
     .replace(/[\p{Cc}\p{Bidi_Control}]/gu, "");
@@ -256,7 +256,7 @@ function lastRound({ rounds }: Talk): Round {
   if (!last) throw new Error("A talk has no rounds.");
   return last;
 }
-function newestFirst(a: Talk, b: Talk): number {
+export function newestFirst(a: Talk, b: Talk): number {
   const x = lastRound(a),
     y = lastRound(b);
   return (

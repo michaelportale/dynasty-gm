@@ -23,6 +23,8 @@ export async function leagueSeasons(
   leagueId: string,
   userId: string,
   given?: number,
+  /** The configured league's rosters, when the caller has already read them. */
+  known?: readonly SleeperRoster[],
 ): Promise<{ seasons: LeagueSeason[]; complete: boolean }> {
   const seasons: LeagueSeason[] = [];
   const seen = new Set<string>();
@@ -31,11 +33,13 @@ export async function leagueSeasons(
     const current: string = id;
     seen.add(current);
     const rosterIds = new Set(given === undefined ? [] : [given]);
-    let rosters: SleeperRoster[] | undefined;
+    let rosters: readonly SleeperRoster[] | undefined;
     // Roster numbers can change between seasons, so each league is asked.
     if (current !== leagueId || given === undefined) {
       try {
-        rosters = await api.rosters(current);
+        rosters =
+          (current === leagueId ? known : undefined) ??
+          (await api.rosters(current));
         rosterIds.add(accountRoster(rosters, userId));
       } catch (e) {
         if (current === leagueId) throw e;

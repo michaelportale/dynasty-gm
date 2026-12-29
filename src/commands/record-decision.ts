@@ -27,9 +27,15 @@ export interface RecordInput {
   inventory: ProposalInventory;
   /** What was known about the offer, and only that. */
   offerFacts: object;
-  /** The structured answer, when one was printed. */
+  /** The structured answer, when one was printed. Saved without its history. */
   answer?: TradeAnswer | undefined;
   journalOptions: { now: Date; directory?: string };
+}
+
+/** Words from past talks stay in the talk log, not in other records. */
+function withoutHistory({ history, ...answer }: TradeAnswer) {
+  const caveats = answer.caveats.filter((c) => c !== history.reason);
+  return { ...answer, caveats };
 }
 
 export function recordDecision({
@@ -85,9 +91,9 @@ export function recordDecision({
         priceStatus: report.sensitivity.status,
         assessment: report.supported ? report.score.direction : "withheld",
         sensitivity: report.sensitivity.lines,
-        // Stored exactly as printed: serializing drops what JSON cannot hold.
+        // Otherwise stored as printed: serializing drops what JSON cannot hold.
         ...(answer && {
-          answer: JSON.parse(JSON.stringify(answer)) as unknown,
+          answer: JSON.parse(JSON.stringify(withoutHistory(answer))) as unknown,
         }),
       },
     },

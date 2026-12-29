@@ -1,4 +1,4 @@
-import type { DecisionNames } from "../analysis/journal.ts";
+import type { DecisionNames, SavedDecision } from "../analysis/journal.ts";
 import type { DraftPickAsset } from "../domain/types.ts";
 import { NetworkError } from "../net.ts";
 import type {
@@ -8,6 +8,10 @@ import type {
 } from "../sleeper/public.ts";
 import type { ValueTable } from "../values/dynastyprocess.ts";
 import { CliError } from "./input.ts";
+import type { LeagueSeason } from "./seasons.ts";
+
+export const LATER_MANAGERS =
+  "Leaguemate names come from each season's roster list, so a team that changed hands shows its later manager.";
 
 export interface Leaguemate {
   readonly userId: string;
@@ -167,6 +171,24 @@ export function decisionNames(
   };
 }
 
+export function otherSides({ sides, scope }: SavedDecision): number[] {
+  return sides.map((s) => s.rosterId).filter((id) => id !== scope.rosterId);
+}
+
+/** Who a saved decision was with, and what you would give and get. */
+export function decisionTerms(record: SavedDecision, names: DecisionNames) {
+  const mine = record.scope.rosterId;
+  const sends = record.sides.flatMap((s) =>
+    s.sends.map((send) => ({ ...send, fromRosterId: s.rosterId })),
+  );
+  const labels = (some: typeof sends) => some.map((s) => names.asset(s.asset));
+  return {
+    leaguemates: otherSides(record).map(names.roster),
+    give: labels(sends.filter((s) => s.fromRosterId === mine)),
+    get: labels(sends.filter((s) => s.toRosterId === mine)),
+  };
+}
+
 /** Users, or [] when Sleeper cannot be read. Other errors still throw. */
 export async function readUsers(
   api: SleeperPublic,
@@ -178,4 +200,24 @@ export async function readUsers(
     if (!(e instanceof NetworkError)) throw e;
     return [];
   }
+}
+
+/** Who was on each roster that season. Only names depend on it. */
+export async function seasonPeople(
+  api: SleeperPublic,
+  season: LeagueSeason,
+  managerNames: ReadonlyMap<string, string>,
+): Promise<Leaguemate[]> {
+  let { rosters } = season;
+  try {
+    rosters ??= await api.rosters(season.leagueId);
+  } catch (e) {
+    if (!(e instanceof NetworkError)) throw e;
+    return [];
+  }
+  return leaguemates(
+    rosters,
+    await readUsers(api, season.leagueId),
+    managerNames,
+  );
 }

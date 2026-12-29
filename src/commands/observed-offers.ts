@@ -1,4 +1,5 @@
 import { format, type EvaluationContext } from "../analysis/evaluator.ts";
+import { matchHistory, type HistorySource } from "../analysis/history.ts";
 import {
   buildAnswer,
   type AnswerFacts,
@@ -25,6 +26,7 @@ import type { Snapshot } from "../values/source.ts";
 import type { SleeperRoster, SleeperLeague } from "../sleeper/public.ts";
 import type { LeagueConfig } from "../config.ts";
 import { CliError } from "./input.ts";
+import { renderHistory } from "./load-history.ts";
 import type { ParsedCommand } from "./options.ts";
 import type { EvaluateProposal } from "./evaluate-proposal.ts";
 import {
@@ -65,6 +67,7 @@ interface ObservedOptions {
   valueFormat: ValueFormat;
   inventoryFor: (assets: readonly Asset[]) => Promise<ProposalInventory>;
   applyProposal: EvaluateProposal;
+  past: HistorySource;
   journalOptions: { now: Date; directory?: string };
   out: (line: string) => void;
   /** Present in JSON mode: what each answer needs, and where it goes. */
@@ -83,6 +86,7 @@ export async function observedOffers({
   valueFormat,
   inventoryFor,
   applyProposal,
+  past,
   journalOptions,
   out: write,
   answering,
@@ -212,7 +216,8 @@ export async function observedOffers({
     );
     let answer: TradeAnswer | undefined;
     if (selected) {
-      report.lines.forEach(out);
+      const history = matchHistory(past, trade, myRosterId);
+      [...report.lines, ...renderHistory(history)].forEach(out);
       if (answering) {
         answer = buildAnswer({
           trade,
@@ -233,6 +238,7 @@ export async function observedOffers({
           },
           holds: warnings,
           ruleNotes: config.ruleNotes ?? [],
+          history,
         });
         answering.collect(answer);
       }

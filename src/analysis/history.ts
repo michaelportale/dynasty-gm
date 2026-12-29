@@ -7,6 +7,8 @@ import { assetKey } from "./validity.ts";
 
 /** How many of each kind are shown, so an answer about a trade stays short. */
 const SHOWN = 5;
+/** Ends the label of a matched pick whose team changed hands. */
+export const NEW_MANAGER = " (that team has a different manager now)";
 
 export interface Matched {
   readonly leaguemate: boolean;
@@ -100,7 +102,7 @@ export function matchHistory(
       const now = owners.get(asset.originalRosterId);
       // The pick is the same, but "their 1st" may now mislead.
       return then !== undefined && now !== undefined && then !== now
-        ? [found.label + " (that team has a different manager now)"]
+        ? [found.label + NEW_MANAGER]
         : [found.label];
     }),
   });
