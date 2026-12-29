@@ -345,9 +345,16 @@ async function readPackage(
           `${names.asset(asset)} is named twice. Name each player and pick once.`,
         );
       named.add(key);
-      // The label falls back to the ID when no source has a name for it.
-      if (asset.kind === "player" && names.asset(asset) === key)
-        notes.push(`No player is known by the ID ${asset.playerId}. Check it.`);
+      // The label is the ID when the source has no name. That is normal for an
+      // unranked player, and a roster shows that the ID is real.
+      if (
+        asset.kind === "player" &&
+        names.asset(asset) === key &&
+        !rosters.some((r) => r.players?.includes(asset.playerId))
+      )
+        notes.push(
+          `The value source has no name for ${key}, so it was saved by ID. Check the ID.`,
+        );
     }
     for (const pick of assumed)
       notes.push(

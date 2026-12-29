@@ -103,9 +103,9 @@ node src/cli.ts talk --with "Manager B" \
 - Put spoken words in single quotes, because the shell changes `$` and backticks inside double quotes. Write an apostrophe inside single quotes as `'\''`: `--reason 'wouldn'\''t move off a 1st'`. Inside double quotes, put a backslash before every `$`, backtick, double quote and backslash.
 - Words that start with a dash need an equals sign: `--them-said='-no'`.
 
-A round joins a talk with that leaguemate when another of its rounds is within 30 days, and otherwise starts one. A round dated after an ending starts a new talk, even within 30 days, unless `--talk <ID>` names the old one. One on the same day as the ending still joins. Check `status`:
+A round joins a talk with that leaguemate when another of its rounds is within 30 days, and otherwise starts one. A round starts a new talk when the last round before its date ended the talk, even within 30 days, unless `--talk <ID>` names the old one. One on the same day as the ending still joins. Check `status`:
 
-- `saved`: say whether it `started` a talk or joined one, and read out every line in `notes`. A note can say which pick was assumed, that a pick was kept as said, that no player has the ID you gave, or that a player or pick is not on that side's roster, which often means a misheard name.
+- `saved`: say whether it `started` a talk or joined one, and read out every line in `notes`. A note can say which pick was assumed, that a pick was kept as said, that a player was saved by ID because the value source has no name for it and no roster has it now, or that a player or pick is not on that side's roster, which often means a misheard name.
 - `already`: the same round was the last one logged, or the round was already retracted. Nothing new was saved.
 - `failed`: not confirmed. Give the `reason`. With `candidates`, ask which talk and run it again with `--talk <ID>`, or `--new` for a separate one. If it says the round may have been saved, run `talks` before trying again.
 

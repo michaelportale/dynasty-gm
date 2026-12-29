@@ -3669,10 +3669,11 @@ describe("talk", () => {
     assert.deepEqual(files(s.dir), []);
   });
 
-  it("notes a player ID that nothing can name", async () => {
+  it("notes a player ID with no name and no roster", async () => {
     const s = setup();
     const args = [...withB, "--get", "player:99999, player:102"];
-    const unknown = "No player is known by the ID 99999. Check it.";
+    const unknown =
+      "The value source has no name for player:99999, so it was saved by ID. Check the ID.";
     const past = await s.saved([...args, "--on", "2026-11-01"]);
     assert.deepEqual(past.notes, [unknown]);
     assert.deepEqual(past.talk?.rounds[0]?.get?.items, [
@@ -3684,6 +3685,29 @@ describe("talk", () => {
       unknown,
       "player:99999 is not on that side's roster now. Check the name.",
     ]);
+  });
+
+  it("does not question an unranked player on a roster", async () => {
+    const s = setup();
+    const world = league();
+    s.use({
+      ...world,
+      [`${SLEEPER}/rosters`]: (
+        world[`${SLEEPER}/rosters`] as { roster_id: number }[]
+      ).map((r) =>
+        r.roster_id === 2 ? { ...r, players: ["102", "99999"] } : r,
+      ),
+    });
+    for (const day of [[], ["--on", "2026-11-01"]]) {
+      const { talk, notes } = await s.saved([
+        ...withB,
+        "--get",
+        "player:99999",
+        ...day,
+      ]);
+      assert.deepEqual(notes, [], day.join(" "));
+      assert.deepEqual(talk?.rounds[0]?.get?.items, ["player:99999"]);
+    }
   });
 
   it("refuses an unknown player", async () => {

@@ -8,7 +8,7 @@ Newest first.
 - Rounds within 30 days of each other form one talk, by the date of the round and not the day it was logged. Talks are keyed by the leaguemate's account, so they survive a renamed team and a new league ID.
 - A pick named without its original team is saved exactly only when that side holds one such pick today. Otherwise it is kept as said. A note says which, with roster IDs. If Sleeper's pick data cannot be read, nothing is saved.
 - Nothing is overwritten. Corrections and withdrawals are added to the log, and the same command run twice saves one round.
-- What could be lost or wrong is said, because a saved round cannot be edited: an option given twice and a pick from a roster outside the league are refused, a player ID nothing can name gets a note, and a correction or withdrawal names the date of its round. `talks` prints each round's ID.
+- What could be lost or wrong is said, because a saved round cannot be edited: an option given twice and a pick from a roster outside the league are refused, a player ID with no name in the value source and no roster gets a note, and a correction or withdrawal names the date of its round. `talks` prints each round's ID.
 - Negotiations now belong in this log and not in the private notes.
 
 ## 2026-12-29 - Show names in review and print it as JSON
