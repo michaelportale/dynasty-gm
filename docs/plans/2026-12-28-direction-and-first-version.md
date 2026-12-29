@@ -31,8 +31,8 @@ window.
 | This repo | the math, and the private journal of decisions, reasons and trade talks |
 
 Since 2026-12-29 new trade talks are logged here and not in the private notes
-([ADR 0006](../adr/0006-talks-in-the-private-journal.md)). The notes stay a
-fallback until the old talks that still matter are logged.
+([ADR 0006](../adr/0006-talks-in-the-private-journal.md)). The old
+talks that still mattered were moved the same day.
 
 No league facts live in the repo's code. Older roster notes stay as history and
 are never used as current facts. The notes link to a journal entry instead of

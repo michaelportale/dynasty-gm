@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-29 - Old trade talks moved into the log
+- The manager chose which old talks to keep, and they were logged with their original dates. The private notes were not changed and are no longer a source for negotiations, so the agent guide stops sending readers there.
+- The negotiation memory plan is done and removed.
+
 ## 2026-12-29 - Record why trade talks live here
 - ADR 0006 says why negotiations moved from the private notes to a log beside the decision journal, and what that costs. The December direction plan now says the same.
 - The notes keep rules, preferences and player research. They stay a fallback for negotiations until the old talks that still matter are logged with the manager.
@@ -25,7 +29,7 @@ Newest first.
 - Negotiations now belong in this log and not in the private notes.
 
 ## 2026-12-29 - Show names in review and print it as JSON
-- Why: `review` printed ID numbers and only text, so neither the manager nor the agent could use it directly. It is also the groundwork for saving trade talks ([plan](plans/2026-12-29-negotiation-memory.md)).
+- Why: `review` printed ID numbers and only text, so neither the manager nor the agent could use it directly. It is also the groundwork for saving trade talks ([ADR 0006](adr/0006-talks-in-the-private-journal.md)).
 - `review` names leaguemates, players and picks. It falls back to IDs when Sleeper or the value source cannot be read, and never fails because of a name.
 - Leaguemate names come from the roster list of the season the decision was saved in, so a team that changed hands shows its later manager. The output says so.
 - `review --json` prints one document with a row per decision. It was refused before. Grades and grading rules are unchanged.
