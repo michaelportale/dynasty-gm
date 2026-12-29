@@ -160,8 +160,8 @@ week, week 14 when the playoffs start in week 15. Check:
   unreadable talk file is skipped and reported, and it blocks new rounds in that
   season's log but never a decision. Talks never enter a verdict or a price.
 - `src/commands/load-history.ts` reads talks and decisions from every season once
-  per `evaluate`, and `src/analysis/history.ts` matches them to each trade. A
-  part that cannot be read is left out and named, and never stops an answer.
+  per `evaluate`, and `src/analysis/history.ts` matches them to each trade. What
+  cannot be read is left out and reported, and never stops an answer.
   `history` is removed before an answer is stored with a decision.
 - The decision journal is opt-in and owner-private: under
   `$XDG_STATE_HOME/dynasty-gm/journal/` (or `DYNASTY_GM_JOURNAL_DIR`, absolute
