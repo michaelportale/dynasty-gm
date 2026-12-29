@@ -3,13 +3,20 @@ import { getLiveWeek, renderRecon } from "./commands/recon.ts";
 import { backtest } from "./commands/backtest.ts";
 import { prices } from "./commands/prices.ts";
 import { parseCommand, USAGE } from "./commands/options.ts";
-import { accountRoster, CliError, parseAssets } from "./commands/input.ts";
+import {
+  accountRoster,
+  CliError,
+  localDate,
+  parseAssets,
+} from "./commands/input.ts";
 export { CliError, parseAssets } from "./commands/input.ts";
 import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
 import { observedOffers } from "./commands/observed-offers.ts";
 import { readUsers, safeLabel } from "./commands/names.ts";
 import { review } from "./commands/review.ts";
 import { recordedLine, tryRecord } from "./commands/record-decision.ts";
+import { talk } from "./commands/talk.ts";
+import { talks } from "./commands/talks.ts";
 import {
   buildAnswer,
   type AnswerEnvelope,
@@ -52,11 +59,6 @@ export interface CliDeps {
   readonly out?: (line: string) => void;
 }
 
-/** The calendar date where this runs, YYYY-MM-DD. */
-function localDate(time: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${String(time.getFullYear())}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
-}
 async function weeklyPoints(
   api: SleeperPublic,
   league: SleeperLeague,
@@ -86,7 +88,8 @@ export async function main(
   try {
     const parsed = parseCommand(argv, out);
     if (parsed.exit !== undefined) return parsed.exit;
-    const { command, flags, recording, horizon, round } = parsed;
+    const { command, flags, recording, horizon, round, talking, listing } =
+      parsed;
     const now = deps.now ?? (() => new Date());
     const path = configPath(deps.env);
     const config = requireLeagueConfig(path);
@@ -165,6 +168,20 @@ export async function main(
       );
       return 0;
     }
+    if (listing) {
+      await talks(api, config, listing, source, journalOptions, json, out);
+      return 0;
+    }
+    if (talking)
+      return await talk(
+        api,
+        config,
+        talking,
+        source,
+        journalOptions,
+        json,
+        out,
+      );
     const league = await api.league(config.leagueId);
     const valueFormat = formatForLineup(league.roster_positions);
     const latest = await source.asOf(nowTime);

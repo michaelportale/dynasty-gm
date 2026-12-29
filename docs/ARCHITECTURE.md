@@ -154,6 +154,11 @@ week, week 14 when the playoffs start in week 15. Check:
 - The decision journal is filed by league ID. `review` (`src/commands/review.ts`)
   follows Sleeper's previous-league links to find decisions from earlier seasons,
   and names leaguemates from that season's league users and rosters.
+- Trade talks sit beside the journal, in one folder per league and account.
+  `src/analysis/talk-log.ts` stores one immutable file per round, correction or
+  retraction, and `src/analysis/talks.ts` groups them into talks when read. An
+  unreadable talk file is skipped and reported, and it blocks new rounds in that
+  season's log but never a decision. Talks never enter a verdict or a price.
 - The decision journal is opt-in and owner-private: under
   `$XDG_STATE_HOME/dynasty-gm/journal/` (or `DYNASTY_GM_JOURNAL_DIR`, absolute
   only), outside any Git repository, directories 0700 and files 0600,

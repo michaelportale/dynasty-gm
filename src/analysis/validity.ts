@@ -25,6 +25,8 @@ export interface ProposalInventory {
   exercised?: ReadonlySet<string>;
   pickTradingDisabled?: boolean;
   leagueId?: string;
+  /** Set when a Sleeper read failed, so a gap may be only that. */
+  unread?: true;
 }
 
 export function assetKey(asset: Asset): string {
@@ -207,12 +209,16 @@ export async function loadProposalInventory(
   const settings = league.settings;
   if (settings?.draft_rounds !== undefined) inv.rounds = settings.draft_rounds;
   inv.pickTradingDisabled = settings?.pick_trading === 0;
-  const traded = await api.tradedPicks(league.league_id).catch(() => undefined);
+  const unread = () => {
+    inv.unread = true;
+    return undefined;
+  };
+  const traded = await api.tradedPicks(league.league_id).catch(unread);
   if (traded) inv.tradedPicks = traded;
-  const ids = await api.draftIds(league.league_id).catch(() => undefined);
+  const ids = await api.draftIds(league.league_id).catch(unread);
   if (!ids || ids.length > 16) return inv;
   const drafts = await Promise.all(
-    ids.map((id) => api.draft(id).catch(() => undefined)),
+    ids.map((id) => api.draft(id).catch(unread)),
   );
   if (drafts.some((d) => !d)) return inv;
   const current = drafts.filter((d) => d?.season === league.season);
@@ -238,7 +244,7 @@ export async function loadProposalInventory(
     inv.currentOrder = { format: draft.type, slotByOrigin: slots };
   const draftId = draft ? ids[drafts.indexOf(draft)] : undefined;
   if (draft && draftId && (state === "drafting" || state === "paused")) {
-    const picks = await api.draftPicks(draftId).catch(() => undefined);
+    const picks = await api.draftPicks(draftId).catch(unread);
     const exercised = new Set<string>();
     if (
       completeOrder &&

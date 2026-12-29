@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { LONG_HORIZON_DAYS, MIN_TOTAL_VALUE } from "./analysis/backtest.ts";
@@ -33,7 +33,10 @@ import { CliError, main, parseAssets } from "./cli.ts";
 import type { AnswerEnvelope } from "./analysis/trade-answer.ts";
 import { readDecisions, saveDecision } from "./analysis/journal.ts";
 import type { TradeScore } from "./analysis/evaluator.ts";
+import type { TalkEntry } from "./analysis/talk-log.ts";
 import type { ReviewDocument } from "./commands/review.ts";
+import type { TalkResult } from "./commands/talk.ts";
+import type { TalksDocument } from "./commands/talks.ts";
 import { trackRecordTable } from "./commands/backtest.ts";
 import {
   fakeFetch,
@@ -3212,5 +3215,1362 @@ describe("evaluate --json", () => {
     assert.ok(body.recorded?.status === "failed");
     assert.match(body.recorded.reason, /^Did not record: /);
     assert.deepEqual(records(space.dir), []);
+  });
+});
+
+describe("talk", () => {
+  const MATE = "700000000000000002";
+  const SAID = "PrivateWords about a 1st";
+  const RETRY =
+    "Earlier seasons could not be read from Sleeper, so this may belong to an older talk. Retry later, or use --new.";
+  const pickRow = (roster_id: number, owner_id: number) => ({
+    season: "2027",
+    round: 2,
+    roster_id,
+    owner_id,
+  });
+
+  /** You hold Alpha, Manager B holds Bravo, and nobody has traded a pick. */
+  function league(over: Record<string, unknown> = {}) {
+    return {
+      ...routes(),
+      [`${SLEEPER}/rosters`]: [
+        { roster_id: 1, owner_id: "700000000000000001", players: ["107"] },
+        { roster_id: 2, owner_id: MATE, players: ["102"] },
+        { roster_id: 3, owner_id: null, players: ["103"] },
+        { roster_id: 4, owner_id: "700000000000000004", players: ["104"] },
+        { roster_id: 5, owner_id: "700000000000000005", players: ["106"] },
+        { roster_id: 6, owner_id: USER, players: ["101"] },
+      ],
+      [`${SLEEPER}/users`]: [
+        { user_id: MATE, display_name: "Manager B" },
+        { user_id: "700000000000000004", display_name: "Manager D" },
+      ],
+      ...over,
+    };
+  }
+  /** The entries in the journal, by path. */
+  function files(dir: string): string[] {
+    const journal = join(dir, "journal");
+    if (!existsSync(journal)) return [];
+    return readdirSync(journal, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => join(journal, name));
+  }
+  function setup() {
+    const { dir, env } = workspace();
+    env.DYNASTY_GM_JOURNAL_DIR = join(dir, "journal");
+    let world: Record<string, unknown> = league();
+    const text = (args: readonly string[], now?: string) =>
+      run(["talk", ...args], {
+        env,
+        fetch: fakeFetch(world),
+        ...(now !== undefined && { now }),
+      });
+    const json = async (args: readonly string[], now?: string) => {
+      const r = await text([...args, "--json"], now);
+      assert.equal(r.text.split("\n").length, 1, r.text);
+      return { code: r.code, body: JSON.parse(r.text) as TalkResult };
+    };
+    return {
+      dir,
+      env,
+      text,
+      json,
+      use: (next: Record<string, unknown>) => {
+        world = next;
+      },
+      /** Runs a command that must work, and returns its result. */
+      saved: async (args: readonly string[], now?: string) => {
+        const { code, body } = await json(args, now);
+        assert.ok(body.status !== "failed", JSON.stringify(body));
+        assert.equal(code, 0);
+        return body;
+      },
+      /** Runs a command that must be refused without writing anything. */
+      refused: async (args: readonly string[], now?: string) => {
+        const before = files(dir).length;
+        const { code, body } = await json(args, now);
+        assert.ok(body.status === "failed", JSON.stringify(body));
+        assert.equal(code, 1);
+        assert.equal(files(dir).length, before);
+        return body;
+      },
+    };
+  }
+  const withB = ["--with", "Manager B"];
+  const example = [
+    ...withB,
+    "--give",
+    "Alpha Runner, 2027 2nd",
+    "--get",
+    "Bravo Catcher",
+    "--me",
+    "warm",
+    "--me-said",
+    "would do it without the 2nd",
+    "--them",
+    "cool",
+    "--them-said",
+    "wants a 1st to start",
+  ];
+
+  it("saves a round from one command", async () => {
+    const s = setup();
+    const first = await s.saved(example);
+    assert.equal(first.status, "saved");
+    assert.equal(first.started, true);
+    assert.deepEqual(first.notes, [
+      'Took "2027 2nd" as 2027 2nd (your own), from roster 6.',
+    ]);
+    const { talk } = first;
+    assert.ok(talk);
+    assert.equal(talk.id, first.roundId);
+    assert.equal(talk.leaguemate, "Manager B");
+    assert.equal(talk.state, "open");
+    assert.deepEqual(talk.rounds, [
+      {
+        id: first.roundId,
+        date: "2026-11-19",
+        give: { items: ["Alpha Runner", "2027 2nd (your own)"], loose: null },
+        get: { items: ["Bravo Catcher"], loose: null },
+        carried: false,
+        you: { temperature: "warm", said: "would do it without the 2nd" },
+        them: { temperature: "cool", said: "wants a 1st to start" },
+        ended: null,
+        corrected: false,
+      },
+    ]);
+    const again = await s.saved(example);
+    assert.equal(again.status, "already");
+    assert.equal(again.started, false);
+    assert.equal(again.roundId, first.roundId);
+    assert.deepEqual(again.talk, talk);
+    assert.equal(files(s.dir).length, 1);
+  });
+
+  it("stores who a pick came from and files the round under both accounts", async () => {
+    const s = setup();
+    await s.saved([
+      ...withB,
+      "--get",
+      "2027 1st from roster 4, 2027 3rd from roster 3",
+    ]);
+    const [path] = files(s.dir);
+    assert.ok(path);
+    const { record } = JSON.parse(readFileSync(path, "utf8")) as {
+      record: TalkEntry;
+    };
+    assert.deepEqual(record.scope, { leagueId: LEAGUE, userId: USER });
+    assert.ok(record.kind === "round");
+    assert.deepEqual(record.content.leaguemate, {
+      userId: MATE,
+      name: "Manager B",
+    });
+    assert.deepEqual(
+      record.content.get?.assets.map((a) => [a.label, a.originalUserId]),
+      [
+        ["2027 1st (Manager D's)", "700000000000000004"],
+        // Nobody manages roster 3.
+        ["2027 3rd (roster 3's)", undefined],
+      ],
+    );
+  });
+
+  it("prints one line, then the notes", async () => {
+    const s = setup();
+    const first = await s.text(example);
+    assert.match(
+      first.text,
+      /^Saved\. Started a talk with Manager B \([0-9a-f]{8}\)\.\nTook "2027 2nd" as 2027 2nd \(your own\), from roster 6\.$/,
+    );
+    const next = await s.text([...withB, "--them", "warm"]);
+    assert.match(
+      next.text,
+      /^Saved\. Added to your talk with Manager B \([0-9a-f]{8}\), 2 rounds\.$/,
+    );
+    const again = await s.text([...withB, "--them", "warm"]);
+    assert.match(
+      again.text,
+      /^Already saved in your talk with Manager B \([0-9a-f]{8}\), 2 rounds\.$/,
+    );
+    assert.equal(again.code, 0);
+  });
+
+  it("adds the next round to the same talk", async () => {
+    const s = setup();
+    const first = await s.saved(example, "2026-11-12T12:00:00Z");
+    s.use(
+      league({
+        [`${SLEEPER}/users`]: [
+          {
+            user_id: MATE,
+            display_name: "Renamed B",
+            metadata: { team_name: "New Team" },
+          },
+        ],
+      }),
+    );
+    // The same words under a new team name are still a rerun.
+    const again = await s.saved(
+      ["--with", "new team", ...example.slice(2)],
+      "2026-11-12T13:00:00Z",
+    );
+    assert.equal(again.status, "already");
+    const next = await s.saved(["--with", "New Team", "--them", "cold"]);
+    assert.equal(next.started, false);
+    assert.equal(next.talk?.id, first.roundId);
+    assert.equal(next.talk.leaguemate, "Renamed B");
+    assert.equal(next.talk.rounds.length, 2);
+    assert.equal(next.talk.rounds.at(-1)?.carried, true);
+  });
+
+  it("asks which talk when several fit", async () => {
+    const s = setup();
+    const a = await s.saved([...withB, "--me", "warm"]);
+    const b = await s.saved([...withB, "--me", "cool", "--new"]);
+    assert.equal(b.started, true);
+    const next = [...withB, "--them", "cold"];
+    const failed = await s.refused(next);
+    assert.deepEqual(
+      failed.candidates.map((c) => c.id).sort(),
+      [a.roundId, b.roundId].sort(),
+    );
+    assert.deepEqual(failed.candidates[0], {
+      id: failed.candidates[0]?.id,
+      leaguemate: "Manager B",
+      from: "2026-11-19",
+      to: "2026-11-19",
+    });
+    const text = await s.text(next);
+    assert.equal(text.code, 1);
+    assert.equal(text.text.split("\n").length, 3, text.text);
+    assert.ok(text.text.includes(a.roundId.slice(0, 8)), text.text);
+    const chosen = await s.saved([...next, "--talk", a.roundId.slice(0, 8)]);
+    assert.equal(chosen.talk?.id, a.roundId);
+    assert.equal(chosen.talk.rounds.length, 2);
+  });
+
+  it("continues a named talk that ended, and only with its leaguemate", async () => {
+    const s = setup();
+    const ended = await s.saved(
+      [...withB, "--ended", "offer"],
+      "2026-06-01T12:00:00Z",
+    );
+    assert.equal(ended.talk?.state, "offer");
+    const named = ["--them", "warm", "--talk", ended.roundId];
+    const other = await s.refused(["--with", "Manager D", ...named]);
+    assert.match(other.reason, /another leaguemate/);
+    const revived = await s.saved([...withB, ...named]);
+    assert.equal(revived.started, false);
+    assert.equal(revived.talk?.state, "open");
+    const missing = await s.refused([
+      ...withB,
+      "--me",
+      "hot",
+      "--talk",
+      "0".repeat(8),
+    ]);
+    assert.equal(missing.reason, "No saved talk has that ID.");
+  });
+
+  it("starts another talk after one ended", async () => {
+    const s = setup();
+    const died = [...withB, "--ended", "died", "--reason", "Too far apart."];
+    const first = await s.saved(died, "2026-11-10T12:00:00Z");
+    assert.equal(first.talk?.state, "died");
+    assert.equal(
+      (await s.saved(died, "2026-11-10T13:00:00Z")).status,
+      "already",
+    );
+    const next = await s.saved([...withB, "--me", "warm"]);
+    assert.equal(next.started, true);
+    assert.notEqual(next.talk?.id, first.roundId);
+  });
+
+  const unclear = (typed: string) =>
+    `Saved "${typed}" as said, because it is not clear which pick it is. To save it exactly, correct this round with "${typed} from roster <ID>": yours is roster 6, Manager B's is roster 2.`;
+
+  it("saves a vague pick as said", async () => {
+    const held = async (rows: object[], args: readonly string[]) => {
+      const s = setup();
+      s.use(league({ [`${SLEEPER}/traded_picks`]: rows }));
+      const { talk, notes } = await s.saved([...withB, ...args]);
+      return { get: talk?.rounds[0]?.get, notes };
+    };
+    const bare = ["--get", "2027 2nd"];
+    const loose = {
+      get: { items: [], loose: "2027 2nd" },
+      notes: [unclear("2027 2nd")],
+    };
+    // Manager B also holds roster 4's.
+    assert.deepEqual(await held([pickRow(4, 2)], bare), loose);
+    assert.deepEqual(await held([], bare), {
+      get: { items: ["2027 2nd (Manager B's)"], loose: null },
+      notes: ['Took "2027 2nd" as 2027 2nd (Manager B\'s), from roster 2.'],
+    });
+    // Manager B traded their own away and holds only roster 4's.
+    assert.deepEqual(await held([pickRow(4, 2), pickRow(2, 1)], bare), {
+      get: { items: ["2027 2nd (Manager D's)"], loose: null },
+      notes: ['Took "2027 2nd" as 2027 2nd (Manager D\'s), from roster 4.'],
+    });
+    assert.deepEqual(await held([], [...bare, "--on", "2026-10-19"]), loose);
+    // Manager B traded their only one away.
+    assert.deepEqual(await held([pickRow(2, 1)], bare), loose);
+    // Two rows for one pick, so who holds it is unknown.
+    assert.deepEqual(await held([pickRow(4, 1), pickRow(4, 5)], bare), loose);
+    // Two were named and one is held, so neither can be placed.
+    assert.deepEqual(await held([], ["--get", "2027 2nd, 2027 round 2"]), {
+      get: { items: [], loose: "2027 2nd; 2027 round 2" },
+      notes: [unclear("2027 2nd"), unclear("2027 round 2")],
+    });
+    assert.deepEqual(
+      await held(
+        [pickRow(4, 2)],
+        ["--get", "Bravo Catcher, 2027 2nd", "--get-loose", "maybe a 1st"],
+      ),
+      {
+        get: { items: ["Bravo Catcher"], loose: "2027 2nd; maybe a 1st" },
+        notes: [unclear("2027 2nd")],
+      },
+    );
+  });
+
+  it("saves nothing when Sleeper's pick data cannot be read", async () => {
+    const s = setup();
+    for (const path of ["traded_picks", "drafts"]) {
+      s.use(league({ [`${SLEEPER}/${path}`]: undefined }));
+      const r = await s.text([...example, "--json"]);
+      assert.equal(r.code, 1, path);
+      assert.deepEqual(JSON.parse(r.text), {
+        version: 1,
+        error:
+          "Could not check who holds \"2027 2nd\", because Sleeper's pick data could not be read. Retry later, or name the pick's original team.",
+      });
+      assert.deepEqual(files(s.dir), [], path);
+    }
+    s.use(league());
+    await s.saved(example);
+    // Saved loose this time, a rerun would be a second round.
+    s.use(league({ [`${SLEEPER}/traded_picks`]: undefined }));
+    assert.equal((await s.text(example)).code, 1);
+    assert.equal(files(s.dir).length, 1);
+    // The answer on an earlier day never depends on today's picks.
+    const past = await s.saved([...example, "--on", "2026-11-01"]);
+    assert.equal(past.talk?.rounds[0]?.give?.loose, "2027 2nd");
+  });
+
+  it("says when correcting a round on a later day makes its pick loose", async () => {
+    const s = setup();
+    const first = await s.saved(example, "2026-11-12T12:00:00Z");
+    const fixed = await s.saved([
+      ...example,
+      "--ended",
+      "offer",
+      "--corrects",
+      first.roundId,
+    ]);
+    const [round] = fixed.talk?.rounds ?? [];
+    assert.equal(round?.date, "2026-11-12");
+    assert.deepEqual(round.give, {
+      items: ["Alpha Runner"],
+      loose: "2027 2nd",
+    });
+    assert.deepEqual(fixed.notes, [
+      "Corrected the round of 12 Nov 2026.",
+      unclear("2027 2nd"),
+    ]);
+    // What the note says to type saves the pick exactly.
+    const exact = await s.saved([
+      ...withB,
+      "--give",
+      "Alpha Runner, 2027 2nd from roster 6",
+      "--corrects",
+      fixed.roundId,
+    ]);
+    assert.deepEqual(exact.talk?.rounds[0]?.give, {
+      items: ["Alpha Runner", "2027 2nd (your own)"],
+      loose: null,
+    });
+  });
+
+  it("refuses an asset named twice", async () => {
+    const s = setup();
+    const twice = async (label: string, args: readonly string[]) => {
+      const r = await s.text([...withB, ...args, "--json"]);
+      assert.equal(r.code, 1, args.join(" "));
+      assert.deepEqual(JSON.parse(r.text), {
+        version: 1,
+        error: `${label} is named twice. Name each player and pick once.`,
+      });
+    };
+    const past = ["--on", "2026-11-01"];
+    for (const day of [[], past]) {
+      await twice("Alpha Runner", [
+        "--give",
+        "Alpha Runner, player:101",
+        ...day,
+      ]);
+      await twice("Alpha Runner", [
+        "--give",
+        "Alpha Runner",
+        "--get",
+        "Bravo Catcher, alpha runner",
+        ...day,
+      ]);
+    }
+    // The bare pick can only be the one already given.
+    await twice("2027 2nd (Manager B's)", [
+      "--give",
+      "2027 2nd from roster 2",
+      "--get",
+      "2027 2nd",
+    ]);
+    assert.deepEqual(files(s.dir), []);
+  });
+
+  it("reruns and logs again after the clock was set back", async () => {
+    const s = setup();
+    const late = "2026-11-19T14:00:00Z";
+    const early = "2026-11-19T12:00:00Z";
+    const a = [...withB, "--me", "warm"];
+    const b = [...withB, "--me", "cool"];
+    const first = await s.saved(a, late);
+    await s.saved(b, early);
+    assert.equal((await s.saved(b, early)).status, "already");
+    assert.equal((await s.saved(a, early)).status, "saved");
+    assert.equal(files(s.dir).length, 3);
+
+    const t = setup();
+    const { roundId } = await t.saved(a, late);
+    assert.equal(roundId, first.roundId);
+    await t.saved(["--retract", roundId, "--reason", "Wrong."], early);
+    const again = await t.saved(a, early);
+    assert.equal(again.status, "saved");
+    assert.equal(again.talk?.rounds.length, 1);
+  });
+
+  it("refuses a pick from a roster outside the league", async () => {
+    const s = setup();
+    for (const [id, ...day] of [["99"], ["0"], ["99", "--on", "2026-11-01"]]) {
+      const r = await s.text([
+        ...withB,
+        "--get",
+        `2027 1st from roster ${String(id)}`,
+        ...day,
+        "--json",
+      ]);
+      assert.equal(r.code, 1);
+      assert.deepEqual(JSON.parse(r.text), {
+        version: 1,
+        error: `No roster ${String(id)} is in this league, so no pick comes from it. The rosters are 1 (roster 1), 2 (Manager B), 3 (roster 3), 4 (Manager D), 5 (roster 5), 6 (You).`,
+      });
+    }
+    assert.deepEqual(files(s.dir), []);
+  });
+
+  it("notes a player ID with no name and no roster", async () => {
+    const s = setup();
+    const args = [...withB, "--get", "player:99999, player:102"];
+    const unknown =
+      "The value source has no name for player:99999, so it was saved by ID. Check the ID.";
+    const past = await s.saved([...args, "--on", "2026-11-01"]);
+    assert.deepEqual(past.notes, [unknown]);
+    assert.deepEqual(past.talk?.rounds[0]?.get?.items, [
+      "player:99999",
+      "Bravo Catcher",
+    ]);
+    const now = await s.saved(args);
+    assert.deepEqual(now.notes, [
+      unknown,
+      "player:99999 is not on that side's roster now. Check the name.",
+    ]);
+  });
+
+  it("does not question an unranked player on a roster", async () => {
+    const s = setup();
+    const world = league();
+    s.use({
+      ...world,
+      [`${SLEEPER}/rosters`]: (
+        world[`${SLEEPER}/rosters`] as { roster_id: number }[]
+      ).map((r) =>
+        r.roster_id === 2 ? { ...r, players: ["102", "99999"] } : r,
+      ),
+    });
+    for (const day of [[], ["--on", "2026-11-01"]]) {
+      const { talk, notes } = await s.saved([
+        ...withB,
+        "--get",
+        "player:99999",
+        ...day,
+      ]);
+      assert.deepEqual(notes, [], day.join(" "));
+      assert.deepEqual(talk?.rounds[0]?.get?.items, ["player:99999"]);
+    }
+  });
+
+  it("refuses an unknown player", async () => {
+    const s = setup();
+    const r = await s.text([...withB, "--give", "Nobody Atall", "--json"]);
+    assert.equal(r.code, 1);
+    const body = JSON.parse(r.text) as { version: number; error: string };
+    assert.equal(body.version, 1);
+    assert.match(body.error, /No valued player is named "Nobody Atall"/);
+    const who = await s.text(["--with", "Nobody", "--me", "hot"]);
+    assert.equal(who.code, 1);
+    assert.match(who.text, /Available: .*Manager B \(roster 2\)/);
+    assert.deepEqual(files(s.dir), []);
+  });
+
+  it("refuses to save without the league's names", async () => {
+    const s = setup();
+    s.use(league({ [`${SLEEPER}/users`]: undefined }));
+    const r = await s.text(["--with", "2", "--me", "hot"]);
+    assert.equal(r.code, 1);
+    assert.match(r.text, /HTTP 404/);
+    assert.deepEqual(files(s.dir), []);
+  });
+
+  it("warns when the giver does not own the player", async () => {
+    const s = setup();
+    const wrong = [
+      ...withB,
+      "--give",
+      "Bravo Catcher, 2027 1st from roster 4",
+      "--get",
+      "2027 1st from roster 2",
+    ];
+    const note = (label: string) =>
+      `${label} is not on that side's roster now. Check the name.`;
+    const now = await s.saved(wrong);
+    assert.deepEqual(now.notes, [
+      note("Bravo Catcher"),
+      note("2027 1st (Manager D's)"),
+    ]);
+    // Rosters today say nothing about an earlier day.
+    const past = await s.saved([...wrong, "--on", "2026-11-01"]);
+    assert.equal(past.status, "saved");
+    assert.deepEqual(past.notes, []);
+    // Not known is not the same as not owned.
+    s.use(league({ [`${SLEEPER}/traded_picks`]: undefined }));
+    const unread = await s.saved([...withB, "--get", "2027 1st from roster 2"]);
+    assert.deepEqual(unread.notes, [
+      "Could not check who holds 2027 1st (Manager B's) now.",
+    ]);
+  });
+
+  it("dates a round by the local day", async () => {
+    const s = setup();
+    process.env.TZ = "America/New_York";
+    try {
+      const now = "2026-11-20T02:00:00Z";
+      const { talk } = await s.saved([...withB, "--me", "hot"], now);
+      assert.equal(talk?.rounds[0]?.date, "2026-11-19");
+      const r = await s.text(
+        [...withB, "--me", "cold", "--on", "2026-11-20"],
+        now,
+      );
+      assert.equal(r.code, 1);
+      assert.match(r.text, /--on/);
+      assert.equal(files(s.dir).length, 1);
+    } finally {
+      process.env.TZ = "UTC";
+    }
+  });
+
+  it("stores words as given", async () => {
+    const s = setup();
+    const said = '-no "deal"\nyet 🙃';
+    const { talk } = await s.saved([...withB, `--me-said=${said}`]);
+    assert.equal(talk?.rounds[0]?.you.said, said);
+    const again = await s.saved([...withB, `--me-said=${said}`]);
+    assert.equal(again.status, "already");
+  });
+
+  const NEXT = "100000000000000002";
+  const NEXT_URL = `https://api.sleeper.app/v1/league/${NEXT}`;
+  /** The same league under next season's ID, and the config moved to it. */
+  function renew(s: ReturnType<typeof setup>): Record<string, unknown> {
+    const old: Record<string, unknown> = league();
+    writeFileSync(
+      join(s.dir, "league.json"),
+      JSON.stringify({ leagueId: NEXT, userId: USER, account: "manager_l" }),
+    );
+    return {
+      ...old,
+      [NEXT_URL]: {
+        ...(old[SLEEPER] as object),
+        league_id: NEXT,
+        season: "2027",
+        previous_league_id: LEAGUE,
+      },
+      [`${NEXT_URL}/rosters`]: old[`${SLEEPER}/rosters`],
+      [`${NEXT_URL}/users`]: old[`${SLEEPER}/users`],
+    };
+  }
+
+  it("continues after the league renews", async () => {
+    const s = setup();
+    const first = await s.saved([...withB, "--me", "warm"]);
+    s.use(renew(s));
+    const next = await s.saved(
+      [...withB, "--me", "cool"],
+      "2026-12-01T12:00:00Z",
+    );
+    assert.equal(next.started, false);
+    assert.equal(next.talk?.id, first.roundId);
+    assert.equal(next.talk.rounds.length, 2);
+    const leagues = files(s.dir).map(
+      (path) =>
+        (JSON.parse(readFileSync(path, "utf8")) as { record: TalkEntry }).record
+          .scope.leagueId,
+    );
+    assert.deepEqual(leagues.sort(), [LEAGUE, NEXT]);
+    assert.equal(new Set(files(s.dir).map((path) => dirname(path))).size, 2);
+  });
+
+  it("notes a damaged file from an earlier season and still saves", async () => {
+    const s = setup();
+    const first = await s.saved([...withB, "--them-said", SAID]);
+    const [path] = files(s.dir);
+    assert.ok(path);
+    writeFileSync(path, "damaged");
+    s.use(renew(s));
+    const next = await s.saved([...withB, "--me", "cool"]);
+    assert.equal(next.started, true);
+    assert.deepEqual(next.notes, [
+      `A saved entry is damaged and was left out: ${first.roundId.slice(0, 8)}. A corrected or withdrawn round may show in its old form.`,
+    ]);
+  });
+
+  it("refuses to guess when earlier seasons cannot be read", async () => {
+    const s = setup();
+    const first = await s.saved([...withB, "--me", "warm"]);
+    const id = first.roundId;
+    const unread = { ...renew(s), [`${SLEEPER}/rosters`]: undefined };
+    s.use(unread);
+    const next = [...withB, "--me", "cool"];
+    assert.equal((await s.refused(next)).reason, RETRY);
+    assert.equal((await s.refused([...next, "--talk", id])).reason, RETRY);
+    for (const args of [
+      [...next, "--corrects", id],
+      ["--retract", id, "--reason", "Wrong."],
+    ])
+      assert.equal(
+        (await s.refused(args)).reason,
+        "Earlier seasons could not be read from Sleeper, so this may belong to an older talk. Retry later.",
+      );
+    const fresh = await s.saved([...next, "--new"]);
+    assert.equal(fresh.started, true);
+    // It fits a talk of this season now, so there is nothing to guess.
+    const joined = await s.saved([...withB, "--them", "cold"]);
+    assert.equal(joined.talk?.id, fresh.roundId);
+  });
+
+  it("recognizes a rerun once earlier seasons can be read again", async () => {
+    const s = setup();
+    // Two older rounds, so the earlier league has the higher sequence.
+    await s.saved([...withB, "--me", "warm"]);
+    await s.saved([...withB, "--me", "cool"]);
+    const readable = renew(s);
+    s.use({ ...readable, [`${SLEEPER}/rosters`]: undefined });
+    const args = [...withB, "--me", "hot", "--new"];
+    const fresh = await s.saved(args);
+    assert.equal(fresh.status, "saved");
+    s.use(readable);
+    const again = await s.saved(args);
+    assert.equal(again.status, "already");
+    assert.equal(again.roundId, fresh.roundId);
+    assert.equal(files(s.dir).length, 3);
+  });
+
+  it("corrects and retracts", async () => {
+    const s = setup();
+    const on = ["--on", "2026-11-10"];
+    const first = await s.saved([...withB, "--them", "warm", ...on]);
+    await s.saved([...withB, "--them", "cool", "--on", "2026-11-12"]);
+    const id = first.roundId.slice(0, 8);
+    const fix = [...withB, "--them-said", "maybe", "--corrects", id];
+    const other = await s.refused(["--with", "Manager D", ...fix.slice(2)]);
+    assert.match(other.reason, /Retract it and log it again/);
+
+    const fixed = await s.saved(fix);
+    assert.equal(fixed.status, "saved");
+    assert.deepEqual(fixed.notes, ["Corrected the round of 10 Nov 2026."]);
+    assert.equal(fixed.started, false);
+    assert.equal(fixed.talk?.id, first.roundId);
+    const [round, second] = fixed.talk.rounds;
+    assert.equal(round?.id, fixed.roundId);
+    assert.equal(round.date, "2026-11-10");
+    assert.equal(round.corrected, true);
+    assert.deepEqual(round.them, { temperature: null, said: "maybe" });
+    assert.equal(second?.corrected, false);
+    // The original stays on disk.
+    assert.equal(files(s.dir).length, 3);
+    const again = await s.saved(fix);
+    assert.equal(again.status, "already");
+    assert.equal(again.roundId, fixed.roundId);
+    assert.deepEqual(again.notes, [
+      "Already corrected the round of 10 Nov 2026.",
+    ]);
+
+    const current = fixed.roundId.slice(0, 8);
+    for (const args of [
+      [...withB, "--them", "hot", "--corrects", id],
+      ["--retract", id, "--reason", "Wrong."],
+    ])
+      assert.equal(
+        (await s.refused(args)).reason,
+        `That round was corrected. Its current ID is ${current}.`,
+      );
+    const move = [
+      ...withB,
+      "--them",
+      "hot",
+      "--corrects",
+      current,
+      "--on",
+      "2026-11-14",
+    ];
+    const moved = await s.saved(move);
+    assert.equal(moved.talk?.rounds.at(-1)?.date, "2026-11-14");
+    assert.deepEqual(moved.notes, [
+      "Corrected the round of 10 Nov 2026, now dated 14 Nov 2026.",
+    ]);
+    const movedAgain = await s.saved(move);
+    assert.equal(movedAgain.status, "already");
+    assert.deepEqual(movedAgain.notes, [
+      "Already corrected the round of 10 Nov 2026, now dated 14 Nov 2026.",
+    ]);
+
+    const retract = ["--retract", moved.roundId, "--reason", "Never said."];
+    const gone = await s.saved(retract);
+    assert.equal(gone.status, "saved");
+    assert.equal(gone.started, false);
+    assert.equal(gone.roundId, moved.roundId);
+    assert.deepEqual(gone.notes, ["Retracted the round of 14 Nov 2026."]);
+    assert.deepEqual(
+      gone.talk?.rounds.map((r) => r.id),
+      [second.id],
+    );
+    const twice = await s.saved(retract);
+    assert.equal(twice.status, "already");
+    assert.equal(twice.roundId, moved.roundId);
+    assert.deepEqual(twice.notes, [
+      "Already retracted the round of 14 Nov 2026.",
+    ]);
+    const late = await s.refused([
+      ...withB,
+      "--them",
+      "cold",
+      "--corrects",
+      moved.roundId,
+    ]);
+    assert.match(late.reason, /was retracted/);
+
+    const last = await s.saved(["--retract", second.id, "--reason", "No."]);
+    assert.equal(last.talk, null);
+    const unknown = await s.refused([
+      "--retract",
+      "0".repeat(8),
+      "--reason",
+      "x",
+    ]);
+    assert.equal(unknown.reason, "No saved round has that ID.");
+  });
+
+  it("says in text what was corrected or retracted", async () => {
+    const s = setup();
+    const { roundId } = await s.saved([...withB, "--them", "warm"]);
+    const fixed = await s.text([
+      ...withB,
+      "--them",
+      "cool",
+      "--corrects",
+      roundId,
+    ]);
+    const short = roundId.slice(0, 8);
+    assert.equal(
+      fixed.text,
+      `Saved. Corrected your talk with Manager B (${short}), 1 round.\nCorrected the round of 19 Nov 2026.`,
+    );
+    const { roundId: id } = await s.saved([
+      ...withB,
+      "--them",
+      "cool",
+      "--corrects",
+      roundId,
+    ]);
+    const retract = ["--retract", id, "--reason", "Wrong."];
+    assert.equal(
+      (await s.text(retract)).text,
+      "Saved. Retracted the round. No rounds are left in that talk.\nRetracted the round of 19 Nov 2026.",
+    );
+    assert.equal(
+      (await s.text(retract)).text,
+      "Already retracted. No rounds are left in that talk.\nAlready retracted the round of 19 Nov 2026.",
+    );
+  });
+
+  it("refuses to save over a damaged log", async () => {
+    const s = setup();
+    const first = await s.saved([...withB, "--them-said", SAID]);
+    const second = await s.saved([...withB, "--them", "cold"]);
+    const damaged = files(s.dir).find((path) => path.includes(first.roundId));
+    assert.ok(damaged);
+    writeFileSync(damaged, readFileSync(damaged, "utf8").replace("1st", "2nd"));
+    for (const args of [
+      [...withB, "--me", "hot"],
+      [...withB, "--me", "hot", "--new"],
+      [...withB, "--me", "hot", "--corrects", second.roundId],
+      ["--retract", second.roundId, "--reason", "Wrong."],
+    ]) {
+      const { reason } = await s.refused(args);
+      assert.ok(reason.includes(first.roundId.slice(0, 8)), reason);
+      assert.doesNotMatch(reason, /PrivateWords|Manager B/);
+    }
+    // A rerun of what is safely saved is still recognized.
+    const again = await s.saved([...withB, "--them", "cold"]);
+    assert.equal(again.status, "already");
+
+    const decision = await run(
+      [
+        "evaluate",
+        "--give",
+        "Alpha Runner",
+        "--get",
+        "Bravo Catcher",
+        "--decision",
+        "pass",
+        "--reason",
+        "Synthetic.",
+      ],
+      { env: s.env, fetch: fakeFetch(league()) },
+    );
+    assert.equal(decision.code, 0, decision.text);
+    assert.match(decision.text, /Saved decision to your private journal/);
+  });
+
+  it("reports a storage failure without names or words", async () => {
+    const s = setup();
+    mkdirSync(join(s.dir, "journal"), { mode: 0o755 });
+    chmodSync(join(s.dir, "journal"), 0o755);
+    const { reason, candidates } = await s.refused([
+      ...withB,
+      "--them-said",
+      SAID,
+    ]);
+    assert.match(reason, /owner-private permissions/);
+    assert.deepEqual(candidates, []);
+  });
+
+  it("rejects incompatible options", async () => {
+    const me = ["--me", "warm"];
+    const id = "a".repeat(8);
+    for (const args of [
+      // --retract takes only a reason.
+      ["--retract", id],
+      ["--retract", id, "--reason", " "],
+      ["--retract", id, "--reason", "Wrong.", ...withB],
+      ["--retract", id, "--reason", "Wrong.", ...me],
+      ["--retract", id, "--reason", "Wrong.", "--new"],
+      // Everything else needs a leaguemate and something said.
+      me,
+      ["--with", " ", ...me],
+      withB,
+      [...withB, "--on", "2026-11-01"],
+      [...withB, "--new"],
+      // A reason goes with an ending or a retraction.
+      [...withB, ...me, "--reason", "Why."],
+      [...withB, "--ended", "offer", "--reason", "Why."],
+      [...withB, "--ended", "died"],
+      [...withB, "--ended", "died", "--reason", " "],
+      [...withB, "--ended", "paused"],
+      // One way to choose the talk.
+      [...withB, ...me, "--talk", id, "--new"],
+      [...withB, ...me, "--talk", id, "--corrects", id],
+      [...withB, ...me, "--new", "--corrects", id],
+      // IDs, dates, temperatures and blanks.
+      [...withB, ...me, "--talk", "abc1234"],
+      [...withB, ...me, "--corrects", "not-an-id"],
+      ["--retract", "", "--reason", "Wrong."],
+      [...withB, ...me, "--on", "2026-02-30"],
+      [...withB, ...me, "--on", "2026-11-20"],
+      [...withB, "--me", "lukewarm"],
+      [...withB, "--them", "Hot"],
+      [...withB, "--me-said", " "],
+      [...withB, "--them-said", ""],
+      [...withB, "--give-loose", "\n"],
+      [...withB, "--get-loose", ""],
+      [...withB, "--give", ""],
+      [...withB, "--get", " , "],
+      // An option given twice would keep only the last value.
+      [...withB, "--give", "Alpha Runner", "--give", "2027 2nd"],
+      [...withB, "--get", "Bravo Catcher", "--get=2027 2nd"],
+      [...withB, "--them-said", "no", "--them-said", "maybe"],
+      [...withB, ...withB, ...me],
+      [...withB, ...me, "--new", "--new"],
+      ["--retract", id, "--retract", id, "--reason", "Wrong."],
+      // Other commands' options.
+      [...withB, ...me, "--offers"],
+      [...withB, ...me, "--decision", "pass"],
+    ]) {
+      const { dir, env } = workspace();
+      env.DYNASTY_GM_JOURNAL_DIR = join(dir, "journal");
+      const fetch = fakeFetch(league());
+      const r = await run(["talk", ...args, "--json"], { env, fetch });
+      const label = args.join(" ");
+      assert.equal(r.code, 1, label);
+      const body = JSON.parse(r.text) as { version: number; error?: string };
+      assert.equal(body.version, 1, label);
+      assert.ok(body.error, label);
+      assert.deepEqual(fetch.calls, [], label);
+      assert.deepEqual(files(dir), [], label);
+    }
+    for (const args of [
+      ["evaluate", "--offers", "--new"],
+      ["review", "--them", "warm"],
+    ]) {
+      const fetch = fakeFetch({});
+      const r = await run(args, { fetch });
+      assert.match(r.text, /Incompatible/);
+      assert.deepEqual(fetch.calls, []);
+    }
+  });
+
+  it("names the option that was given twice", async () => {
+    const twice = async (...args: string[]) => {
+      const r = await run(["talk", ...withB, ...args], {
+        fetch: fakeFetch({}),
+      });
+      assert.equal(r.code, 1);
+      return r.text;
+    };
+    for (const side of ["--give", "--get"])
+      assert.equal(
+        await twice(side, "Alpha Runner", side, "2027 2nd"),
+        `${side} was given more than once. Use it once and separate assets with commas.`,
+      );
+    assert.equal(
+      await twice("--them-said", SAID, "--them-said", SAID),
+      "--them-said was given more than once. Use it once.",
+    );
+    // Other commands still take the last one.
+    const s = setup();
+    const days = ["review", "--days", "0", "--days", "30"];
+    const review = await run(days, { env: s.env, fetch: fakeFetch(league()) });
+    assert.equal(review.code, 0, review.text);
+  });
+
+  describe("talks", () => {
+    const withD = ["--with", "Manager D"];
+    const DAY_1 = "2026-11-12T12:00:00Z";
+    const DAY_2 = "2026-11-15T12:00:00Z";
+
+    function listing() {
+      const s = setup();
+      let world: Record<string, unknown> = league();
+      const calls: string[] = [];
+      const text = async (args: readonly string[] = [], now?: string) => {
+        const fetch = fakeFetch(world);
+        const r = await run(["talks", ...args], {
+          env: s.env,
+          fetch,
+          ...(now !== undefined && { now }),
+        });
+        calls.push(...fetch.calls);
+        return r;
+      };
+      return {
+        ...s,
+        calls,
+        text,
+        use: (next: Record<string, unknown>) => {
+          world = next;
+          s.use(next);
+        },
+        /** The IDs listed, from a list that must work. */
+        ids: async (...args: string[]) => {
+          const r = await text([...args, "--json"]);
+          assert.equal(r.code, 0, r.text);
+          return (JSON.parse(r.text) as TalksDocument).talks.map((t) => t.id);
+        },
+        document: async (args: readonly string[] = []) => {
+          const r = await text([...args, "--json"]);
+          assert.equal(r.code, 0, r.text);
+          assert.equal(r.text.split("\n").length, 1, r.text);
+          return JSON.parse(r.text) as TalksDocument;
+        },
+        /** The error from a list that must be refused. */
+        error: async (...args: string[]) => {
+          const r = await text([...args, "--json"]);
+          assert.equal(r.code, 1, r.text);
+          assert.equal(r.text.split("\n").length, 1, r.text);
+          const body = JSON.parse(r.text) as { version: 1; error: string };
+          assert.equal(body.version, 1);
+          return body.error;
+        },
+      };
+    }
+
+    it("prints a talk as text", async () => {
+      const s = listing();
+      const first = await s.saved(
+        [
+          ...withB,
+          "--give",
+          "Alpha Runner",
+          "--get",
+          "Bravo Catcher",
+          "--me",
+          "warm",
+          "--them",
+          "cold",
+          "--them-said",
+          "wants a 1st to start",
+        ],
+        DAY_1,
+      );
+      const second = await s.saved(
+        [
+          ...withB,
+          "--give",
+          "Alpha Runner, 2027 2nd",
+          "--get",
+          "Bravo Catcher",
+          "--me",
+          "warm",
+          "--them",
+          "cool",
+          "--ended",
+          "died",
+          "--reason",
+          "wouldn't move off a 1st",
+        ],
+        DAY_2,
+      );
+      const r = await s.text();
+      assert.equal(r.code, 0);
+      assert.equal(
+        r.text,
+        [
+          `Manager B, 12 Nov to 15 Nov 2026, 2 rounds, died: "wouldn't move off a 1st" [${first.roundId.slice(0, 8)}]`,
+          `  12 Nov  you give Alpha Runner; you get Bravo Catcher [${first.roundId.slice(0, 8)}]`,
+          '          you: warm    them: cold, "wants a 1st to start"',
+          `  15 Nov  you give Alpha Runner + 2027 2nd (your own); you get Bravo Catcher [${second.roundId.slice(0, 8)}]`,
+          "          you: warm    them: cool",
+        ].join("\n"),
+      );
+    });
+
+    it("says what was not said, carried or corrected", async () => {
+      const s = listing();
+      const late = "2026-12-28T12:00:00Z";
+      const a = await s.saved([...withB, "--me-said", "maybe"], late);
+      const b = await s.saved(
+        [
+          ...withB,
+          "--give",
+          "Alpha Runner",
+          "--give-loose",
+          "a 1st, did not say which",
+        ],
+        "2027-01-02T12:00:00Z",
+      );
+      const third = await s.saved(
+        [...withB, "--them", "hot"],
+        "2027-01-03T12:00:00Z",
+      );
+      const c = await s.saved(
+        [...withB, "--them", "cold", "--corrects", third.roundId],
+        "2027-01-03T12:00:00Z",
+      );
+      const offer = await s.saved(
+        [...withD, "--ended", "offer"],
+        "2027-01-01T12:00:00Z",
+      );
+      const sides =
+        'you give Alpha Runner + "a 1st, did not say which"; you get not said';
+      const r = await s.text([], "2027-01-03T12:00:00Z");
+      assert.equal(
+        r.text,
+        [
+          `Manager B, 28 Dec 2026 to 3 Jan 2027, 3 rounds, open [${a.roundId.slice(0, 8)}]`,
+          `  28 Dec  no package said [${a.roundId.slice(0, 8)}]`,
+          '          you: "maybe"    them: not said',
+          `  2 Jan   ${sides} [${b.roundId.slice(0, 8)}]`,
+          "          you: not said    them: not said",
+          `  3 Jan   ${sides} (corrected) (package not restated) [${c.roundId.slice(0, 8)}]`,
+          "          you: not said    them: cold",
+          `Manager D, 1 Jan 2027, 1 round, became an offer [${offer.roundId.slice(0, 8)}]`,
+          `  1 Jan   no package said [${offer.roundId.slice(0, 8)}]`,
+          "          you: not said    them: not said",
+        ].join("\n"),
+      );
+      const quiet = await s.text([], "2027-03-01T12:00:00Z");
+      assert.match(quiet.text, /^Manager B, .*, 3 rounds, went quiet \[/);
+    });
+
+    it("shows an ending that a later round revived", async () => {
+      const s = listing();
+      const id = (r: { roundId: string }) => `[${r.roundId.slice(0, 8)}]`;
+      const died = await s.saved(
+        [...withB, "--them", "cold", "--ended", "died", "--reason", "Too far."],
+        DAY_1,
+      );
+      const named = ["--talk", died.roundId];
+      const offer = await s.saved(
+        [...withB, "--me", "warm", "--ended", "offer", ...named],
+        DAY_2,
+      );
+      const last = await s.saved([...withB, "--them", "warm", ...named]);
+      assert.equal(
+        (await s.text()).text,
+        [
+          `Manager B, 12 Nov to 19 Nov 2026, 3 rounds, open ${id(died)}`,
+          `  12 Nov  no package said ${id(died)}`,
+          "          you: not said    them: cold",
+          '          ended: died, "Too far."',
+          `  15 Nov  no package said ${id(offer)}`,
+          "          you: warm    them: not said",
+          "          ended: became an offer",
+          `  19 Nov  no package said ${id(last)}`,
+          "          you: not said    them: warm",
+        ].join("\n"),
+      );
+    });
+
+    it("finds a player whose typed name differs from the saved one", async () => {
+      const s = listing();
+      const { roundId } = await s.saved([...withB, "--get", "Bravo Catcher"]);
+      await s.saved([...withD, "--get", "Delta Thrower"]);
+      for (const typed of ["Bravo Catcher Jr.", "Bravo Catch'er"])
+        assert.deepEqual(await s.ids("--player", typed), [roundId], typed);
+    });
+
+    it("narrows the list", async () => {
+      const s = listing();
+      const open = await s.saved([...withB, "--give", "Alpha Runner"]);
+      const offer = await s.saved([
+        ...withD,
+        "--get",
+        "Delta Thrower",
+        "--ended",
+        "offer",
+      ]);
+      const died = await s.saved(
+        [...withB, "--get", "Bravo Catcher", "--new", "--ended", "died"].concat(
+          "--reason",
+          "No.",
+        ),
+        DAY_2,
+      );
+      const quiet = await s.saved(
+        [...withD, "--me", "warm", "--new"],
+        "2026-10-01T12:00:00Z",
+      );
+      const [o, f, d, q] = [open, offer, died, quiet].map((r) => r.roundId);
+      // Newest round first, then the one logged last.
+      assert.deepEqual(await s.ids(), [f, o, d, q]);
+      assert.deepEqual(await s.ids("--with", "manager d"), [f, q]);
+      assert.deepEqual(await s.ids("--with", "2"), [o, d]);
+      assert.deepEqual(await s.ids("--player", "bravo catcher"), [d]);
+      assert.deepEqual(await s.ids("--player", "player:101"), [o]);
+      assert.deepEqual(await s.ids("--open"), [o]);
+      assert.deepEqual(await s.ids("--open", "--with", "Manager D"), []);
+      // Known, with nothing saved about them.
+      assert.deepEqual(await s.ids("--player", "Echo Tight"), []);
+      assert.deepEqual(await s.ids("--with", "5"), []);
+      const none = await s.text(["--player", "Echo Tight"]);
+      assert.equal(none.text, "No saved talks match.");
+      assert.equal(none.code, 0);
+      assert.match(await s.error("--with", "Nobody"), /^No leaguemate matches/);
+      assert.match(
+        await s.error("--player", "Nobody Atall"),
+        /^No valued player is named "Nobody Atall"/,
+      );
+      assert.match(await s.error("--player", "2027 1st"), /one player/);
+    });
+
+    it("prints one JSON document", async () => {
+      const s = listing();
+      const empty = {
+        version: 1,
+        listedAt: "2026-11-19T12:00:00.000Z",
+        complete: true,
+        problems: [],
+        talks: [],
+      };
+      assert.deepEqual(await s.document(), empty);
+      assert.deepEqual(await s.document(["--with", "Nobody"]), empty);
+      assert.equal((await s.text(["--open"])).text, "No saved talks.");
+      assert.deepEqual(s.calls, []);
+      const { talk } = await s.saved(example);
+      assert.deepEqual(await s.document(), { ...empty, talks: [talk] });
+    });
+
+    it("rejects options it does not take", async () => {
+      const s = listing();
+      for (const args of [
+        ["--new"],
+        ["--give", "Alpha Runner"],
+        ["--with", " "],
+        ["--player", ""],
+      ])
+        await s.error(...args);
+      for (const args of [
+        ["evaluate", "--offers", "--open"],
+        ["talk", "--player", "x"],
+      ])
+        assert.match((await run(args)).text, /Incompatible/);
+      assert.deepEqual(s.calls, []);
+    });
+
+    it("shows a talk with someone who left", async () => {
+      const s = listing();
+      const { roundId } = await s.saved([...withD, "--get", "Delta Thrower"]);
+      const rosters = (
+        league()[`${SLEEPER}/rosters`] as { roster_id: number }[]
+      ).map((r) =>
+        r.roster_id === 4 ? { roster_id: 4, owner_id: null, players: [] } : r,
+      );
+      const unlisted = PLAYERS.filter(([name]) => name !== "Delta Thrower");
+      const gone = league({
+        [`${SLEEPER}/rosters`]: rosters,
+        [`${SLEEPER}/users`]: [{ user_id: MATE, display_name: "Manager B" }],
+        [raw(SHA_NEW, "values-players")]: playersCsv("2026-11-13", unlisted),
+      });
+      s.use(gone);
+      for (const args of [
+        [],
+        ["--with", "MANAGER D"],
+        ["--player", "delta thrower"],
+      ]) {
+        const r = await s.text(args);
+        assert.equal(r.code, 0, r.text);
+        assert.match(r.text, /^Manager D, /, args.join(" "));
+        assert.match(r.text, /you get Delta Thrower/);
+      }
+      // Saved names still match when nothing else can be read.
+      s.use({
+        ...gone,
+        [`${SLEEPER}/users`]: undefined,
+        [raw(SHA_NEW, "values-players")]: undefined,
+      });
+      rmSync(join(s.dir, "values"), { recursive: true, force: true });
+      assert.deepEqual(await s.ids("--with", "manager d"), [roundId]);
+      assert.deepEqual(await s.ids("--player", "Delta Thrower"), [roundId]);
+      assert.match(await s.error("--with", "Nobody"), /HTTP 404/);
+      assert.match(await s.error("--player", "Echo Tight"), /HTTP 404/);
+    });
+
+    it("keeps an ambiguous name's refusal unless a saved name settles it", async () => {
+      const s = listing();
+      const { roundId } = await s.saved([...withB, "--me", "warm"]);
+      const users = (second: string) =>
+        league({
+          [`${SLEEPER}/users`]: [
+            { user_id: MATE, display_name: second },
+            { user_id: "700000000000000004", display_name: second },
+          ],
+        });
+      s.use(users("Twin"));
+      assert.match(await s.error("--with", "Twin"), /fits rosters 2, 4/);
+      s.use(users("Manager B"));
+      assert.deepEqual(await s.ids("--with", "Manager B"), [roundId]);
+
+      // Players 105 and 107 now share a name.
+      const twins = PLAYERS.map((row) =>
+        row[4] === "9007"
+          ? (["Echo Tight", row[1], row[2], row[3], row[4]] as const)
+          : row,
+      );
+      s.use(
+        league({
+          [raw(SHA_NEW, "values-players")]: playersCsv("2026-11-13", twins),
+        }),
+      );
+      rmSync(join(s.dir, "values"), { recursive: true, force: true });
+      const refusal = /^More than one valued player/;
+      assert.match(await s.error("--player", "Echo Tight"), refusal);
+      const one = await s.saved([...withD, "--get", "player:105"]);
+      assert.deepEqual(await s.ids("--player", "Echo Tight"), [one.roundId]);
+      await s.saved([...withD, "--get", "player:107"]);
+      assert.match(await s.error("--player", "Echo Tight"), refusal);
+    });
+
+    it("lists the rest when one file is damaged", async () => {
+      const s = listing();
+      const bad = await s.saved([...withB, "--them-said", SAID]);
+      const good = await s.saved([...withD, "--me", "warm"]);
+      const path = files(s.dir).find((file) => file.includes(bad.roundId));
+      assert.ok(path);
+      writeFileSync(path, "damaged");
+      const problem = `A saved entry is damaged and was left out: ${bad.roundId.slice(0, 8)}. A corrected or withdrawn round may show in its old form.`;
+      const body = await s.document();
+      assert.equal(body.complete, false);
+      assert.deepEqual(body.problems, [problem]);
+      assert.deepEqual(
+        body.talks.map((t) => t.id),
+        [good.roundId],
+      );
+      const r = await s.text();
+      assert.equal(r.code, 0);
+      assert.ok(r.text.startsWith(`${problem}\nManager D, `), r.text);
+    });
+
+    it("says when earlier seasons cannot be read", async () => {
+      const s = listing();
+      await s.saved([...withB, "--me", "warm"]);
+      const readable = renew(s);
+      s.use(readable);
+      const next = await s.saved(
+        [...withB, "--me", "cool"],
+        "2026-12-01T12:00:00Z",
+      );
+      // Both seasons' rounds make one talk.
+      const [talk] = (await s.document()).talks;
+      assert.equal(talk?.rounds.length, 2);
+      s.use({ ...readable, [`${SLEEPER}/rosters`]: undefined });
+      const body = await s.document();
+      assert.equal(body.complete, false);
+      assert.deepEqual(body.problems, [
+        "Earlier seasons could not be read from Sleeper, so some rounds may be missing. Retry later.",
+      ]);
+      assert.deepEqual(
+        body.talks.map((t) => t.rounds.map((r) => r.id)),
+        [[next.roundId]],
+      );
+    });
+
+    it("reports a storage failure without names or words", async () => {
+      const s = listing();
+      mkdirSync(join(s.dir, "journal"), { mode: 0o700 });
+      symlinkSync(s.dir, join(s.dir, "journal", "a".repeat(64)));
+      assert.match(await s.error("--with", "Manager B"), /link/);
+      assert.deepEqual(s.calls, []);
+    });
+
+    it("keeps words on one line", async () => {
+      const s = listing();
+      const said = "no\r\ndeal\tyet\u001b[31m 👨‍👩‍👧\u202e";
+      const { talk } = await s.saved([
+        ...withB,
+        "--them-said",
+        said,
+        "--ended",
+        "died",
+        "--reason",
+        "too\nfar\u0007",
+      ]);
+      const r = await s.text();
+      assert.equal(r.text.split("\n").length, 3, r.text);
+      assert.match(r.text, /them: "no deal yet\[31m 👨‍👩‍👧"/);
+      assert.match(r.text, /died: "too far" \[/);
+      // JSON keeps the words exactly.
+      assert.deepEqual((await s.document()).talks, [talk]);
+      assert.equal(talk?.rounds[0]?.them.said, said);
+    });
   });
 });
