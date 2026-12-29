@@ -86,14 +86,18 @@ export function journalDirectory(
   return folder;
 }
 export function entries(folder: string): string[] {
-  return readdirSync(folder)
-    .filter((name) => !/^\.pending-[a-f0-9-]{36}$/u.test(name))
-    .map((name) => {
-      if (!/^[0-9a-f]{64}\.json$/u.test(name))
-        throw new Error("Unexpected file in journal scope.");
-      return name;
-    })
-    .sort();
+  return (
+    readdirSync(folder)
+      .filter((name) => !/^\.pending-[a-f0-9-]{36}$/u.test(name))
+      // macOS adds these when the folder is opened in Finder or copied.
+      .filter((name) => name !== ".DS_Store" && !name.startsWith("._"))
+      .map((name) => {
+        if (!/^[0-9a-f]{64}\.json$/u.test(name))
+          throw new Error("Unexpected file in journal scope.");
+        return name;
+      })
+      .sort()
+  );
 }
 export function readEntry(path: string): unknown {
   if (!lstatSync(path).isFile())

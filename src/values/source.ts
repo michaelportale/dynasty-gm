@@ -149,8 +149,20 @@ function readJson(path: string): unknown {
 
 /** Private directory, and a rename so an interrupted write leaves no partial file. */
 function writeAtomic(path: string, contents: string): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${String(process.pid)}.tmp`;
-  writeFileSync(temporary, contents, { mode: 0o600 });
-  renameSync(temporary, path);
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const temporary = `${path}.${String(process.pid)}.tmp`;
+    writeFileSync(temporary, contents, { mode: 0o600 });
+    renameSync(temporary, path);
+  } catch (e) {
+    // The system's own message holds the full private path, so give its code.
+    const code =
+      e instanceof Error && "code" in e && typeof e.code === "string"
+        ? ` (${e.code})`
+        : "";
+    throw new ValueDataError(
+      `The value cache could not be written${code}. Check the "values" folder beside your league config and the free disk space.`,
+      { cause: e },
+    );
+  }
 }

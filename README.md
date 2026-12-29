@@ -493,7 +493,7 @@ npm ci                         # Node 24; pinned toolchain, lockfile committed
 npm run check                  # typecheck + lint + format check + node:test
 npm audit --audit-level=high
 
-git config core.hooksPath .githooks   # pre-commit: gitleaks + private-identity check
+git config core.hooksPath .githooks   # gitleaks + private-identity checks on files and commit messages
 ```
 
 Both test suites use the [shared v1 examples](tests/parity/reader/v1/).

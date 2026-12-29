@@ -309,12 +309,13 @@ function pickQuote(
   values: ValueTable,
   season: number,
   round: number,
+  size: number | undefined,
 ): Range | undefined {
   const listed = values.pickClass(season, round)?.value;
   if (listed !== undefined) return { low: listed, value: listed, high: listed };
-  const value = values.pick(season, round)?.value;
+  const value = values.pick(season, round, size)?.value;
   const thirds = (["early", "mid", "late"] as const).map(
-    (tier) => values.pickScenario(season, round, tier)?.value,
+    (tier) => values.pickScenario(season, round, tier, size)?.value,
   );
   if (value === undefined || !thirds.every((third) => third !== undefined))
     return undefined;
@@ -331,6 +332,10 @@ async function total(
     get: { low: 0, value: 0, high: 0 },
     give: { low: 0, value: 0, high: 0 },
   };
+  // Teams in the league, from the rosters saved with the decision.
+  const size = z
+    .object({ rosters: z.array(z.unknown()).min(1) })
+    .safeParse(r.rosterEvidence).data?.rosters.length;
   let assumed: number | undefined;
   for (const { asset: a, held } of portfolio(r)) {
     const date = a.kind === "player" ? values.asOf : values.picksAsOf;
@@ -345,7 +350,7 @@ async function total(
       if (unused === "assumed") assumed = a.season;
       if (unused === "no")
         return "Pick exercise or drafted player at the cutoff is unverified.";
-      quote = pickQuote(values, a.season, a.round);
+      quote = pickQuote(values, a.season, a.round, size);
     }
     if (quote === undefined || !Number.isFinite(quote.value) || quote.low < 0)
       return "An asset lacks a covered market quote.";

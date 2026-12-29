@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-28 - Fix the last five bugs from the review
+- Why: these were lower priority, but each gave a wrong price, a refusal or a gap in the privacy check.
+- A pick with no settled slot in a class listed slot by slot is priced at the average of the league's own round, in the verdict, `review` and the backtest. When a slot has no quote it uses the source's round and says so. Leagues with 12 teams see no change.
+- An exact player name is accepted when another player's differs only by Jr., Sr. or a numeral.
+- `.DS_Store` and `._` files in the journal folder no longer stop `review` or saving a decision. Any other stray file still does.
+- When the value cache cannot be written, the commands say so and exit 1, as JSON under `--json`, instead of crashing.
+- The private-identity check covers file names, commit messages (with a new `commit-msg` hook) and names of two or three letters, which match only as written. It hides a private file name when it reports one.
+
 ## 2026-12-28 - Stop withholding verdicts the evidence supports
 - Why: a bug hunt found three cases where a clear verdict was withheld, one where weekly points were wrong, and a privacy check that did nothing.
 - The source prices a class two or more years out only as a whole round, which blocked every trade with such a pick. The pick is now tested from 0 to the highest quote for any pick in its round, and a verdict is given only when it is the same at both ends.
