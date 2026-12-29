@@ -43,6 +43,52 @@ export function parseAssets(
     });
 }
 
+/** Exact assets, plus the parts too vague to save exactly. */
+export function parsePackage(
+  text: string,
+  values: ValueTable,
+  sender: RosterId,
+  heldPicks: (season: number, round: number) => readonly Asset[] | undefined,
+): { assets: Asset[]; vague: string[]; assumed: Asset[] } {
+  const parts = text.split(",").flatMap((part) => {
+    const typed = part.trim();
+    return parseAssets(typed, values, sender).map((asset) => ({
+      typed,
+      asset,
+      bare: PICK.test(typed) && !/ from roster /i.test(typed),
+    }));
+  });
+  const assets: Asset[] = [],
+    vague: string[] = [],
+    assumed: Asset[] = [];
+  for (const { typed, asset, bare } of parts) {
+    if (asset.kind === "player" || !bare) {
+      assets.push(asset);
+      continue;
+    }
+    const { season, round } = asset;
+    const [held, ...more] = heldPicks(season, round) ?? [];
+    // Two picks named and one held: the held one cannot stand for both.
+    const alike = parts.filter(
+      (p) =>
+        p.asset.kind === "draft_pick" &&
+        p.asset.season === season &&
+        p.asset.round === round,
+    );
+    if (held && more.length === 0 && alike.length === 1) {
+      assets.push(held);
+      assumed.push(held);
+    } else vague.push(typed);
+  }
+  return { assets, vague, assumed };
+}
+
+/** The calendar date where this runs, YYYY-MM-DD. */
+export function localDate(time: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(time.getFullYear())}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
+}
+
 export function journalError(error: unknown): CliError {
   if (error instanceof Error && !("code" in error) && error.name === "Error")
     return new CliError(error.message);
