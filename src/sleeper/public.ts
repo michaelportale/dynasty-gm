@@ -103,6 +103,7 @@ const LeagueUser = z.object({
   display_name: z.string().nullish(),
   metadata: z.object({ team_name: z.string().nullish() }).nullish(),
 });
+export type LeagueUser = z.infer<typeof LeagueUser>;
 
 const TradedPick = z.object({
   season: z.string().regex(/^\d{4}$/),
@@ -246,7 +247,7 @@ export class SleeperPublic {
     );
   }
 
-  users(leagueId: string): Promise<z.infer<typeof LeagueUser>[]> {
+  users(leagueId: string): Promise<LeagueUser[]> {
     return getJson(
       `${ROOT}/league/${leagueId}/users`,
       z.array(LeagueUser),

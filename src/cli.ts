@@ -7,6 +7,7 @@ import { accountRoster, CliError, parseAssets } from "./commands/input.ts";
 export { CliError, parseAssets } from "./commands/input.ts";
 import { proposalEvaluator } from "./commands/evaluate-proposal.ts";
 import { observedOffers } from "./commands/observed-offers.ts";
+import { safeLabel } from "./commands/names.ts";
 import { review } from "./commands/review.ts";
 import { recordedLine, tryRecord } from "./commands/record-decision.ts";
 import {
@@ -109,17 +110,8 @@ export async function main(
           teamName === "" || teamName === undefined
             ? owner?.display_name?.trim()
             : teamName;
-        // Cut by grapheme, so a long name never ends on half an emoji or flag.
-        const safeLabel = Array.from(
-          new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
-            label?.replace(/\p{C}/gu, "") ?? "",
-          ),
-          ({ segment }) => segment,
-        )
-          .slice(0, 80)
-          .join("")
-          .trim();
-        if (safeLabel) labels.set(roster.roster_id, safeLabel);
+        const safe = safeLabel(label);
+        if (safe) labels.set(roster.roster_id, safe);
       }
       const liveWeek = getLiveWeek(league, rosters, bracket, round);
       let weekly;
