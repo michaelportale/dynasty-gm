@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -27,6 +27,23 @@ function ownerPrivate(stat: Stats, name: string) {
 }
 function missing(e: unknown, code: string) {
   return e instanceof Error && "code" in e && e.code === code;
+}
+/** One spelling per value, so that equal records hash and compare alike. */
+export function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key: string, item: unknown): unknown => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    if (
+      Object.getPrototypeOf(item) !== Object.prototype &&
+      Object.getPrototypeOf(item) !== null
+    )
+      throw new Error("Journal evidence must be plain JSON.");
+    return Object.fromEntries(
+      Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+  });
+}
+export function hash(value: unknown): string {
+  return createHash("sha256").update(canonical(value)).digest("hex");
 }
 function directory(path: string, create: boolean): boolean {
   const parent = dirname(path);
@@ -60,9 +77,8 @@ function directory(path: string, create: boolean): boolean {
     throw new Error("Journal storage must be outside a Git repository.");
   return true;
 }
-export function journalDirectory(
+function journalRoot(
   override: string | undefined,
-  scopeHash: string,
   create: boolean,
 ): string | undefined {
   const base =
@@ -80,23 +96,45 @@ export function journalDirectory(
   const root = resolve(base);
   if (!directory(root, create)) return undefined;
   ownerPrivate(lstatSync(root), "directory");
+  return root;
+}
+export function journalDirectory(
+  override: string | undefined,
+  scopeHash: string,
+  create: boolean,
+): string | undefined {
+  const root = journalRoot(override, create);
+  if (!root) return undefined;
   const folder = join(root, scopeHash);
   if (!directory(folder, create)) return undefined;
   ownerPrivate(lstatSync(folder), "directory");
   return folder;
 }
-export function entries(folder: string): string[] {
+/** Every name in a journal folder except the leftovers both logs ignore. */
+export function listed(folder: string): string[] {
   return (
     readdirSync(folder)
+      // A write that was interrupted leaves its temporary file.
       .filter((name) => !/^\.pending-[a-f0-9-]{36}$/u.test(name))
       // macOS adds these when the folder is opened in Finder or copied.
       .filter((name) => name !== ".DS_Store" && !name.startsWith("._"))
-      .map((name) => {
-        if (!/^[0-9a-f]{64}\.json$/u.test(name))
-          throw new Error("Unexpected file in journal scope.");
-        return name;
-      })
       .sort()
+  );
+}
+export const isEntryName = (name: string): boolean =>
+  /^[0-9a-f]{64}\.json$/u.test(name);
+export function entries(folder: string): string[] {
+  const names = listed(folder);
+  if (!names.every(isEntryName))
+    throw new Error("Unexpected file in journal scope.");
+  return names;
+}
+/** True when the journal root is missing or has no folders. Throws on unsafe permissions. */
+export function journalIsEmpty(override: string | undefined): boolean {
+  const root = journalRoot(override, false);
+  return (
+    !root ||
+    !listed(root).some((name) => lstatSync(join(root, name)).isDirectory())
   );
 }
 export function readEntry(path: string): unknown {
@@ -121,6 +159,7 @@ export function publish(
   folder: string,
   name: string,
   contents: string,
+  uncertain = "The decision may have been saved. Run the same command again to check. For a hand-entered trade, do it the same day.",
 ): boolean {
   const temp = join(folder, ".pending-" + randomUUID());
   let linked = false;
@@ -154,9 +193,6 @@ export function publish(
     if (!linked) throw e;
     // The record is in place, so "failed" alone would be wrong. A second run
     // finds it, or writes it if it did not survive.
-    throw new Error(
-      "The decision may have been saved. Run the same command again to check. For a hand-entered trade, do it the same day.",
-      { cause: e },
-    );
+    throw new Error(uncertain, { cause: e });
   }
 }

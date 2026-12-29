@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Asset, Trade } from "../domain/types.ts";
@@ -6,7 +5,9 @@ import type { Snapshot, ValueSource } from "../values/source.ts";
 import type { ValueFormat, ValueTable } from "../values/dynastyprocess.ts";
 import { STALE_AFTER_DAYS, type TradeScore } from "./evaluator.ts";
 import {
+  canonical,
   entries,
+  hash,
   journalDirectory,
   publish,
   readEntry,
@@ -20,14 +21,19 @@ const snap = z.object({
   sha: z.string().regex(/^[a-f0-9]{40}$/),
   committedAt: instant,
 });
-const asset = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("player"), playerId: id }),
-  z.object({
+/** Shapes rather than schemas, so the talk log can refuse unknown keys. */
+export const assetShapes = {
+  player: { kind: z.literal("player"), playerId: id },
+  draftPick: {
     kind: z.literal("draft_pick"),
     season: roster,
     round: roster,
     originalRosterId: roster,
-  }),
+  },
+};
+const asset = z.discriminatedUnion("kind", [
+  z.object(assetShapes.player),
+  z.object(assetShapes.draftPick),
 ]);
 const side = z.object({
   rosterId: roster,
@@ -102,25 +108,9 @@ interface Input {
   offerEvidence: unknown;
 }
 const DAY = 86400000;
-function json(value: unknown): string {
-  return JSON.stringify(value, (_key: string, item: unknown): unknown => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-    if (
-      Object.getPrototypeOf(item) !== Object.prototype &&
-      Object.getPrototypeOf(item) !== null
-    )
-      throw new Error("Journal evidence must be plain JSON.");
-    return Object.fromEntries(
-      Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-    );
-  });
-}
-function hash(value: unknown) {
-  return createHash("sha256").update(json(value)).digest("hex");
-}
 function order(a: unknown, b: unknown) {
-  const x = json(a),
-    y = json(b);
+  const x = canonical(a),
+    y = canonical(b);
   return x < y ? -1 : x > y ? 1 : 0;
 }
 function identity(r: Entry) {
@@ -224,7 +214,11 @@ export function saveDecision(
     name = key + ".json";
   const folder = journalDirectory(options.directory, hash(scoped), true);
   if (!folder) throw new Error("Journal directory unavailable.");
-  const created = publish(folder, name, json({ record: r, checksum: hash(r) }));
+  const created = publish(
+    folder,
+    name,
+    canonical({ record: r, checksum: hash(r) }),
+  );
   if (!created && read(folder, name, scoped, now).reason !== r.reason)
     throw new Error("Conflicting reason for an existing immutable decision.");
   return { id: key, created };
@@ -597,7 +591,7 @@ export function renderDecisionReview(
       ),
     ),
     ...(r.record.unresolvedFaab.length
-      ? ["Unresolved FAAB: " + json(r.record.unresolvedFaab)]
+      ? ["Unresolved FAAB: " + canonical(r.record.unresolvedFaab)]
       : []),
     ...(r.get === undefined
       ? []
