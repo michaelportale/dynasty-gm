@@ -182,6 +182,17 @@ test("rejects future or invalid times, insecure paths, linked files and damaged 
   symlinkSync(link, path);
   assert.throws(() => readDecisions(scope, o));
 });
+test("reads past the files macOS leaves, and still refuses anything else", (t) => {
+  const o = sandbox(t);
+  saveDecision(scope, input, o);
+  const [folder] = readdirSync(o.directory);
+  assert.ok(folder);
+  for (const name of [".DS_Store", "._.DS_Store"])
+    writeFileSync(join(o.directory, folder, name), "finder");
+  assert.equal(readDecisions(scope, o).length, 1);
+  writeFileSync(join(o.directory, folder, "notes.txt"), "stray");
+  assert.throws(() => readDecisions(scope, o), /Unexpected file/);
+});
 test("compares the fixed horizon using only dated quotes; holds and passes keep the given side", async (t) => {
   const o = sandbox(t);
   for (const decision of ["pass", "hold", "accept"] as const)
@@ -819,4 +830,58 @@ test("review says a hand-entered record had no observed offer", async (t) => {
   const text = await reviewText(o);
   assert.match(text, /^Hand-entered; no offer was observed\.$/m);
   assert.doesNotMatch(text, /Recorded observation|retrieval time/);
+});
+
+test("prices a slot-listed pick at the size of the league saved with the decision", async (t) => {
+  const o = sandbox(t);
+  const values = new ValueTable({
+    format: "1qb",
+    sleeperIdByFpId: parsePlayerIds(IDS_CSV),
+    playersCsv: playersCsv("2026-11-20", PLAYERS),
+    picksCsv: [
+      "scrape_date,player,ecr_1qb,pick",
+      ...Array.from({ length: 24 }, (_, i) => {
+        const slot = String((i % 12) + 1).padStart(2, "0");
+        return `2026-11-20,2027 Pick ${i < 12 ? "1" : "2"}.${slot},${String(100 + i)},${String(i + 1)}`;
+      }),
+    ].join("\n"),
+  });
+  const pick = {
+    kind: "draft_pick",
+    season: 2027,
+    round: 2,
+    originalRosterId: 2,
+  } as const;
+  const mine = trade.sides[0];
+  saveDecision(
+    scope,
+    {
+      ...input,
+      trade: {
+        ...trade,
+        sides: [
+          mine,
+          {
+            rosterId: trade.sides[1].rosterId,
+            sends: [{ asset: pick, toRosterId: mine.rosterId }],
+          },
+        ],
+      },
+      rosterEvidence: { rosters: Array.from({ length: 10 }, () => ({})) },
+    },
+    o,
+  );
+  const [row] = await reviewDecisions(
+    scope,
+    14,
+    {
+      asOf: () =>
+        Promise.resolve({ ...snapshot, committedAt: "2026-11-20T00:00:00Z" }),
+      table: () => Promise.resolve(values),
+    },
+    o,
+  );
+  assert.equal(row?.status, "graded", row?.detail);
+  assert.equal(row.get, values.pick(2027, 2, 10)?.value);
+  assert.notEqual(row.get, values.pick(2027, 2)?.value);
 });

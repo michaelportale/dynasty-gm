@@ -104,6 +104,8 @@ export class ValueTable {
   readonly format: ValueFormat;
   readonly #players = new Map<string, PlayerValue>();
   readonly #names = new Map<string, string[]>();
+  /** The same, keeping a suffix such as Jr. or III. */
+  readonly #fullNames = new Map<string, string[]>();
   readonly #kickers: ReadonlyMap<string, string>;
   /** `${season}-${round}` to slot values in draft order, tier values, or one value. */
   readonly #overall = new Map<string, PickValue>();
@@ -135,8 +137,11 @@ export class ValueTable {
         value: number(column(row, `value_${input.format}`)),
       };
       this.#players.set(sleeperId, player);
-      const key = normalizeName(player.name);
-      this.#names.set(key, [...(this.#names.get(key) ?? []), sleeperId]);
+      for (const [names, key] of [
+        [this.#names, normalizeName(player.name)],
+        [this.#fullNames, plainName(player.name)],
+      ] as const)
+        names.set(key, [...(names.get(key) ?? []), sleeperId]);
     }
     if (this.#players.size === 0 || asOf === undefined) {
       throw new ValueDataError("The player values file has no usable rows.");
@@ -205,9 +210,17 @@ export class ValueTable {
       : undefined;
   }
 
-  /** Sleeper IDs of valued players with this name, ignoring case and punctuation. */
+  /**
+   * Sleeper IDs of valued players with this name, ignoring case and
+   * punctuation. A suffix such as Jr. is ignored too, unless a listed name
+   * matches with it: "X" and "X Jr." are then two players, not one name.
+   */
   findByName(name: string): readonly string[] {
-    return this.#names.get(normalizeName(name)) ?? [];
+    return (
+      this.#fullNames.get(plainName(name)) ??
+      this.#names.get(normalizeName(name)) ??
+      []
+    );
   }
 
   /** A quote explicitly listed for this class and round, with no tier. */
@@ -301,7 +314,7 @@ export class ValueTable {
   ): PickValue | undefined {
     const scenario = this.pickScenario(season, round, tier, leagueSize);
     if (scenario !== undefined) return scenario;
-    const pick = this.pick(season, round);
+    const pick = this.pick(season, round, leagueSize);
     if (pick?.assumption === undefined) return pick;
     const name = `${String(season)} ${ORDINALS[round - 1] ?? ""}`;
     return {
@@ -312,23 +325,44 @@ export class ValueTable {
 
   /**
    * Value of a draft pick whose slot is not settled. A class listed slot by
-   * slot is valued at the round average and a class listed early/mid/late as
-   * a mid-round pick. Returns undefined for a class the source no longer lists
-   * and for rounds it does not value. A pick in a settled third is priced by
-   * `settledPick`.
+   * slot is valued at the average of the league's own round, looked up as
+   * `pickScenario` does, or of the source's when a slot has no quote, and a
+   * class listed early/mid/late as a mid-round pick. Returns undefined for a
+   * class the source no longer lists and for rounds it does not value. A pick
+   * in a settled third is priced by `settledPick`.
    */
-  pick(season: number, round: number): PickValue | undefined {
+  pick(
+    season: number,
+    round: number,
+    leagueSize?: number,
+  ): PickValue | undefined {
     const ordinal = ORDINALS[round - 1];
     if (ordinal === undefined) return undefined;
     const key = `${String(season)}-${String(round)}`;
     const name = `${String(season)} ${ordinal}`;
 
-    const slots = this.#slots.get(key)?.filter((value) => value > 0);
-    if (slots && slots.length > 0) {
+    const grid = this.#slots.get(key);
+    const slots = grid?.filter((value) => value > 0);
+    if (grid && slots && slots.length > 0) {
+      const resized = leagueSize !== undefined && leagueSize !== grid.length;
+      const own = resized
+        ? Array.from(
+            { length: leagueSize },
+            (_, i) =>
+              this.pickSlot(season, round, i + 1, leagueSize)?.value ?? 0,
+          ).filter((value) => value > 0)
+        : [];
+      const covered = own.length > 0 && own.length === leagueSize;
+      const used = covered ? own : slots;
+      const average = covered
+        ? `average of the league's own ${String(leagueSize)} slots`
+        : resized
+          ? `round average of the source's ${String(grid.length)}-slot grid`
+          : "round average";
       return {
         label: name,
-        value: Math.round(slots.reduce((a, b) => a + b, 0) / slots.length),
-        assumption: `${name}: draft slot unknown, valued at the round average.`,
+        value: Math.round(used.reduce((a, b) => a + b, 0) / used.length),
+        assumption: `${name}: draft slot unknown, valued at the ${average}.`,
       };
     }
     const tierValue = this.#tiers.get(key)?.get("mid");
@@ -432,11 +466,14 @@ function isPresent(value: string): boolean {
 }
 
 /** "Marvin Harrison Jr." and "marvin harrison" compare equal. */
-function normalizeName(name: string): string {
+function plainName(name: string): string {
   return name
     .toLowerCase()
     .replace(/[^a-z0-9 ]/g, "")
-    .replace(/ (jr|sr|ii|iii|iv|v)$/, "")
     .replace(/ +/g, " ")
     .trim();
+}
+
+function normalizeName(name: string): string {
+  return plainName(name).replace(/ (jr|sr|ii|iii|iv|v)$/, "");
 }

@@ -289,7 +289,7 @@ function pickCaveat(
   // Looked up as the evaluator does, so this describes the price it used.
   const price =
     tier === undefined
-      ? values.pick(season, round)
+      ? values.pick(season, round, leagueSize(context))
       : values.settledPick(season, round, tier, leagueSize(context));
   // An unpriced pick has a caveat of its own.
   if (price === undefined) return [];

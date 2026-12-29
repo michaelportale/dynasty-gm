@@ -151,13 +151,13 @@ export async function runBacktest(
   const picks = { total: 0, withTier: 0 };
   let scored = 0;
 
-  const valueNow = (asset: Asset): number => {
+  const valueNow = (asset: Asset, size: number | undefined): number => {
     if (asset.kind === "player") {
       return input.now.player(asset.playerId)?.value ?? 0;
     }
     const drafted = input.draftedPlayer(asset);
     return drafted === undefined
-      ? (input.now.pick(asset.season, asset.round)?.value ?? 0)
+      ? (input.now.pick(asset.season, asset.round, size)?.value ?? 0)
       : (input.now.player(drafted)?.value ?? 0);
   };
 
@@ -191,7 +191,7 @@ export async function runBacktest(
       continue;
     }
     const sum = (transfers: typeof first.sends) =>
-      transfers.reduce((total, { asset }) => total + valueNow(asset), 0);
+      transfers.reduce((total, { asset }) => total + valueNow(asset, size), 0);
     const outcome = sum(second.sends) - sum(first.sends);
     if (outcome === 0) {
       skipped.no_outcome++;

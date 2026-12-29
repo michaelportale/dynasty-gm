@@ -293,7 +293,7 @@ export function scoreTrade(
       const tier = context.pickTier?.(asset);
       const pick =
         tier === undefined
-          ? values.pick(asset.season, asset.round)
+          ? values.pick(asset.season, asset.round, leagueSize(context))
           : values.settledPick(
               asset.season,
               asset.round,

@@ -2515,6 +2515,19 @@ describe("evaluate --json", () => {
     );
   });
 
+  it("says the value cache could not be written instead of crashing", async () => {
+    const { dir, env } = workspace();
+    // A file where the cache folder belongs.
+    writeFileSync(join(dir, "values"), "");
+    const trade = ["--give", "Bravo Catcher", "--get", "Alpha Runner"];
+    const { code, text } = await run(["evaluate", ...trade, "--json"], { env });
+    assert.equal(code, 1);
+    const body = JSON.parse(text) as { version: number; error: string };
+    assert.equal(body.version, 1);
+    assert.match(body.error, /value cache could not be written \(E[A-Z]+\)/);
+    assert.ok(!body.error.includes(dir));
+  });
+
   /** SYNTHETIC saved prices that passed, one day before the test clock. */
   function savePrices(dir: string): void {
     const categories = Object.fromEntries(

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Checks the message for private league identity, as pre-commit does the files.
+exec python3 scripts/dev/check_private.py --message "$1"

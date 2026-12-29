@@ -302,3 +302,60 @@ it("prices local second-round slots by the market's absolute pick number", () =>
   }
   assert.equal(values.pickSlot(2026, 2, 1, 16), undefined);
 });
+
+it("averages an unsettled pick over the league's own round, not the source's", () => {
+  // Two 12-slot rounds at overall picks 1 to 24, ranked 10, 20, 30 and so on.
+  const values = new ValueTable({
+    format: "1qb",
+    sleeperIdByFpId: parsePlayerIds(IDS_CSV),
+    playersCsv: PLAYERS_CSV,
+    picksCsv: [
+      "scrape_date,player,ecr_1qb,pick",
+      ...Array.from({ length: 24 }, (_, i) => {
+        const slot = String((i % 12) + 1).padStart(2, "0");
+        return `2026-11-13,2026 Pick ${i < 12 ? "1" : "2"}.${slot},${String((i + 1) * 10)},${String(i + 1)}`;
+      }),
+    ].join("\n"),
+  });
+  const mean = (first: number, last: number) => {
+    const quotes = Array.from({ length: last - first + 1 }, (_, i) =>
+      valueFromEcr((first + i) * 10),
+    );
+    return Math.round(quotes.reduce((a, b) => a + b, 0) / quotes.length);
+  };
+  // Ten teams: round two is overall 11 to 20.
+  const ten = values.pick(2026, 2, 10);
+  assert.equal(ten?.value, mean(11, 20));
+  assert.match(ten.assumption ?? "", /average of the league's own 10 slots/);
+  assert.equal(values.pick(2026, 1, 14)?.value, mean(1, 14));
+  // The source's own size, or none given, is the average it always was.
+  for (const size of [12, undefined])
+    assert.deepEqual(values.pick(2026, 2, size), {
+      label: "2026 2nd",
+      value: mean(13, 24),
+      assumption: "2026 2nd: draft slot unknown, valued at the round average.",
+    });
+  // Fourteen teams: round two runs to overall 28, past the last quote.
+  const fourteen = values.pick(2026, 2, 14);
+  assert.equal(fourteen?.value, mean(13, 24));
+  assert.match(fourteen.assumption ?? "", /source's 12-slot grid/);
+});
+
+it("takes an exact name over one that differs only by a suffix", () => {
+  const family = new ValueTable({
+    format: "1qb",
+    sleeperIdByFpId: parsePlayerIds(IDS_CSV),
+    playersCsv: playersCsv("2026-11-13", [
+      ["Oscar Runner", "RB", 30, 100, "9001"],
+      ["Oscar Runner Jr.", "RB", 22, 5000, "9002"],
+      ["Papa Catcher Jr.", "WR", 27, 900, "9003"],
+      ["Papa Catcher III", "WR", 22, 800, "9004"],
+    ]),
+    picksCsv: PICKS_CSV,
+  });
+  assert.deepEqual(family.findByName("Oscar Runner"), ["101"]);
+  assert.deepEqual(family.findByName("oscar runner jr"), ["102"]);
+  assert.deepEqual(family.findByName("Papa Catcher III"), ["104"]);
+  // Neither is listed without a suffix, so this stays ambiguous.
+  assert.deepEqual(family.findByName("Papa Catcher"), ["103", "104"]);
+});

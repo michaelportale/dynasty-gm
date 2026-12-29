@@ -27,7 +27,7 @@ exchange pending offers through a private v1 snapshot
 | `src/sleeper/` | Unauthenticated public Sleeper reads (league, rosters, traded picks, drafts, transactions) and completed-trade history. |
 | `src/net.ts` | The only TypeScript module that opens a connection: GET only, fixed URL allowlist, no credentials or redirects, size cap, errors that never echo a path or body. |
 | `src/cli.ts`, `src/commands/` | `npm run evaluate` (hand-entered trade or `--offers` from the reader's latest snapshot), `npm run review`, `npm run backtest` (which also saves the track record that `evaluate` prints), `npm run prices` (the league price study). |
-| `scripts/dev/check_private.py` | Private-identity guard used by the pre-commit hook and CI. In a linked worktree it also reads the main checkout's config. |
+| `scripts/dev/check_private.py` | Private-identity guard used by the pre-commit and commit-msg hooks and CI, for contents, file names and commit messages. In a linked worktree it also reads the main checkout's config. |
 
 Setup and credential handling for the reader: [sleeper-reader.md](sleeper-reader.md).
 The recommendation output contract: [product/v0-incoming-trade-evaluation.md](product/v0-incoming-trade-evaluation.md).
@@ -213,7 +213,7 @@ Evidence ── supports / contradicts ── Assessment ── informs ── R
   invalid JSON extensions, and Unicode-version lowercasing differences).
 - Keep real league data under git-ignored `.local/` or outside Git. The
   repository ignores reader artifacts in relocated inboxes. CI's
-  `private-identity` job scans the tree and full history against a secret denylist.
+  `private-identity` job scans the tree, file names, commit messages and full history against a secret denylist.
 
 ## Build, test, run
 
