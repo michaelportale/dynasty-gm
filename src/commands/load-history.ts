@@ -14,13 +14,18 @@ import {
 } from "../analysis/journal.ts";
 import {
   damagedNote,
+  OLD_FORM,
   readTalkLog,
   type TalkEntry,
 } from "../analysis/talk-log.ts";
 import { buildTalks } from "../analysis/talks.ts";
 import { assetKey } from "../analysis/validity.ts";
 import type { LeagueConfig } from "../config.ts";
-import type { SleeperPublic, SleeperRoster } from "../sleeper/public.ts";
+import type {
+  SleeperLeague,
+  SleeperPublic,
+  SleeperRoster,
+} from "../sleeper/public.ts";
 import type { ValueTable } from "../values/dynastyprocess.ts";
 import { accountRoster, fullDay, journalError, localDate } from "./input.ts";
 import {
@@ -41,7 +46,8 @@ const EARLIER_UNREAD =
 interface HistoryInput {
   readonly api: SleeperPublic;
   readonly config: LeagueConfig;
-  /** The configured league's rosters, already read. */
+  /** The configured league and its rosters, already read. */
+  readonly league: SleeperLeague;
   readonly rosters: readonly SleeperRoster[];
   readonly values: ValueTable;
   readonly now: Date;
@@ -52,14 +58,22 @@ interface HistoryInput {
 async function readSeasons({
   api,
   config: { leagueId, userId },
+  league,
   rosters,
 }: HistoryInput): Promise<{ seasons: LeagueSeason[]; complete: boolean }> {
   try {
-    return await leagueSeasons(api, leagueId, userId, undefined, rosters);
+    return await leagueSeasons(api, leagueId, userId, undefined, {
+      league,
+      rosters,
+    });
   } catch {
     // Not only network errors: closing a failed response can throw its own.
     const rosterIds = [accountRoster(rosters, userId)];
-    return { seasons: [{ leagueId, rosterIds, rosters }], complete: false };
+    const season = Number(league.season);
+    return {
+      seasons: [{ leagueId, season, rosterIds, rosters }],
+      complete: false,
+    };
   }
 }
 
@@ -159,9 +173,7 @@ export async function loadHistory(input: HistoryInput): Promise<HistorySource> {
     const { leagueId } = season;
     const unread = (what: string, error: unknown) => {
       errors.push(error);
-      problems.push(
-        `Saved ${what} for ${String(season.season ?? "one season")} could not be read, so they are not shown.`,
-      );
+      return `Saved ${what} for ${String(season.season ?? "one season")} could not be read, so they are not shown.`;
     };
     try {
       const scope = { leagueId, userId: config.userId };
@@ -169,12 +181,14 @@ export async function loadHistory(input: HistoryInput): Promise<HistorySource> {
       entries.push(...log.entries);
       problems.push(...log.damaged.map(damagedNote));
     } catch (e) {
-      unread("talks", e);
+      // A later season's log can hold the correction or withdrawal of a round
+      // that an earlier one still shows.
+      problems.push(`${unread("talks", e)} ${OLD_FORM}`);
     }
     try {
       decisions.push(...(await seasonDecisions(input, season)));
     } catch (e) {
-      unread("decisions", e);
+      problems.push(unread("decisions", e));
     }
   }
   // Two reads a season: its talks and its decisions.

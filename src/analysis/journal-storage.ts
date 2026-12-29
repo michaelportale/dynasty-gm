@@ -77,10 +77,7 @@ function directory(path: string, create: boolean): boolean {
     throw new Error("Journal storage must be outside a Git repository.");
   return true;
 }
-function journalRoot(
-  override: string | undefined,
-  create: boolean,
-): string | undefined {
+function journalPath(override: string | undefined): string {
   const base =
     override ??
     process.env.DYNASTY_GM_JOURNAL_DIR ??
@@ -93,7 +90,13 @@ function journalRoot(
     throw new Error(
       "Journal directory must be an absolute path without traversal.",
     );
-  const root = resolve(base);
+  return resolve(base);
+}
+function journalRoot(
+  override: string | undefined,
+  create: boolean,
+): string | undefined {
+  const root = journalPath(override);
   if (!directory(root, create)) return undefined;
   ownerPrivate(lstatSync(root), "directory");
   return root;
@@ -129,8 +132,18 @@ export function entries(folder: string): string[] {
     throw new Error("Unexpected file in journal scope.");
   return names;
 }
-/** True when the journal root is missing or has no folders. Throws on unsafe permissions and links. */
+/**
+ * True when the journal root is missing or has no folders. An existing root
+ * throws on unsafe permissions, places and links. A missing one holds nothing,
+ * so where it would be is judged only when something is saved.
+ */
 export function journalIsEmpty(override: string | undefined): boolean {
+  try {
+    lstatSync(journalPath(override));
+  } catch (e) {
+    if (missing(e, "ENOENT")) return true;
+    // journalRoot says what is wrong with anything else.
+  }
   const root = journalRoot(override, false);
   return (
     !root ||

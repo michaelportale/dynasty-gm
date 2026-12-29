@@ -15,8 +15,8 @@ export class NetworkError extends Error {
 
 const ALLOWED: readonly RegExp[] = [
   // Public Sleeper reads (no session): league, rosters, league users (names
-  // for playoff recon and decision review only), drafts, playoff bracket, weekly matchups
-  // and transactions, and the NFL week.
+  // for recon, review, talk, talks and evaluate only), drafts, playoff bracket,
+  // weekly matchups and transactions, and the NFL week.
   /^https:\/\/api\.sleeper\.app\/v1\/league\/\d{1,24}(\/(rosters|users|traded_picks|drafts|winners_bracket|(?:matchups|transactions)\/([1-9]|1[0-8])))?$/,
   /^https:\/\/api\.sleeper\.app\/v1\/state\/nfl$/,
   /^https:\/\/api\.sleeper\.app\/v1\/draft\/\d{1,24}(\/picks)?$/,

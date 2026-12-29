@@ -1,5 +1,9 @@
 import { NetworkError } from "../net.ts";
-import type { SleeperPublic, SleeperRoster } from "../sleeper/public.ts";
+import type {
+  SleeperLeague,
+  SleeperPublic,
+  SleeperRoster,
+} from "../sleeper/public.ts";
 import { accountRoster, CliError } from "./input.ts";
 
 const MAX_SEASONS = 20;
@@ -23,8 +27,11 @@ export async function leagueSeasons(
   leagueId: string,
   userId: string,
   given?: number,
-  /** The configured league's rosters, when the caller has already read them. */
-  known?: readonly SleeperRoster[],
+  /** The configured league, when the caller has already read it. */
+  known?: {
+    readonly league: SleeperLeague;
+    readonly rosters: readonly SleeperRoster[];
+  },
 ): Promise<{ seasons: LeagueSeason[]; complete: boolean }> {
   const seasons: LeagueSeason[] = [];
   const seen = new Set<string>();
@@ -32,14 +39,13 @@ export async function leagueSeasons(
   while (id !== undefined && !seen.has(id) && seasons.length < MAX_SEASONS) {
     const current: string = id;
     seen.add(current);
+    const read = current === leagueId ? known : undefined;
     const rosterIds = new Set(given === undefined ? [] : [given]);
     let rosters: readonly SleeperRoster[] | undefined;
     // Roster numbers can change between seasons, so each league is asked.
     if (current !== leagueId || given === undefined) {
       try {
-        rosters =
-          (current === leagueId ? known : undefined) ??
-          (await api.rosters(current));
+        rosters = read?.rosters ?? (await api.rosters(current));
         rosterIds.add(accountRoster(rosters, userId));
       } catch (e) {
         if (current === leagueId) throw e;
@@ -54,7 +60,7 @@ export async function leagueSeasons(
       ...(rosters && { rosters }),
     };
     try {
-      const league = await api.league(current);
+      const league = read?.league ?? (await api.league(current));
       seasons.push({ ...found, season: Number(league.season) });
       const previous = league.previous_league_id;
       id = previous && /^[1-9]\d*$/.test(previous) ? previous : undefined;

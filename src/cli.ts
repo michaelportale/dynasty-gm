@@ -270,6 +270,7 @@ export async function main(
     const past = await loadHistory({
       api,
       config,
+      league,
       rosters,
       values,
       ...journalOptions,

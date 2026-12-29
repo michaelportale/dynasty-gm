@@ -4649,6 +4649,8 @@ describe("talk", () => {
       "Past talks and decisions from earlier seasons could not be read. Retry later.";
     const NAMES =
       "Leaguemate names come from each season's roster list, so a team that changed hands shows its later manager.";
+    const talksUnread = (season: string) =>
+      `Saved talks for ${season} could not be read, so they are not shown. A corrected or withdrawn round may show in its old form.`;
     const damagedTalk = (id: string) =>
       `A saved entry is damaged and was left out: ${id.slice(0, 8)}. A corrected or withdrawn round may show in its old form.`;
 
@@ -4777,6 +4779,27 @@ describe("talk", () => {
       );
     });
 
+    it("prints a trade with several assets on a side", async () => {
+      const s = evaluating();
+      const bigger = [
+        "evaluate",
+        "--give",
+        "Alpha Runner, 2027 2nd",
+        "--get",
+        "Bravo Catcher",
+        "--decision",
+        "accept",
+        "--reason",
+        "Worth it.",
+      ];
+      const r = await s.text(bigger, "2026-11-14T12:00:00Z");
+      assert.match(r.text, /^Saved decision/m);
+      assert.deepEqual(section((await s.text()).text), [
+        '  You accepted on 14 Nov 2026 (Manager B): 2027 2nd (your own) + Alpha Runner for Bravo Catcher. "Worth it."',
+        `  ${NAMES}`,
+      ]);
+    });
+
     it("dates a decision by the local day", async () => {
       const s = evaluating();
       process.env.TZ = "America/New_York";
@@ -4844,6 +4867,8 @@ describe("talk", () => {
       );
       const times = (url: string) =>
         fetch.calls.filter((call) => call === url).length;
+      // Evaluating reads this season's league and rosters, and history reuses them.
+      assert.equal(times(NEXT_URL), 1);
       assert.equal(times(`${NEXT_URL}/rosters`), 1);
       assert.equal(times(`${SLEEPER}/rosters`), 1);
       // Nothing was decided this season, so nobody needs naming in it.
@@ -5226,7 +5251,7 @@ describe("talk", () => {
       const { talks, decisions } = await checkProblem(
         s,
         "partial",
-        "Saved talks for 2026 could not be read, so they are not shown.",
+        talksUnread("2026"),
       );
       assert.deepEqual(talks, []);
       assert.equal(decisions.length, 1);
@@ -5237,6 +5262,38 @@ describe("talk", () => {
         "unavailable",
         "Past talks and decisions could not be read. Journal directory needs owner-private permissions.",
       );
+    });
+
+    it("says a withdrawn round may show when its withdrawal is unreadable", async () => {
+      const s = evaluating();
+      const { roundId } = await s.saved([...withB, "--me", "warm"]);
+      const earlier = new Set(files(s.dir));
+      s.use(renew(s));
+      await s.saved(["--retract", roundId, "--reason", "Misheard."]);
+      assert.deepEqual((await s.answer()).history, NOTHING);
+      const [withdrawal, ...more] = files(s.dir).filter(
+        (path) => !earlier.has(path),
+      );
+      assert.ok(withdrawal);
+      assert.deepEqual(more, []);
+      chmodSync(dirname(withdrawal), 0o755);
+      const { talks } = await checkProblem(s, "partial", talksUnread("2027"));
+      assert.deepEqual(
+        talks.map((t) => t.id),
+        [roundId],
+      );
+    });
+
+    it("answers without a caveat where a journal could not be saved", async () => {
+      const s = evaluating();
+      mkdirSync(join(s.dir, ".git"));
+      const answer = await s.answer();
+      assert.deepEqual(answer.history, NOTHING);
+      assert.doesNotMatch(answer.caveats.join("\n"), /Past talks/);
+      const refused = await s.text([...swap, ...passed]);
+      assert.equal(refused.code, 1);
+      assert.match(refused.text, /outside a Git repository/);
+      assert.deepEqual(files(s.dir), []);
     });
 
     it("answers when the journal is unsafe to read", async () => {
