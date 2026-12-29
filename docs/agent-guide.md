@@ -69,7 +69,7 @@ The verdict follows market value alone. The league price compares this league's 
 6. Your recommendation, labelled as your judgment
 7. What would change it
 
-For relevant history, use `history`: what was on the table, how each side's temperature moved between rounds, how it ended, and what the manager decided before and why. Give the dates. Skip this part only when `status` is `ok` and both lists are empty. Otherwise report what matched. If there is a `reason`, give it, say that some may be missing, and do not say there were no past talks. An old talk is not a current offer, and it never changes the verdict.
+For relevant history, use `history`: what was on the table, how each side's temperature moved between rounds, how it ended, and what the manager decided before and why. Give the dates. Until the old talks are moved, also check the private notes for negotiations with this leaguemate or about these assets, and say when something comes from the notes. Skip this part only when `status` is `ok`, both lists are empty and the notes have nothing. Otherwise report what matched. If a count in `omitted` is not zero, say how many more there are. If there is a `reason`, give it, say that some may be missing, and do not say there were no past talks. An old talk is not a current offer, and it never changes the verdict.
 
 State every `unavailable` part with its reason, and every caveat. Never invent or estimate a number the answer does not give. When value and points disagree, say so and leave the choice to the manager.
 

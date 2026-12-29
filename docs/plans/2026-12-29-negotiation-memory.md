@@ -512,4 +512,4 @@ No code. Do this only after Task 8 is merged, in a session with the manager.
 - [ ] **Step 1:** Read the private notes and list each negotiation found: leaguemate, date, package, moods. Mark anything missing as missing.
 - [ ] **Step 2:** Ask the manager which still matter and what each date was. Log only those, with `--on`, oldest first.
 - [ ] **Step 3:** Run `talks` and have the manager confirm it. Do not change the notes.
-- [ ] **Step 4:** Remove the "until the old talks are moved" sentence from the agent guide, and delete this plan, as `AGENTS.md` asks for finished plans.
+- [ ] **Step 4:** Remove both "until the old talks are moved" sentences from the agent guide, let its history part be skipped when `status` is `ok` and both lists are empty, remove the fallback notes from ADR 0006 and the direction plan, and delete this plan, as `AGENTS.md` asks for finished plans.

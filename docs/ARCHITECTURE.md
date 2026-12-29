@@ -157,7 +157,7 @@ week, week 14 when the playoffs start in week 15. Check:
 - Trade talks sit beside the journal, in one folder per league and account.
   `src/analysis/talk-log.ts` stores one immutable file per round, correction or
   retraction, and `src/analysis/talks.ts` groups them into talks when read. An
-  unreadable talk file is skipped and reported, and it blocks new rounds in that
+  unreadable talk file is skipped and reported, and it blocks anything new in that
   season's log but never a decision. Talks never enter a verdict or a price
   ([ADR 0006](adr/0006-talks-in-the-private-journal.md)).
 - `src/commands/load-history.ts` reads talks and decisions from every season once
